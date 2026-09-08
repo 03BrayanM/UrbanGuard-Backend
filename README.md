@@ -1,79 +1,58 @@
-# UrbanGuard
+# UrbanGuard Backend
 
-Aplicación móvil integral para la gestión de conjuntos residenciales y propiedades horizontales en Colombia. Centraliza el control de acceso, la vigilancia, el mantenimiento y la comunicación entre **residentes**, **vigilantes** y **administradores**, reemplazando procesos manuales (libros físicos, WhatsApp, carteleras) por flujos digitales trazables.
+UrbanGuard es una plataforma móvil para centralizar la seguridad, la administración, la comunicación y la operación cotidiana de conjuntos residenciales. Está dirigida a administradores, residentes y personal de vigilancia que necesitan coordinar sus actividades desde un canal común y trazable.
 
-## 📋 Contexto
+La solución reemplaza procesos dispersos —como registros físicos, carteleras, mensajería informal y comunicaciones verbales— por flujos digitales respaldados por los servicios de este repositorio.
 
-En Colombia, el 47,88% de las viviendas urbanas (6,7 millones de unidades) operan bajo régimen de propiedad horizontal [1]. A pesar de este crecimiento, la gestión diaria de estos conjuntos sigue apoyándose en mecanismos manuales y fragmentados, lo que afecta la seguridad, la trazabilidad y la toma de decisiones de administradores y personal de vigilancia.
+## Acerca de UrbanGuard
 
-## ✨ Funcionalidades principales
+UrbanGuard busca facilitar la gestión operativa de la propiedad horizontal y mejorar el acceso oportuno a la información. Cada actor utiliza la plataforma de acuerdo con sus responsabilidades:
 
-- **Control de visitantes con QR**: invitaciones digitales con códigos QR de un solo uso, validadas en portería en tiempo real.
-- **Rondas de vigilancia con NFC**: registro de recorridos mediante etiquetas NFC en puntos estratégicos, con metas por turno y alertas de incumplimiento.
-- **Gestión de PQRS**: creación, seguimiento y trazabilidad de peticiones, quejas, reclamos y sugerencias.
-- **Reporte de mantenimiento**: reporte de daños en zonas comunes o privadas con evidencia fotográfica.
-- **Comunicados oficiales**: canal único y auditable, sustituyendo carteleras y grupos informales.
-- **Reserva de espacios comunes**: consulta de disponibilidad y reserva sin conflictos de asignación.
-- **Notificaciones en tiempo real**: alertas de encomiendas, visitantes y solicitudes pendientes.
-- **Dashboard administrativo**: métricas operacionales consolidadas (PQRS, incidentes, patrullajes, tiempos de respuesta).
-- **Gestión de paquetería**: registro y notificación de encomiendas en portería.
+- **Administradores:** coordinan la operación del conjunto y consultan información para apoyar sus decisiones.
+- **Residentes:** gestionan visitas, solicitudes y comunicaciones relacionadas con su comunidad.
+- **Vigilantes:** atienden procesos de acceso y registran actividades operativas de seguridad física.
 
-## 🎯 Diferenciador
+## Capacidades principales
 
-A diferencia de soluciones existentes en el mercado (ComunidadFeliz, Comunidad360, Portea, ConjuntoApp), no se identificó públicamente una plataforma que combine **registro de rondas mediante NFC**, **gestión de metas por turno** y **alertas automáticas de incumplimiento** como parte de una misma solución de gestión residencial.
+- Autenticación y acceso según los roles asociados a cada conjunto.
+- Gestión de conjuntos, residentes, propietarios, arrendatarios y apartamentos.
+- Invitaciones y control de ingreso de visitantes mediante códigos QR.
+- Reportes de daños con evidencia y seguimiento de su estado.
+- Creación y trazabilidad de peticiones, quejas, reclamos y sugerencias (PQRS).
+- Noticias, comunicados oficiales y notificaciones.
+- Rondas de vigilancia mediante puntos de control NFC.
+- Activación, configuración inicial e incorporación de integrantes al conjunto.
+- Reservas de espacios comunes.
+- Métricas operativas para la administración.
+- Registro, notificación y entrega de paquetería.
 
-## 🛠️ Stack tecnológico
+## Backend
 
-| Componente | Tecnología |
-|---|---|
-| App móvil | Kotlin nativo (Jetpack Compose) |
-| Backend | Java 21 + Spring Boot + Spring Data JPA |
-| Base de datos | PostgreSQL 17 |
-| Autenticación | JWT + OAuth 2.0 |
-| Mensajería asíncrona | RabbitMQ |
-| Contenedores | Docker |
-| Control de versiones | Git |
-| Arquitectura | Microservicios |
+Este repositorio reúne las APIs y los servicios que soportan las operaciones de UrbanGuard. El backend aplica las reglas de negocio, gestiona la persistencia, integra la autenticación y proporciona a la aplicación Android un acceso controlado a las capacidades de la plataforma.
 
-## 🏗️ Arquitectura
+## Arquitectura
 
-El sistema sigue una arquitectura de **microservicios**, separando responsabilidades en servicios independientes:
+UrbanGuard Backend utiliza una arquitectura de microservicios organizada por responsabilidades de dominio. Un API Gateway actúa como punto de entrada, Auth0 proporciona identidad y autenticación, y cada microservicio administra sus propias reglas y datos. PostgreSQL se utiliza para la persistencia de los servicios que la requieren.
 
-- Autenticación y autorización
-- Gestión de residentes
-- Visitantes
-- Rondas de vigilancia
-- PQRS
-- Notificaciones
-- Reservas
-- Comunicados
-- Emergencias
-- Reportes y analítica
+## Servicios
 
-## 📊 Atributos de calidad (resumen)
+La arquitectura inicial define los siguientes servicios:
 
-| Atributo | Descripción |
-|---|---|
-| Escalabilidad | ≥ 100 conjuntos simultáneos, respuesta < 2s en CRUD |
-| Seguridad | JWT con expiración, RBAC por rol, aislamiento por `conjunto_id` |
-| Disponibilidad | 99.5% uptime anual |
-| Usabilidad | Registro de visitantes ≤ 30s, error de escaneo QR ≤ 2% |
-| Mantenibilidad | Cambios en un microservicio en máx. 2 días sin regresiones |
-| Rendimiento | < 2s en el 95% de solicitudes |
+- **API Gateway:** punto de entrada y enrutamiento hacia los servicios del backend.
+- **Identity Service:** representación interna de usuarios e integración con Auth0.
+- **Community Service:** gestión de conjuntos residenciales, membresías, roles y vinculación de usuarios.
 
-## 👥 Equipo (Grupo 3)
+## Tecnologías principales
 
-Proyecto desarrollado en el curso **Proyecto II**, Universidad del Cauca, bajo la supervisión del PhD. Cesar Pardo.
+- Java y Spring Boot
+- Spring Security y Spring Cloud Gateway
+- Spring Data JPA y PostgreSQL
+- Flyway y Lombok
+- Auth0, OAuth 2.0, OpenID Connect y JWT
+- REST y JSON
 
-- Everson Restrepo
-- Jesus Albeiro Zuñiga
-- Brayan Hernan Meneses Macias
-- Anderson Vinasco Giraldo
+## Autenticación
 
-## 📚 Referencias
+Auth0 gestiona la identidad y autenticación mediante OAuth 2.0 y OpenID Connect. Los clientes utilizan JWT para acceder a las APIs, mientras que UrbanGuard administra las reglas de negocio, las membresías y los roles asociados a cada conjunto residencial.
 
-Ver sección de referencias en la documentación completa del proyecto (Fedelonjas, DANE, Ley 675 de 2001, Spring Security, entre otras).
-
----
-
-*Producto en fase de validación técnica y comercial — Producto Mínimo Viable (MVP).*
+UrbanGuard se encuentra actualmente en desarrollo.
