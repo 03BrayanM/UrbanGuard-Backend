@@ -1,0 +1,32 @@
+# ─────────────────────────────────────────────────────────────
+# PERFIL: development
+# Ideal para ejecución local sin infraestructura externa.
+# Redis sigue siendo necesario para el rate limiter.
+# ─────────────────────────────────────────────────────────────
+server:
+  port: 8080
+
+spring:
+  data:
+    redis:
+      host: localhost
+      port: 6379
+
+eureka:
+  client:
+    enabled: false
+
+app:
+  security:
+    enabled: false
+
+management:
+  health:
+    redis:
+      enabled: false
+
+logging:
+  level:
+    co.edu.unicauca.api_gateway: DEBUG
+    org.springframework.cloud.gateway: DEBUG
+    org.springframework.security: DEBUG

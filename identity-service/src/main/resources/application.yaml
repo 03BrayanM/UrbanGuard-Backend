@@ -1,3 +1,79 @@
 spring:
   application:
     name: identity-service
+
+  # ---- User Database (PostgreSQL, database-per-service) ----
+  # Credenciales vía variables de entorno; nunca hardcodear en Git.
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/user_database}
+    username: ${DB_USERNAME:postgres}
+    password: ${DB_PASSWORD:postgres}
+    driver-class-name: org.postgresql.Driver
+
+  jpa:
+    hibernate:
+      # En dev/prod el esquema lo gobierna Flyway (validate). Nunca create.
+      ddl-auto: validate
+    open-in-view: false
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
+        format_sql: false
+
+  # ---- Migraciones ----
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    # validate: compara los checksums con la base; crea la tabla schema_history.
+    # update aplica migraciones pendientes. create/clean no se usan en prod.
+    baseline-on-migrate: true
+
+  # ---- OAuth2 Resource Server (validación distribuida del JWT) ----
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: ${JWT_ISSUER_URI:http://localhost:8484/}
+          audiences: ${JWT_AUDIENCE:https://urbanguard.com/api}
+
+  jackson:
+    default-property-inclusion: non_null
+
+# ---- Auth0 Management API (User Service es el ÚNICO consumidor autorizado) ----
+app:
+  auth0:
+    domain: ${AUTH0_DOMAIN:dev-urbanguard.us.auth0.com}
+    client-id: ${AUTH0_CLIENT_ID:}
+    client-secret: ${AUTH0_CLIENT_SECRET:}
+    audience: ${AUTH0_AUDIENCE:https://dev-urbanguard.us.auth0.com/api/v2/}
+    connection: ${AUTH0_CONNECTION:Username-Password-Authentication}
+    timeout: 3s
+  claims:
+    # Custom claims definidos por UrbanGuard (ARCHITECTURE.md §22)
+    rol: https://urbanguard.com/rol
+    conjunto-id: https://urbanguard.com/conjunto_id
+
+server:
+  port: ${SERVER_PORT:8081}
+  error:
+    include-message: never
+    include-stacktrace: never
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      show-details: when_authorized
+      probes:
+        enabled: true
+
+logging:
+  pattern:
+    # correlationId se inyecta en MDC por CorrelationIdFilter
+    level: "%5p [${spring.application.name:}, %X{correlationId:-}]"
+  level:
+    co.edu.unicauca.identity_service: INFO
