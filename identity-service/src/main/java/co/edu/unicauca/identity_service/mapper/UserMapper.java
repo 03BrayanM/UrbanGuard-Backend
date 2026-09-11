@@ -20,8 +20,9 @@ public final class UserMapper {
         return new UserResponse(
                 u.getUserId(),
                 u.getEmail(),
-                u.getRol(),
-                u.getConjuntoId(),
+                u.getNombres(),
+                u.getApellidos(),
+                u.getTelefono(),
                 u.isActivo(),
                 u.getCreatedAt(),
                 u.getUpdatedAt());
