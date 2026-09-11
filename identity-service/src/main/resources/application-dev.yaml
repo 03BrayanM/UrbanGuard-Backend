@@ -1,0 +1,22 @@
+# Perfil desarrollo local.
+# Solo varían: defaults locales de infraestructura y nivel de log.
+# Sigue siendo PostgreSQL (User Database) — H2 está prohibido fuera de test.
+
+spring:
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    show-sql: false
+
+  flyway:
+    enabled: true
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+
+logging:
+  level:
+    co.edu.unicauca.identity_service: DEBUG
