@@ -1,0 +1,97 @@
+package co.edu.unicauca.identity_service.support;
+
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.interfaces.RSAPrivateKey;
+import java.security.interfaces.RSAPublicKey;
+import java.time.Instant;
+import java.util.List;
+
+import com.nimbusds.jose.jwk.JWKSet;
+import com.nimbusds.jose.jwk.RSAKey;
+import com.nimbusds.jose.jwk.source.ImmutableJWKSet;
+import com.nimbusds.jose.jwk.source.JWKSource;
+import com.nimbusds.jose.proc.SecurityContext;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.security.oauth2.jwt.JwtClaimsSet;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
+import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
+import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
+
+/**
+ * JWT decoder de test con clave RSA fija y utilidad para firmar tokens con los
+ * custom claims de UrbanGuard. Reemplaza el decoder del issuer-uri (que haría
+ * red real) sin tocar la lógica de autorización.
+ */
+@TestConfiguration(proxyBeanMethods = false)
+public class SecurityTestConfig {
+
+    public static final String ISSUER = "https://urbanguard-test.auth0.com/";
+    public static final String ROL_CLAIM = "https://urbanguard.com/rol";
+    public static final String CONJUNTO_CLAIM = "https://urbanguard.com/conjunto_id";
+
+    private static final KeyPair KEY_PAIR = generateKeyPair();
+
+    @Bean
+    JwtDecoder jwtDecoder() {
+        return NimbusJwtDecoder.withPublicKey((RSAPublicKey) KEY_PAIR.getPublic()).build();
+    }
+
+    /** Firma un JWT (RS256) con los claims dados. {@code rol=null} omite el claim. */
+    public static String token(String subject, String rol, Long conjuntoId, String scopes) {
+        RSAKey rsaKey = new RSAKey.Builder((RSAPublicKey) KEY_PAIR.getPublic())
+                .privateKey((RSAPrivateKey) KEY_PAIR.getPrivate())
+                .keyID("test-key")
+                .build();
+        JWKSource<SecurityContext> jwks = new ImmutableJWKSet<>(new JWKSet(rsaKey));
+        NimbusJwtEncoder encoder = new NimbusJwtEncoder(jwks);
+
+        JwtClaimsSet.Builder claims = JwtClaimsSet.builder()
+                .issuer(ISSUER)
+                .subject(subject)
+                .audience(List.of("https://urbanguard.com/api"))
+                .issuedAt(Instant.now())
+                .expiresAt(Instant.now().plusSeconds(3600));
+        if (rol != null) {
+            claims.claim(ROL_CLAIM, rol);
+        }
+        if (conjuntoId != null) {
+            claims.claim(CONJUNTO_CLAIM, conjuntoId);
+        }
+        if (scopes != null && !scopes.isBlank()) {
+            claims.claim("scope", scopes);
+        }
+        return encoder.encode(JwtEncoderParameters.from(claims.build())).getTokenValue();
+    }
+
+    /** Token firmado con otra clave → debe rechazarse por firma inválida. */
+    public static String tokenFirmaInvalida() {
+        KeyPair other = generateKeyPair();
+        RSAKey rsaKey = new RSAKey.Builder((RSAPublicKey) other.getPublic())
+                .privateKey((RSAPrivateKey) other.getPrivate())
+                .keyID("other-key")
+                .build();
+        JWKSource<SecurityContext> jwks = new ImmutableJWKSet<>(new JWKSet(rsaKey));
+        NimbusJwtEncoder encoder = new NimbusJwtEncoder(jwks);
+        JwtClaimsSet claims = JwtClaimsSet.builder()
+                .issuer(ISSUER)
+                .subject("intruso")
+                .audience(List.of("https://urbanguard.com/api"))
+                .issuedAt(Instant.now())
+                .expiresAt(Instant.now().plusSeconds(3600))
+                .build();
+        return encoder.encode(JwtEncoderParameters.from(claims)).getTokenValue();
+    }
+
+    private static KeyPair generateKeyPair() {
+        try {
+            KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
+            generator.initialize(2048);
+            return generator.generateKeyPair();
+        } catch (Exception e) {
+            throw new IllegalStateException("No se pudo generar la clave de test", e);
+        }
+    }
+}

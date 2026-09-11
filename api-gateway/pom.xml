@@ -2,59 +2,122 @@
 <project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
 	xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
 	<modelVersion>4.0.0</modelVersion>
+
 	<parent>
 		<groupId>org.springframework.boot</groupId>
 		<artifactId>spring-boot-starter-parent</artifactId>
-		<version>4.1.1</version>
-		<relativePath/> <!-- lookup parent from repository -->
+		<version>3.4.3</version>
+		<relativePath/>
 	</parent>
+
 	<groupId>co.edu.unicauca</groupId>
 	<artifactId>api-gateway</artifactId>
 	<version>0.0.1-SNAPSHOT</version>
-	<name/>
-	<description/>
-	<url/>
-	<licenses>
-		<license/>
-	</licenses>
-	<developers>
-		<developer/>
-	</developers>
-	<scm>
-		<connection/>
-		<developerConnection/>
-		<tag/>
-		<url/>
-	</scm>
+	<name>api-gateway</name>
+	<description>API Gateway centralizado para UrbanGuard - Microservices Architecture</description>
+
 	<properties>
 		<java.version>21</java.version>
-		<spring-cloud.version>2025.1.3</spring-cloud.version>
+		<spring-cloud.version>2024.0.0</spring-cloud.version>
 	</properties>
+
 	<dependencies>
+
+		<!-- ═══════════════════════════════════════════════════════════════
+		     FASE 1: CORE - Routing reactivo (WebFlux + Reactor Netty)
+		     ═══════════════════════════════════════════════════════════════
+		     Incluye transitivamente: spring-boot-starter-webflux,
+		     reactor-netty (servidor HTTP no bloqueante),
+		     spring-cloud-gateway-server (motor de rutas, predicados, filtros).
+		     NO incluye spring-boot-starter-web (Tomcat/Servlet). -->
+		<dependency>
+			<groupId>org.springframework.cloud</groupId>
+			<artifactId>spring-cloud-starter-gateway</artifactId>
+		</dependency>
+
+		<!-- ═══════════════════════════════════════════════════════════════
+		     FASE 4: LOAD BALANCING - Client-Side Load Balancer
+		     ═══════════════════════════════════════════════════════════════
+		     Activa el esquema lb:// en URIs de rutas.
+		     Resuelve instancias desde DiscoveryClient con RoundRobin. -->
+		<dependency>
+			<groupId>org.springframework.cloud</groupId>
+			<artifactId>spring-cloud-starter-loadbalancer</artifactId>
+		</dependency>
+
+		<!-- ═══════════════════════════════════════════════════════════════
+		     FASE 3: SERVICE DISCOVERY - Eureka Client
+		     ═══════════════════════════════════════════════════════════════
+		     Registra el Gateway y descubre microservicios en Eureka.
+		     Se deshabilita en dev via eureka.client.enabled=false. -->
+		<dependency>
+			<groupId>org.springframework.cloud</groupId>
+			<artifactId>spring-cloud-starter-netflix-eureka-client</artifactId>
+		</dependency>
+
+		<!-- ═══════════════════════════════════════════════════════════════
+		     FASE 5: SECURITY - OAuth2 Resource Server (JWT)
+		     ═══════════════════════════════════════════════════════════════
+		     Valida firma JWT, expiración, issuer y audience.
+		     Incluye JWTDecoder reactive y JWKS auto-configurado. -->
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter-security</artifactId>
 		</dependency>
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
-			<artifactId>spring-boot-starter-security-oauth2-resource-server</artifactId>
-		</dependency>
-		<dependency>
-			<groupId>org.springframework.cloud</groupId>
-			<artifactId>spring-cloud-starter-gateway-server-webmvc</artifactId>
+			<artifactId>spring-boot-starter-oauth2-resource-server</artifactId>
 		</dependency>
 
+		<!-- ═══════════════════════════════════════════════════════════════
+		     FASE 6: RATE LIMITING - Redis Reactivo
+		     ═══════════════════════════════════════════════════════════════
+		     Estado distribuido de tokens para Rate Limiting atómico.
+		     Sin Redis, RequestRateLimiter no puede funcionar. -->
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
-			<artifactId>spring-boot-starter-security-oauth2-resource-server-test</artifactId>
+			<artifactId>spring-boot-starter-data-redis-reactive</artifactId>
+		</dependency>
+
+		<!-- ═══════════════════════════════════════════════════════════════
+		     FASE 7: RESILIENCIA - Circuit Breaker + Retry
+		     ═══════════════════════════════════════════════════════════════
+		     Resilience4j para Circuit Breaker + TimeLimiter.
+		     El Retry nativo del Gateway ya incluye backoff. -->
+		<dependency>
+			<groupId>org.springframework.cloud</groupId>
+			<artifactId>spring-cloud-starter-circuitbreaker-reactor-resilience4j</artifactId>
+		</dependency>
+
+		<!-- ═══════════════════════════════════════════════════════════════
+		     FASE 9: OBSERVABILITY - Actuator + Prometheus
+		     ═══════════════════════════════════════════════════════════════
+		     Health checks, métricas HTTP, estado de circuit breakers,
+		     rutas activas y exportación a formato Prometheus. -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-actuator</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>io.micrometer</groupId>
+			<artifactId>micrometer-registry-prometheus</artifactId>
+		</dependency>
+
+		<!-- ═══════════════════════════════════════════════════════════════
+		     TESTING
+		     ═══════════════════════════════════════════════════════════════ -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-test</artifactId>
 			<scope>test</scope>
 		</dependency>
 		<dependency>
-			<groupId>org.springframework.boot</groupId>
-			<artifactId>spring-boot-starter-security-test</artifactId>
+			<groupId>io.projectreactor</groupId>
+			<artifactId>reactor-test</artifactId>
 			<scope>test</scope>
 		</dependency>
 	</dependencies>
+
 	<dependencyManagement>
 		<dependencies>
 			<dependency>

@@ -1,0 +1,29 @@
+# Perfil de test: simplifica la configuración para no depender
+# de Redis, Eureka ni servicios downstream reales.
+app:
+  security:
+    enabled: false
+
+eureka:
+  client:
+    enabled: false
+
+management:
+  health:
+    redis:
+      enabled: false
+
+spring:
+  cloud:
+    gateway:
+      # Sin Redis -> sin rate limiter en test
+      routes:
+        - id: identity-service
+          uri: http://localhost:8081
+          predicates:
+            - Path=/api/users/**, /api/auth/**
+
+        - id: community-service
+          uri: http://localhost:8082
+          predicates:
+            - Path=/api/community/**

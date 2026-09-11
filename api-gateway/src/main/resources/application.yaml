@@ -1,3 +1,209 @@
+server:
+  port: 8080
+
 spring:
   application:
     name: api-gateway
+
+  # ─────────────────────────────────────────────────────────────
+  # REDIS (FASE 6: Rate Limiting distribuido)
+  # Requerido por RequestRateLimiter. Iniciar con:
+  #   docker-compose up -d redis
+  # ─────────────────────────────────────────────────────────────
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      timeout: 2s
+
+  # ─────────────────────────────────────────────────────────────
+  # SECURITY (FASE 5: JWT Validation como Resource Server)
+  # issuer-uri resuelve automáticamente el JWKS del Authorization Server.
+  # ─────────────────────────────────────────────────────────────
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: ${JWT_ISSUER_URI:http://localhost:9000}
+
+  cloud:
+    gateway:
+      # ─────────────────────────────────────────────────────────
+      # TIMEOUTS (FASE 7: Resiliencia)
+      # connect-timeout: tiempo para establecer conexión TCP.
+      # response-timeout: tiempo máximo de espera de la respuesta.
+      # ─────────────────────────────────────────────────────────
+      httpclient:
+        connect-timeout: 2000
+        response-timeout: 5s
+
+      # ─────────────────────────────────────────────────────────
+      # CORS (FASE 8: Cross-Origin Resource Sharing)
+      # Se centraliza en el Gateway para proteger los microservicios.
+      # ─────────────────────────────────────────────────────────
+      globalcors:
+        cors-configurations:
+          '[/**]':
+            allowed-origins: ${CORS_ORIGINS:http://localhost:3000}
+            allowed-methods:
+              - GET
+              - POST
+              - PUT
+              - DELETE
+              - OPTIONS
+            allowed-headers:
+              - Authorization
+              - Content-Type
+              - X-Correlation-ID
+              - X-User-Id
+              - X-User-Roles
+            allow-credentials: true
+            max-age: 3600
+
+      # ─────────────────────────────────────────────────────────
+      # RUTAS (FASE 1: Routing)
+      # uri puede ser http://<host>:<puerto> (dev) o lb://<servicio> (prod).
+      # En prod se requiere Service Discovery + LoadBalancer.
+      # ─────────────────────────────────────────────────────────
+      routes:
+
+        # ───────────────────────────────────────────────────────
+        # IDENTITY SERVICE (Auth/Users)
+        # ───────────────────────────────────────────────────────
+        - id: identity-service
+          uri: ${IDENTITY_SERVICE_URI:http://localhost:8081}
+          predicates:
+            - Path=/api/users/**, /api/auth/**
+          filters:
+            - AddRequestHeader=X-Gateway-Source, UrbanGuard-Gateway
+            - AddResponseHeader=X-Gateway-Version, 1.0.0
+
+            # FASE 6: Rate Limiting (Token Bucket en Redis)
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: 10
+                redis-rate-limiter.burstCapacity: 20
+                redis-rate-limiter.requestedTokens: 1
+                key-resolver: "#{@userKeyResolver}"
+
+            # FASE 7: Circuit Breaker con fallback local
+            - name: CircuitBreaker
+              args:
+                name: identityServiceCB
+                fallbackUri: forward:/fallback/identity
+
+            # FASE 7: Retry controlado (SÓLO métodos idempotentes)
+            - name: Retry
+              args:
+                retries: 3
+                statuses: BAD_GATEWAY, SERVICE_UNAVAILABLE, GATEWAY_TIMEOUT
+                methods: GET
+                backoff:
+                  firstBackoff: 100ms
+                  maxBackoff: 1000ms
+                  factor: 2
+                  basedOnPreviousValue: true
+
+        # ───────────────────────────────────────────────────────
+        # COMMUNITY SERVICE (Posts/Comentarios/Alertas)
+        # ───────────────────────────────────────────────────────
+        - id: community-service
+          uri: ${COMMUNITY_SERVICE_URI:http://localhost:8082}
+          predicates:
+            - Path=/api/community/**
+          filters:
+            - AddRequestHeader=X-Gateway-Source, UrbanGuard-Gateway
+            - AddResponseHeader=X-Gateway-Version, 1.0.0
+
+            # FASE 6: Rate Limiting (Token Bucket en Redis)
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: 10
+                redis-rate-limiter.burstCapacity: 20
+                redis-rate-limiter.requestedTokens: 1
+                key-resolver: "#{@userKeyResolver}"
+
+            # FASE 7: Circuit Breaker con fallback local
+            - name: CircuitBreaker
+              args:
+                name: communityServiceCB
+                fallbackUri: forward:/fallback/community
+
+            # FASE 7: Retry controlado (SÓLO métodos idempotentes)
+            - name: Retry
+              args:
+                retries: 3
+                statuses: BAD_GATEWAY, SERVICE_UNAVAILABLE, GATEWAY_TIMEOUT
+                methods: GET
+                backoff:
+                  firstBackoff: 100ms
+                  maxBackoff: 1000ms
+                  factor: 2
+                  basedOnPreviousValue: true
+
+# ─────────────────────────────────────────────────────────────
+# PROPIEDADES DE LA APLICACIÓN
+# ─────────────────────────────────────────────────────────────
+app:
+  security:
+    enabled: ${SECURITY_ENABLED:false}
+
+# ─────────────────────────────────────────────────────────────
+# RESILIENCE4J (FASE 7: Circuit Breaker)
+# Configuración de los circuit breakers por servicio.
+# ─────────────────────────────────────────────────────────────
+resilience4j:
+  circuitbreaker:
+    instances:
+      identityServiceCB:
+        sliding-window-type: COUNT_BASED
+        sliding-window-size: 10
+        minimum-number-of-calls: 5
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 10s
+        permitted-number-of-calls-in-half-open-state: 3
+      communityServiceCB:
+        sliding-window-type: COUNT_BASED
+        sliding-window-size: 10
+        minimum-number-of-calls: 5
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 10s
+        permitted-number-of-calls-in-half-open-state: 3
+
+# ─────────────────────────────────────────────────────────────
+# EUREKA (FASE 3: Service Discovery)
+# Deshabilitado por defecto; habilitar en application-prod.yaml
+# ─────────────────────────────────────────────────────────────
+eureka:
+  client:
+    enabled: ${EUREKA_ENABLED:false}
+    service-url:
+      defaultZone: ${EUREKA_URI:http://localhost:8761/eureka/}
+  instance:
+    prefer-ip-address: true
+
+# ─────────────────────────────────────────────────────────────
+# ACTUATOR (FASE 9: Observabilidad)
+# ─────────────────────────────────────────────────────────────
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health, info, metrics, prometheus, gateway
+  endpoint:
+    health:
+      show-details: when_authorized
+    gateway:
+      enabled: true
+  metrics:
+    tags:
+      application: ${spring.application.name}
+
+# ─────────────────────────────────────────────────────────────
+# LOGGING (Spring Boot logging, sin System.out)
+# ─────────────────────────────────────────────────────────────
+logging:
+  level:
+    co.edu.unicauca.api_gateway: DEBUG
+    org.springframework.cloud.gateway: INFO
+    org.springframework.security: INFO

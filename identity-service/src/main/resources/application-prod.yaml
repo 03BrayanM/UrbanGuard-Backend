@@ -1,0 +1,36 @@
+# Perfil producción.
+# Todos los valores sensibles llegan obligatoriamente por variables de entorno.
+# Aquí no hay defaults locales: si falta una variable, la app no arranca (fail fast).
+
+spring:
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+
+  flyway:
+    enabled: true
+
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: ${JWT_ISSUER_URI}
+          audiences: ${JWT_AUDIENCE}
+
+app:
+  auth0:
+    domain: ${AUTH0_DOMAIN}
+    client-id: ${AUTH0_CLIENT_ID}
+    client-secret: ${AUTH0_CLIENT_SECRET}
+    audience: ${AUTH0_AUDIENCE}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+
+logging:
+  level:
+    co.edu.unicauca.identity_service: INFO
