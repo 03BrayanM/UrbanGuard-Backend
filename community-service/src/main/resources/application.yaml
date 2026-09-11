@@ -1,3 +1,34 @@
 spring:
   application:
     name: community-service
+
+  datasource:
+    url: ${COMMUNITY_DB_URL:jdbc:postgresql://localhost:5432/urbanguard_community}
+    username: ${COMMUNITY_DB_USER:community}
+    password: ${COMMUNITY_DB_PASSWORD}
+
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: ${AUTH0_ISSUER_URI}
+          audiences:
+            - ${AUTH0_AUDIENCE}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never

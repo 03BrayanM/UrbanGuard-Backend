@@ -1,13 +1,50 @@
 package co.edu.unicauca.community_service;
 
-import org.junit.jupiter.api.Test;
-import org.springframework.boot.test.context.SpringBootTest;
+import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
-@SpringBootTest
+import java.sql.Connection;
+import java.sql.ResultSet;
+import java.sql.Statement;
+
+import javax.sql.DataSource;
+
+import org.flywaydb.core.Flyway;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+
+@SpringBootTest(properties = {
+	"AUTH0_ISSUER_URI=https://issuer.test/",
+	"AUTH0_AUDIENCE=urbanguard-test"
+})
+@EnabledIfEnvironmentVariable(named = "COMMUNITY_DB_PASSWORD", matches = ".+")
 class CommunityServiceApplicationTests {
 
+	@Autowired
+	private DataSource dataSource;
+
+	@Autowired
+	private Flyway flyway;
+
+	@MockitoBean
+	private JwtDecoder jwtDecoder;
+
 	@Test
-	void contextLoads() {
+	void contextConnectsToOwnedDatabaseAndRunsFlyway() throws Exception {
+		try (Connection connection = dataSource.getConnection();
+			 Statement statement = connection.createStatement();
+			 ResultSet result = statement.executeQuery("select current_database(), current_user")) {
+			result.next();
+			assertAll(
+				() -> assertEquals("urbanguard_community", result.getString(1)),
+				() -> assertEquals("community", result.getString(2)),
+				() -> assertEquals(0, flyway.info().pending().length)
+			);
+		}
 	}
 
 }
