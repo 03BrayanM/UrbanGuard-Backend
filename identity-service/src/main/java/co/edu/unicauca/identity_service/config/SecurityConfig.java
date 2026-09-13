@@ -30,9 +30,9 @@ import org.springframework.security.web.SecurityFilterChain;
  *
  * <p><strong>RBAC y custom claims:</strong> el rol llega en el claim
  * {@code https://urbanguard.com/rol} y se traduce a authority {@code ROLE_*} vía
- * {@link JwtAuthenticationConverter}. El {@code conjunto_id} NO se usa para
- * autoridades: se extrae por {@link Claims} para el aislamiento de datos (§23),
- * que se aplica en la capa de servicio contra el {code conjuntoId} persistido.
+ * {@link JwtAuthenticationConverter}. El claim lo emite Auth0 (los roles de
+ * UrbanGuard); este servicio solo lo lee para autorizar. Usuario puro: no hay
+ * {@code conjunto_id} que aislar aquí.
  */
 @Configuration
 @EnableMethodSecurity

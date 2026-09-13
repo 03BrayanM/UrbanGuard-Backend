@@ -12,7 +12,6 @@ import java.util.Map;
 import java.util.Optional;
 
 import co.edu.unicauca.identity_service.config.Auth0Properties;
-import co.edu.unicauca.identity_service.enums.Rol;
 import co.edu.unicauca.identity_service.exception.Auth0Exception;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -59,8 +58,11 @@ public class Auth0Client {
     private record CachedToken(String accessToken, Instant expiresAt) {
     }
 
-    /** Respuesta mínima de Auth0 que le interesa al servicio. */
-    public record Auth0User(String userId, String email, Map<String, Object> appMetadata) {
+    /**
+     * Respuesta mínima de Auth0 que le interesa al servicio. Sin
+     * {@code app_metadata}: el identity service no administra rol/conjunto.
+     */
+    public record Auth0User(String userId, String email) {
     }
 
     public Auth0Client(Auth0Properties props, ObjectMapper objectMapper, RestClient.Builder builder) {
@@ -86,7 +88,7 @@ public class Auth0Client {
                 .uri(builder -> builder.scheme("https").host(props.domain())
                         .path("/api/v2/users-by-email")
                         .queryParam("email", email)
-                        .queryParam("fields", "user_id,email,app_metadata")
+                        .queryParam("fields", "user_id,email")
                         .build())
                 .header(HttpHeaders.AUTHORIZATION, bearer())
                 .exchange((req, res) -> parse(res, LIST)));
@@ -95,16 +97,16 @@ public class Auth0Client {
 
     /**
      * Crea la cuenta en Auth0 con una contraseña temporal (generada y descartada,
-     * jamás persistida) y los metadatos de rol/conjunto. El email llega verificado
-     * porque la creación proviene de una aceptación administrativa.
+     * jamás persistida). El email llega verificado porque la creación proviene de
+     * una aceptación administrativa. Usuario puro: NO se envía {@code app_metadata}
+     * (rol/conjunto no se administran desde este servicio).
      */
-    public Auth0User createUser(String email, Rol rol, Long conjuntoId) {
+    public Auth0User createUser(String email) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("email", email);
         body.put("password", generateTemporaryPassword());
         body.put("connection", props.connection());
         body.put("email_verified", true);
-        body.put("app_metadata", appMetadata(rol, conjuntoId));
 
         Map<String, Object> created = execute(() -> managementClient.post()
                 .uri(uri("/api/v2/users"))
@@ -114,18 +116,7 @@ public class Auth0Client {
                 .exchange((req, res) -> parse(res, OBJECT)));
         return new Auth0User(
                 (String) created.get("user_id"),
-                (String) created.getOrDefault("email", email),
-                asMap(created.get("app_metadata")));
-    }
-
-    /** Actualiza rol/conjunto en {@code app_metadata} (Auth0 hace merge de primer nivel). */
-    public void updateAppMetadata(String userId, Rol rol, Long conjuntoId) {
-        execute(() -> managementClient.patch()
-                .uri(uri("/api/v2/users/{userId}"), userId)
-                .header(HttpHeaders.AUTHORIZATION, bearer())
-                .contentType(MediaType.APPLICATION_JSON)
-                .body(Map.of("app_metadata", appMetadata(rol, conjuntoId)))
-                .exchange((req, res) -> parse(res, OBJECT)));
+                (String) created.getOrDefault("email", email));
     }
 
     /** Bloquea (true) o desbloquea (false) el acceso del usuario en Auth0. */
@@ -144,23 +135,10 @@ public class Auth0Client {
         return "https://" + props.domain() + path;
     }
 
-    private Map<String, Object> appMetadata(Rol rol, Long conjuntoId) {
-        Map<String, Object> meta = new LinkedHashMap<>();
-        meta.put("rol", rol.name());
-        meta.put("conjunto_id", String.valueOf(conjuntoId));
-        return meta;
-    }
-
     private Auth0User toAuth0User(Map<String, Object> user) {
         return new Auth0User(
                 (String) user.get("user_id"),
-                (String) user.getOrDefault("email", ""),
-                asMap(user.get("app_metadata")));
-    }
-
-    @SuppressWarnings("unchecked")
-    private Map<String, Object> asMap(Object value) {
-        return value instanceof Map<?, ?> m ? (Map<String, Object>) m : Map.of();
+                (String) user.getOrDefault("email", ""));
     }
 
     private String bearer() {

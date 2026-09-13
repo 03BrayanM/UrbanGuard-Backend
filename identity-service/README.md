@@ -1,11 +1,16 @@
-# UrbanGuard — Identity Service (User Service)
+#ww UrbanGuard — Identity Service (User Service)
 
 Microservicio de identidad y usuarios de UrbanGuard. En el repo se llama
 `identity-service`; el API Gateway lo expone en `/api/users/**`.
 
-> Pertenece al EPIC-001. Implementa **HU-005** (edición de rol/conjunto),
-> **HU-006** (desactivación de usuarios) y el lado receptor de **HU-039**
-> (provisión de usuarios tras aprobar una solicitud de vinculación).
+> Pertenece al EPIC-001. Implementa **HU-006** (desactivación de usuarios) y el
+> lado receptor de **HU-039** (provisión de usuarios tras aprobar una solicitud de
+> vinculación).
+>
+> **Usuario puro**: guarda solo la cuenta (userId de Auth0), email y datos
+> personales (nombres, apellidos, teléfono). NO guarda `rol` ni `conjunto_id`:
+> esos conceptos viven en Auth0 (emisión de claims del JWT) y en los servicios de
+> dominio que los consumen.
 >
 > No implementa login/registro/recuperación (HU-001/002/003): eso ocurre 100% en Auth0.
 
@@ -15,9 +20,12 @@ Microservicio de identidad y usuarios de UrbanGuard. En el repo se llama
 
 - **Auth0** es la única fuente de identidad: autentica, emite y firma los JWT y
   administra las cuentas. Este servicio **nunca guarda passwords** ni implementa login.
-- **`Usuario` ≠ `Persona`**: `Usuario` aquí es la cuenta/login (con su `rol` y
-  `conjunto_id`); `Persona` (Resident Service) es el registro censal. Son dominios de
+- **`Usuario` ≠ `Persona`**: `Usuario` aquí es la cuenta/login (userId, email y datos
+  personales); `Persona` (Resident Service) es el registro censal. Son dominios de
   servicios distintos, jamás compartidos.
+- **Usuario puro**: este servicio **no persiste `rol` ni `conjunto_id`**. El rol y el
+  conjunto del JWT los emite Auth0 y los consumen los servicios de dominio; aquí no se
+  administran ni se aíslan datos por conjunto.
 - **Database-per-service**: este servicio solo toca su **User Database** (PostgreSQL);
   cualquier otro servicio le pide datos vía REST, nunca por SQL directo.
 - Este servicio es el **único** autorizado a llamar la Auth0 Management API.
@@ -45,7 +53,7 @@ Microservicio de identidad y usuarios de UrbanGuard. En el repo se llama
                      │ (privada)   │    │  • Management API v2 │
                      └─────────────┘    └──────────────────────┘
 
-  Resident Service ──► [email, rol, conjunto_id] ──► identity-service ──► Auth0 + DB
+  Resident Service ──► [email, nombres, apellidos, telefono] ──► identity-service ──► Auth0 + DB
 ```
 
 Principios:
@@ -53,7 +61,10 @@ Principios:
 - **Seguridad distribuida (Zero Trust)**: el JWT se valida **localmente** (firma vía
   JWKS, `exp`, `iss`, `aud`); no se llama a Auth0 por cada request.
 - **Auth0 primero, DB después** (§19.2): la identidad real está en Auth0; la DB local
-  es una proyección operativa del perfil (`rol`, `conjunto_id`, `activo`).
+  es una proyección operativa del perfil de la cuenta (`email`, datos personales,
+  `activo`).
+- **Usuario puro**: `rol`/`conjunto_id` NO se escriben aquí. Auth0 los emite como
+  claims del JWT y cada servicio de dominio los interpreta.
 - **Stateless**: sin sesiones ni estado en memoria; escala horizontalmente.
 
 ---
@@ -70,57 +81,53 @@ identity-service solo interviene en el paso final de **provisión** (HU-039).
     (email + password). Nace la cuenta "auth0|<id>".
 
  2. Solicitud de vinculación (Resident Service)
-    El usuario pide "unirme al conjunto X" con su rol esperado.
-    El registro censal (Persona) valida; el admin del conjunto aprueba.
+    El usuario pide "unirme al conjunto X". El registro censal (Persona) valida;
+    el admin del conjunto aprueba. El rol/conjunto los gestiona el flujo de
+    dominio (y Auth0 emite los claims); este servicio no participa.
 
  3. Provisión → identity-service (HU-039)
     Resident Service llama POST /api/users
-      { "email": "...", "rol": "RESIDENT", "conjuntoId": 10 }
+      { "email": "...", "nombres": "...", "apellidos": "...", "telefono": "..." }
     (solo ADMIN o M2M con scope write:users; nunca un usuario final)
 
  4. Dentro de identity-service (UserService.provision)
-    a. ¿Ya existe localmente?      → responde el existente (idempotente)
-    b. ¿Ya existe en Auth0?        → no duplica; SÍ actualiza app_metadata
-                                      (rol + conjunto_id) → convierte la cuenta
-    c. No existe en Auth0          → Auth0Client.createUser (password temporal
-                                      descartada, email_verified=true)
-    d. Guarda en User DB           → users (user_id, email, rol, conjunto_id, activo)
-    e. Carrera B0001 o UNIQUE      → recupera y devuelve al ganador (idempotencia)
+    a. ¿Ya existe localmente?  → responde el existente (idempotente)
+    b. ¿Ya existe en Auth0?    → no duplica; reutiliza el userId existente
+    c. No existe en Auth0      → Auth0Client.createUser (solo email; password
+                                 temporal descartada, email_verified=true)
+    d. Guarda en User DB       → users (user_id, email, nombres, apellidos,
+                                 telefono, activo)
+    e. Carrera B0001 o UNIQUE  → recupera y devuelve al ganador (idempotencia)
 
  5. Login siguiente
-    Auth0 emite el JWT con los custom claims:
-      https://urbanguard.com/rol         = "RESIDENT"
-      https://urbanguard.com/conjunto_id = 10
+    Auth0 emite el JWT con los custom claims (rol, conjunto_id, etc.) que haya
+    configurado el equipo (Actions/Rules o un flujo de dominio externo).
     Cualquier servicio valida la firma localmente (Zero Trust).
 ```
 
 Reglas clave:
 
-- El **rol y conjunto** nunca los elige el usuario final: los decide el Resident Service
-  al aprobar la vinculación (la provisión solo admite ADMIN/M2M).
+- El identity service se limita a la cuenta: nunca decide rol ni conjunto del usuario.
 - Si la cuenta **ya existía** en Auth0 (p. ej. el usuario se registró solo antes de ser
-  aprobado), el paso 4b **convierte** esa cuenta en residente del conjunto actualizando
-  `app_metadata`; no se crea una segunda cuenta.
+  aprobado), el paso 4b reutiliza ese `userId`; no se crea una segunda cuenta.
 - La contraseña temporal del paso 4c se genera y descarta: al llegar
   `email_verified=true`, la activación del password queda en manos de Auth0/emails.
 
-### Roles de personal (GUARD / ADMIN): sin vinculación
+### Personal (GUARD / ADMIN)
 
-La solicitud de vinculación es **solo para RESIDENT**. El personal (GUARD, ADMIN) se
-**provisiona directo** por un admin con el mismo `POST /api/users` — no pasa por
-solicitud/aprobación:
+El identity service provisiona **cuentas**; el rol (GUARD, ADMIN, RESIDENT) lo asigna
+el flujo de dominio (Resident/Community Service → Auth0 Actions/Rules), no este
+servicio. Cualquier cuenta se crea con el mismo `POST /api/users`:
 
 ```
-Admin → POST /api/users { "email": "guard@example.com", "rol": "GUARD", "conjuntoId": 10 }
+Admin → POST /api/users { "email": "guard@example.com", "nombres": "...", "apellidos": "..." }
                               │  (ADMIN o M2M write:users)
          identity-service → ¿existe en Auth0? (findUserByEmail)
-              ├─ Sí  → actualiza app_metadata (rol+conjunto) y guarda/actualiza local
+              ├─ Sí  → reutiliza el userId existente y guarda/actualiza local
               └─ No  → crea en Auth0 (password temporal descartada) y guarda local
 ```
 
-Es el mismo flujo idempotente de la provisión: `UserService.provision` acepta cualquier
-`Rol`, así que crear a un GUARD no requiere un mecanismo distinto, solo que el emisor sea
-un ADMIN (o servicio M2M autorizado).
+Es el mismo flujo idempotente de la provisión: `UserService.provision` no conoce roles.
 
 ### ¿Y una Persona sin correo (solo censo)?
 
@@ -138,8 +145,7 @@ Usuario (auth0 + identity)       → es una cuenta → requiere email
 - Si se intentara igualmente provisionarlo, `CreateUserRequest` exige `@NotBlank @Email`
   → el API responde **400**, nunca llega a Auth0.
 - Cuando esa Persona obtenga correo (o quiera entrar), se **auto-registra en Auth0**, y la
-  vinculación posterior **enlaza la Persona existente con ese email**; entonces la
-  provisión la encuentra por email y la **convierte** en Usuario.
+  provisión posterior la encuentra por email y la **enlaza** con la cuenta (sin duplicar).
 
 Frontera del dominio: *una cuenta sin login no se crea; un censado sin correo no se
 provisiona.*
@@ -153,7 +159,7 @@ src/main/java/co/edu/unicauca/identity_service/
 ├── IdentityServiceApplication.java   → @SpringBootApplication (entrada)
 ├── controller/                       → capa HTTP (endpoints REST)
 ├── service/                          → capa de negocio (reglas + orquestación)
-├── repository/ + entity/ + enums/    → capa de datos (JPA / Spring Data)
+├── repository/ + entity/          → capa de datos (JPA / Spring Data)
 ├── client/auth0/                     → único cliente de la Management API
 ├── dto/ + mapper/                    → contratos de entrada/salida + conversión
 ├── exception/                        → manejo central de errores (ApiError)
@@ -165,37 +171,40 @@ src/main/java/co/edu/unicauca/identity_service/
 |---|---|---|
 | **Web** | `controller/UserController` | Recibir HTTP, validar DTOs, `@PreAuthorize`, delegar. Sin lógica. |
 | **Negocio** | `service/UserService` | Reglas de negocio, idempotencia, consistencia Auth0↔DB. |
-| **Datos** | `entity/Usuario`, `repository/UserRepository`, `enums/Rol` | Persistencia JPA. |
+| **Datos** | `entity/Usuario`, `repository/UserRepository` | Persistencia JPA. |
 | **Externo** | `client/auth0/Auth0Client` | Única puerta a la Auth0 Management API (token cache, timeouts). |
-| **Contratos** | `dto/CreateUserRequest`, `UpdateUserRequest`, `UserResponse`, `mapper/UserMapper` | JSON de entrada/salida (nunca la entidad). |
+| **Contratos** | `dto/CreateUserRequest`, `UserResponse`, `mapper/UserMapper` | JSON de entrada/salida (nunca la entidad). |
 | **Errores** | `exception/*` + `GlobalExceptionHandler` | `ApiError` uniforme con `correlationId`. |
 | **Infra** | `config/SecurityConfig`, `Auth0Properties`, `ClaimsProperties`, `security/Claims`, `filter/CorrelationIdFilter`, `RequestLoggingFilter` | Seguridad OAuth2/JWT, claims, correlación, logs. |
 
-### Flujo de una petición (ej. `PUT /api/users/auth0|123`, HU-005)
+### Flujo de una petición (ej. `POST /api/users`, HU-039)
 
 ```
 1. CorrelationIdFilter          → genera/hereda X-Correlation-ID (MDC)
 2. RequestLoggingFilter         → log de entrada
 3. Spring Security              → valida JWT localmente (firma/exp/iss/aud)
-4. @PreAuthorize("hasRole('ADMIN')")
-5. security/Claims              → rol y conjunto_id se leen del JWT (no del body)
-6. UserController.update        → delegar en el service
-7. UserService.update           → 1) Auth0Client.updateAppMetadata (Auth0 primero)
-                                    2) repository.saveAndFlush   (DB después)
+4. @PreAuthorize("hasRole('ADMIN') or hasAuthority('SCOPE_write:users')")
+5. security/Claims              → el rol del JWT (si existe) ya está como ROLE_
+6. UserController.create        → delegar en el service
+7. UserService.provision        → 1) Auth0Client.findUserByEmail / createUser (Auth0 primero)
+                                    2) repository.saveAndFlush           (DB después)
 8. GlobalExceptionHandler       → si algo falla: ApiError JSON con correlationId
 9. RequestLoggingFilter         → log de salida con duración
 ```
 
-### Roles (`enums/Rol`)
+### RBAC (claim `https://urbanguard.com/rol`)
+
+Autorización vía el claim `rol` que emite Auth0 (usuario puro: el servicio solo lo
+lee del token, no lo persiste ni lo administra):
 
 | Constante | Claim JWT (`https://urbanguard.com/rol`) | Permisos |
 |---|---|---|
-| `ADMIN` | `ADMIN` | Todo: crear/editar/desactivar/listar |
-| `GUARD` | `GUARD` | Autenticado (consume el API) |
-| `RESIDENT` | `RESIDENT` | Autenticado (consume el API) |
+| `ADMIN` | `ADMIN` | Crear / desactivar / listar |
+| `GUARD` | `GUARD` | Autenticado (sin permisos administrativos) |
+| `RESIDENT` | `RESIDENT` | Autenticado (sin permisos administrativos) |
 
-El claim `https://urbanguard.com/conjunto_id` define el aislamiento: cada usuario solo
-ve/manipula registros de **su** conjunto (403 si intenta otro).
+No existe admin de conjunto local: sin `conjunto_id` persistido, el aislamiento por
+conjunto se resuelve en los servicios de dominio, no aquí.
 
 ---
 
@@ -206,10 +215,8 @@ Base: `http://localhost:8081` · Ruta controlador: `/api/users`
 | Método | Ruta | Rol | HU | Comportamiento |
 |---|---|---|---|---|
 | `POST` | `/api/users` | `ADMIN` o scope `write:users` (M2M) | HU-039 | Provisión idempotente |
-| `GET` | `/api/users/{userId}` | `ADMIN` | — | Detalle (solo su conjunto) |
-| `GET` | `/api/users?rol=` | `ADMIN` | — | Listado de su conjunto |
-| `PUT` | `/api/users/{userId}` | `ADMIN` | HU-005 | Fija estado destino (idempotente) |
-| `PATCH` | `/api/users/{userId}` | `ADMIN` | HU-005 | Edición parcial |
+| `GET` | `/api/users/{userId}` | `ADMIN` | — | Detalle de usuario |
+| `GET` | `/api/users` | `ADMIN` | — | Listado de usuarios activos |
 | `DELETE` | `/api/users/{userId}` | `ADMIN` | HU-006 | Soft delete / desactivación |
 
 ### Ejemplos
@@ -219,15 +226,16 @@ Base: `http://localhost:8081` · Ruta controlador: `/api/users`
 curl -X POST http://localhost:8081/api/users \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer <JWT>" \
-  -d '{"email":"residente@example.com","rol":"RESIDENT","conjuntoId":10}'
+  -d '{"email":"residente@example.com","nombres":"Ana Lucía","apellidos":"Gómez Pérez","telefono":"+57 300 1234567"}'
 ```
 ```json
 // 201 Created
 {
   "userId": "auth0|abc123",
   "email": "residente@example.com",
-  "rol": "RESIDENT",
-  "conjuntoId": 10,
+  "nombres": "Ana Lucía",
+  "apellidos": "Gómez Pérez",
+  "telefono": "+57 300 1234567",
   "activo": true,
   "createdAt": "2026-09-09T10:00:00Z",
   "updatedAt": "2026-09-09T10:00:00Z"
@@ -235,14 +243,12 @@ curl -X POST http://localhost:8081/api/users \
 ```
 
 ```bash
-# Edición HU-005 (PUT = estado completo e idempotente)
-curl -X PUT http://localhost:8081/api/users/auth0|abc123 \
-  -H "Content-Type: application/json" \
-  -H "Authorization: Bearer <JWT>" \
-  -d '{"rol":"GUARD","conjuntoId":10}'
+# Detalle
+curl http://localhost:8081/api/users/auth0|abc123 \
+  -H "Authorization: Bearer <JWT>"        # → 200, UserResponse
 
-# Listado por rol del conjunto
-curl "http://localhost:8081/api/users?rol=RESIDENT" \
+# Listado de activos
+curl "http://localhost:8081/api/users" \
   -H "Authorization: Bearer <JWT>"        # → 200, array de UserResponse
 
 # Desactivación HU-006
@@ -253,8 +259,8 @@ curl -X DELETE http://localhost:8081/api/users/auth0|abc123 \
 > Errores: estructura **`ApiError`** uniforme
 > `{ "timestamp": "...", "status": 422, "error": "UNPROCESSABLE_CONTENT",
 >   "message": "...", "path": "/api/users/...", "correlationId": "..." }`.
-> Códigos típicos: 400 validación, 401 sin JWT, 403 rol/conjunto ajeno,
-> 404 no existe, 409 ya existe/duplicado, 422 PUT incompleto,
+> Códigos típicos: 400 validación, 401 sin JWT, 403 rol no autorizado,
+> 404 no existe, 409 ya existe/duplicado,
 > 502 fallo local tras Auth0 ok (reintentable), 503 Auth0 caído.
 
 ---
@@ -264,7 +270,8 @@ curl -X DELETE http://localhost:8081/api/users/auth0|abc123 \
 Orden: **Auth0 primero, base después**.
 
 1. Validar request (sin tocar Auth0).
-2. Llamar la Management API (app_metadata / `blocked`).
+2. Llamar la Management API (crear cuenta / `blocked`). Ya no se escribe
+   `app_metadata`: el identity service es usuario puro.
 3. Si **falla** → no se toca la DB (nada que compensar).
 4. Si **Ok** → escribir la DB local.
 5. Si la escritura local falla → endpoint **idempotente** + `502` "reintenta la misma
@@ -280,8 +287,8 @@ completa es un job de reconciliación periódico contra la Management API.
 
 - `UNIQUE(email)` + `UNIQUE(user_id)` en el esquema.
 - Antes de crear en Auth0 se consulta `GET /api/v2/users-by-email`.
-- Si Auth0 responde duplicado (`errorCode=B0001`), se recupera re-buscando y
-  actualizando `app_metadata` (nunca se crea duplicado).
+- Si Auth0 responde duplicado (`errorCode=B0001`), se recupera re-buscando por email
+  (nunca se crea duplicado).
 - Carrera local (violación de UNIQUE) → se devuelve el usuario ganador.
 
 ---
@@ -316,13 +323,15 @@ son capas que solo se cargan si activas ese perfil (y ganan ante conflictos).
 ## 8. Cómo correrlo
 
 Requisitos: JDK 21+ (`JAVA_HOME` debe apuntar a un JDK que soporte `release 21`),
-Docker (para la base local), y opcionalmente variables de Auth0 para crear cuentas.
+Docker (para una base Postgres local opcional), y variables de Auth0 para crear cuentas.
 
 ### Modo default (solo local, sin perfil)
 
 ```powershell
-cd C:\Dev\UrbanGuard\UrbanGuard-Backend\identity-service
-docker compose up -d                    # 1) User Database (postgres:17-alpine)
+# 1) User Database (PostgreSQL) — externa al contenedor del servicio:
+docker run -d --name urbanguard-user-db -p 5432:5432 \
+  -e POSTGRES_DB=user_database -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres \
+  postgres:17-alpine
 
 $env:JAVA_HOME = "C:\Program Files\Java\jdk-23"
 .\mvnw.cmd spring-boot:run
@@ -363,7 +372,7 @@ $env:AUTH0_AUDIENCE = "https://dev-xxx.us.auth0.com/api/v2/"
 ### Modo test
 
 ```powershell
-.\mvnw.cmd test        # 31 tests: unit + JPA(H2) + seguridad IT; no toca Docker ni Auth0
+.\mvnw.cmd test        # 24 tests: unit + JPA(H2) + seguridad IT; no toca Docker ni Auth0
 ```
 
 ### En IntelliJ IDEA
@@ -440,9 +449,9 @@ Invoke-RestMethod http://localhost:8081/api/users -Method Get
 
 | Suite | Tipo | Cubre |
 |---|---|---|
-| `UserServiceTest` | Unit (Mockito) | Reglas de negocio, orden Auth0→DB, idempotencia, carreras, 502, aislamiento |
-| `UserRepositoryTest` | `@DataJpaTest` + H2 | Unicidades `email`/`user_id`, consultas por conjunto |
-| `UserControllerSecurityIT` | `@SpringBootTest` + MockMvc + JWT RSA firmado | 401/403, RBAC con roles nuevos, M2M `write:users`, pipeline completo |
+| `UserServiceTest` | Unit (Mockito) | Reglas de negocio, orden Auth0→DB, idempotencia, carreras, 502 |
+| `UserRepositoryTest` | `@DataJpaTest` + H2 | Unicidades `email`/`user_id`, consultas de activos |
+| `UserControllerSecurityIT` | `@SpringBootTest` + MockMvc + JWT RSA firmado | 401/403, RBAC, M2M `write:users`, pipeline completo |
 | `IdentityServiceApplicationTests` | Smoke | El contexto de Spring carga |
 
 Auth0 **siempre** se mockea (`@MockitoBean`) en tests; jamás se llama a Auth0 real.
@@ -451,11 +460,17 @@ Auth0 **siempre** se mockea (`@MockitoBean`) en tests; jamás se llama a Auth0 r
 
 ## 13. Docker / dev
 
+El servicio se contenedoriza con su `Dockerfile` (build multi-etapa: Maven → JRE 21).
+La User Database es externa al contenedor.
+
 ```bash
-docker compose up -d        # solo la User Database (postgres:17-alpine, puerto 5432)
+docker build -t urbanguard/identity-service .        # build de la imagen
+docker run -p 8081:8081 --rm \
+  -e DB_URL=jdbc:postgresql://host.docker.internal:5432/user_database \
+  -e DB_USERNAME=postgres -e DB_PASSWORD=postgres \
+  urbanguard/identity-service
 ```
 
-En producción la imagen del servicio se construye y despliega como Deployment stateless
-junto a la User Database; el API Gateway (raíz del repo `/api-gateway`) ya rutea
-`/api/users/**` a este servicio (puerto 8081). El `docker-compose.yml` local es solo
-para la capa de datos.
+En producción la imagen se despliega como Deployment stateless junto a la User
+Database; el API Gateway (raíz del repo `/api-gateway`) ya rutea
+`/api/users/**` a este servicio (puerto 8081).
