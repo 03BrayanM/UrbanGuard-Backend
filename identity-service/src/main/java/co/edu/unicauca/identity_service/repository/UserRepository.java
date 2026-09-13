@@ -4,7 +4,6 @@ import java.util.List;
 import java.util.Optional;
 
 import co.edu.unicauca.identity_service.entity.Usuario;
-import co.edu.unicauca.identity_service.enums.Rol;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 /**
@@ -27,10 +26,6 @@ public interface UserRepository extends JpaRepository<Usuario, Long> {
 
     boolean existsByEmailIgnoreCase(String email);
 
-    /** Consulta administrativa típica: usuarios activos de un conjunto. */
-    List<Usuario> findAllByConjuntoIdAndActivoTrue(Long conjuntoId);
-
-    List<Usuario> findAllByConjuntoIdAndRolAndActivoTrue(Long conjuntoId, Rol rol);
-
-    Optional<Usuario> findByConjuntoIdAndUserIdAndActivoTrue(Long conjuntoId, String userId);
+    /** Consulta administrativa típica: usuarios activos. */
+    List<Usuario> findAllByActivoTrue();
 }

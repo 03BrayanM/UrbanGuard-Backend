@@ -108,3 +108,4 @@ credentials/
 
 # Markdown
 *.md
+!README.md

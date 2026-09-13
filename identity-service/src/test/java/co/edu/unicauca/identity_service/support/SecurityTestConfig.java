@@ -30,7 +30,6 @@ public class SecurityTestConfig {
 
     public static final String ISSUER = "https://urbanguard-test.auth0.com/";
     public static final String ROL_CLAIM = "https://urbanguard.com/rol";
-    public static final String CONJUNTO_CLAIM = "https://urbanguard.com/conjunto_id";
 
     private static final KeyPair KEY_PAIR = generateKeyPair();
 
@@ -40,7 +39,7 @@ public class SecurityTestConfig {
     }
 
     /** Firma un JWT (RS256) con los claims dados. {@code rol=null} omite el claim. */
-    public static String token(String subject, String rol, Long conjuntoId, String scopes) {
+    public static String token(String subject, String rol, String scopes) {
         RSAKey rsaKey = new RSAKey.Builder((RSAPublicKey) KEY_PAIR.getPublic())
                 .privateKey((RSAPrivateKey) KEY_PAIR.getPrivate())
                 .keyID("test-key")
@@ -56,9 +55,6 @@ public class SecurityTestConfig {
                 .expiresAt(Instant.now().plusSeconds(3600));
         if (rol != null) {
             claims.claim(ROL_CLAIM, rol);
-        }
-        if (conjuntoId != null) {
-            claims.claim(CONJUNTO_CLAIM, conjuntoId);
         }
         if (scopes != null && !scopes.isBlank()) {
             claims.claim("scope", scopes);

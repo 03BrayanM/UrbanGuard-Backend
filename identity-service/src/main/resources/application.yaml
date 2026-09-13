@@ -50,9 +50,9 @@ app:
     connection: ${AUTH0_CONNECTION:Username-Password-Authentication}
     timeout: 3s
   claims:
-    # Custom claims definidos por UrbanGuard (ARCHITECTURE.md §22)
+    # Custom claim definido por UrbanGuard (ARCHITECTURE.md §22). El conjunto_id
+    # lo consumen otros servicios; aquí el usuario es puro (sin rol/conjunto).
     rol: https://urbanguard.com/rol
-    conjunto-id: https://urbanguard.com/conjunto_id
 
 server:
   port: ${SERVER_PORT:8081}
