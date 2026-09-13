@@ -14,9 +14,12 @@ import com.nimbusds.jose.jwk.source.JWKSource;
 import com.nimbusds.jose.proc.SecurityContext;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
+import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
+import org.springframework.security.oauth2.jwt.JwtClaimValidator;
 import org.springframework.security.oauth2.jwt.JwtClaimsSet;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
+import org.springframework.security.oauth2.jwt.JwtValidators;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 
@@ -29,17 +32,27 @@ import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 public class SecurityTestConfig {
 
     public static final String ISSUER = "https://urbanguard-test.auth0.com/";
+    public static final String AUDIENCE = "https://urbanguard.com/api";
     public static final String ROL_CLAIM = "https://urbanguard.com/rol";
 
     private static final KeyPair KEY_PAIR = generateKeyPair();
 
     @Bean
     JwtDecoder jwtDecoder() {
-        return NimbusJwtDecoder.withPublicKey((RSAPublicKey) KEY_PAIR.getPublic()).build();
+        NimbusJwtDecoder decoder = NimbusJwtDecoder.withPublicKey((RSAPublicKey) KEY_PAIR.getPublic()).build();
+        decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(
+                JwtValidators.createDefaultWithIssuer(ISSUER),
+                new JwtClaimValidator<List<String>>("aud", aud -> aud != null && aud.contains(AUDIENCE))));
+        return decoder;
     }
 
     /** Firma un JWT (RS256) con los claims dados. {@code rol=null} omite el claim. */
     public static String token(String subject, String rol, String scopes) {
+        return tokenWithIssuerAndAudience(subject, rol, scopes, ISSUER, AUDIENCE);
+    }
+
+    public static String tokenWithIssuerAndAudience(
+            String subject, String rol, String scopes, String issuer, String audience) {
         RSAKey rsaKey = new RSAKey.Builder((RSAPublicKey) KEY_PAIR.getPublic())
                 .privateKey((RSAPrivateKey) KEY_PAIR.getPrivate())
                 .keyID("test-key")
@@ -48,11 +61,13 @@ public class SecurityTestConfig {
         NimbusJwtEncoder encoder = new NimbusJwtEncoder(jwks);
 
         JwtClaimsSet.Builder claims = JwtClaimsSet.builder()
-                .issuer(ISSUER)
-                .subject(subject)
-                .audience(List.of("https://urbanguard.com/api"))
+                .issuer(issuer)
+                .audience(List.of(audience))
                 .issuedAt(Instant.now())
                 .expiresAt(Instant.now().plusSeconds(3600));
+        if (subject != null) {
+            claims.subject(subject);
+        }
         if (rol != null) {
             claims.claim(ROL_CLAIM, rol);
         }
@@ -60,6 +75,14 @@ public class SecurityTestConfig {
             claims.claim("scope", scopes);
         }
         return encoder.encode(JwtEncoderParameters.from(claims.build())).getTokenValue();
+    }
+
+    /** Clave pública servida por una prueba de la autoconfiguración JWT real. */
+    public static String publicJwksJson() {
+        RSAKey publicKey = new RSAKey.Builder((RSAPublicKey) KEY_PAIR.getPublic())
+                .keyID("test-key")
+                .build();
+        return new JWKSet(publicKey).toString();
     }
 
     /** Token firmado con otra clave → debe rechazarse por firma inválida. */

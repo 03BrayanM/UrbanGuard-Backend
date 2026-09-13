@@ -15,12 +15,12 @@ import org.springframework.data.jpa.repository.JpaRepository;
  *   <li>Transaccionalidad y gestión del {@code EntityManager} por debajo.</li>
  * </ul>
  * Las restricciones reales de unicidad viven en el esquema (Flyway), no solo
- * aquí: {@code UNIQUE(user_id)} y {@code UNIQUE(email)} son el candado final de
- * idempotencia (sección 20).
+ * aquí: {@code UNIQUE(user_id)} protege el JIT concurrente y
+ * {@code UNIQUE(public_id)} protege la identidad interna.
  */
 public interface UserRepository extends JpaRepository<Usuario, Long> {
 
-    Optional<Usuario> findByUserId(String userId);
+    Optional<Usuario> findByAuth0Subject(String auth0Subject);
 
     Optional<Usuario> findByEmailIgnoreCase(String email);
 

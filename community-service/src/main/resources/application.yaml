@@ -5,7 +5,7 @@ spring:
   datasource:
     url: ${COMMUNITY_DB_URL:jdbc:postgresql://localhost:5432/urbanguard_community}
     username: ${COMMUNITY_DB_USER:community}
-    password: ${COMMUNITY_DB_PASSWORD}
+    password: ${COMMUNITY_DB_PASSWORD:1234}
 
   jpa:
     hibernate:
