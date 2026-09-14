@@ -1,0 +1,5 @@
+# Perfil local del prototipo: SPRING_PROFILES_ACTIVE=prototype.
+# No activar en producción; el código fijo no es un mecanismo de seguridad definitivo.
+app:
+  activation:
+    fixed-code: ${ACTIVATION_FIXED_CODE:0000}

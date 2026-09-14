@@ -18,7 +18,7 @@ public final class UserMapper {
 
     public static UserResponse toResponse(Usuario u) {
         return new UserResponse(
-                u.getUserId(),
+                u.getAuth0Subject(),
                 u.getEmail(),
                 u.getNombres(),
                 u.getApellidos(),

@@ -6,6 +6,7 @@ metadata:
 data:
   CORS_ORIGINS: "https://app.urbanguard.com"
   JWT_ISSUER_URI: "https://auth.urbanguard.com"
+  JWT_AUDIENCE: "https://urbanguard.com/api"
   EUREKA_URI: "http://eureka-server:8761/eureka/"
   REDIS_HOST: "redis-cluster-service"
   REDIS_PORT: "6379"

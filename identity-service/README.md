@@ -1,4 +1,12 @@
-#ww UrbanGuard — Identity Service (User Service)
+# UrbanGuard — Identity Service (User Service)
+
+> Estado del baseline (2026-09-13): `GET /api/users/me` resuelve JIT por el
+> subject de un JWT válido y devuelve solo `{ "id": "<UUID>" }`; una cuenta
+> inactiva recibe 403. Las secciones heredadas de este README sobre roles y
+> provisión administrativa no describen la arquitectura objetivo. Consulte
+> `../../docs/CURRENT_STATE.md` y `../../docs/DECISIONS.md` para el estado y
+> decisiones vigentes. **PENDIENTE antes de producción:** validar en Auth0 real
+> cómo distinguir access tokens de usuario y M2M; `/me` aún no lo distingue.
 
 Microservicio de identidad y usuarios de UrbanGuard. En el repo se llama
 `identity-service`; el API Gateway lo expone en `/api/users/**`.
@@ -215,6 +223,7 @@ Base: `http://localhost:8081` · Ruta controlador: `/api/users`
 | Método | Ruta | Rol | HU | Comportamiento |
 |---|---|---|---|---|
 | `POST` | `/api/users` | `ADMIN` o scope `write:users` (M2M) | HU-039 | Provisión idempotente |
+| `GET` | `/api/users/me` | JWT válido para la API | HU-001 | JIT y UUID interno; 403 si el usuario local está inactivo |
 | `GET` | `/api/users/{userId}` | `ADMIN` | — | Detalle de usuario |
 | `GET` | `/api/users` | `ADMIN` | — | Listado de usuarios activos |
 | `DELETE` | `/api/users/{userId}` | `ADMIN` | HU-006 | Soft delete / desactivación |
@@ -300,7 +309,7 @@ son capas que solo se cargan si activas ese perfil (y ganan ante conflictos).
 
 | Modo | Archivo | Qué hace |
 |---|---|---|
-| **default** (sin perfil) | `src/main/resources/application.yaml` | PostgreSQL local (`localhost:5432/user_database`, `postgres/postgres`), Flyway on, `ddl-auto=validate`, JWT/Auth0 con defaults + placeholders, puerto 8081, actuator. |
+| **default** (sin perfil) | `src/main/resources/application.yaml` | PostgreSQL local (`localhost:5432/urbanguard_identity`, usuario `identity`, contraseña desde `IDENTITY_DB_PASSWORD`), Flyway on, `ddl-auto=validate`, JWT/Auth0 con defaults + placeholders, puerto 8081, actuator. |
 | **dev** | `src/main/resources/application-dev.yaml` | Igual que default + log **DEBUG** del paquete del servicio. Para trabajar con Docker + Auth0 real vía env vars. |
 | **prod** | `src/main/resources/application-prod.yaml` | **Sin defaults: fail fast.** Si falta alguna variable obligatoria no arranca. Log INFO; exposición health/info/prometheus. |
 | **test** | `src/test/resources/application-test.yaml` | Lo activa `@ActiveProfiles("test")` solo en tests: H2 en modo PostgreSQL, Flyway off, `ddl-auto=create-drop`. |
@@ -312,7 +321,7 @@ son capas que solo se cargan si activas ese perfil (y ganan ante conflictos).
 
 | Variable | Oblig. en prod | Uso |
 |---|---|---|
-| `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` | Sí | User Database |
+| `IDENTITY_DB_URL`, `IDENTITY_DB_USER`, `IDENTITY_DB_PASSWORD` | Sí | Base exclusiva `urbanguard_identity` |
 | `JWT_ISSUER_URI`, `JWT_AUDIENCE` | Sí | Validación del JWT |
 | `AUTH0_DOMAIN`, `AUTH0_CLIENT_ID`, `AUTH0_CLIENT_SECRET`, `AUTH0_AUDIENCE`, `AUTH0_CONNECTION` | Sí | Management API |
 | `SERVER_PORT` | No | Puerto (default 8081) |
@@ -328,10 +337,9 @@ Docker (para una base Postgres local opcional), y variables de Auth0 para crear 
 ### Modo default (solo local, sin perfil)
 
 ```powershell
-# 1) User Database (PostgreSQL) — externa al contenedor del servicio:
-docker run -d --name urbanguard-user-db -p 5432:5432 \
-  -e POSTGRES_DB=user_database -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres \
-  postgres:17-alpine
+# 1) Desde UrbanGuard-Backend/, levantar PostgreSQL con docker compose.
+docker compose up -d postgres
+# 2) Configurar IDENTITY_DB_PASSWORD en el entorno local, sin versionarla.
 
 $env:JAVA_HOME = "C:\Program Files\Java\jdk-23"
 .\mvnw.cmd spring-boot:run
@@ -359,8 +367,9 @@ Deben existir **todas** las variables obligatorias o la app no arranca:
 
 ```powershell
 $env:SPRING_PROFILES_ACTIVE = "prod"
-$env:DB_URL = "jdbc:postgresql://localhost:5432/user_database"
-$env:DB_USERNAME = "postgres"; $env:DB_PASSWORD = "postgres"
+$env:IDENTITY_DB_URL = "jdbc:postgresql://localhost:5432/urbanguard_identity"
+$env:IDENTITY_DB_USER = "identity"
+# IDENTITY_DB_PASSWORD debe provenir del entorno seguro del despliegue.
 $env:JWT_ISSUER_URI = "https://dev-xxx.us.auth0.com/"
 $env:JWT_AUDIENCE = "https://urbanguard.com/api"
 $env:AUTH0_DOMAIN = "dev-xxx.us.auth0.com"
@@ -372,7 +381,7 @@ $env:AUTH0_AUDIENCE = "https://dev-xxx.us.auth0.com/api/v2/"
 ### Modo test
 
 ```powershell
-.\mvnw.cmd test        # 24 tests: unit + JPA(H2) + seguridad IT; no toca Docker ni Auth0
+.\mvnw.cmd test        # Incluye tests PostgreSQL desechables con Testcontainers; requiere Docker.
 ```
 
 ### En IntelliJ IDEA
@@ -466,8 +475,8 @@ La User Database es externa al contenedor.
 ```bash
 docker build -t urbanguard/identity-service .        # build de la imagen
 docker run -p 8081:8081 --rm \
-  -e DB_URL=jdbc:postgresql://host.docker.internal:5432/user_database \
-  -e DB_USERNAME=postgres -e DB_PASSWORD=postgres \
+  -e IDENTITY_DB_URL=jdbc:postgresql://host.docker.internal:5432/urbanguard_identity \
+  -e IDENTITY_DB_USER=identity -e IDENTITY_DB_PASSWORD=<desde-entorno-seguro> \
   urbanguard/identity-service
 ```
 

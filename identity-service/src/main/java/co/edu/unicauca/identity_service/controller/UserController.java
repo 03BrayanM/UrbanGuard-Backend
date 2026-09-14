@@ -3,11 +3,14 @@ package co.edu.unicauca.identity_service.controller;
 import java.util.List;
 
 import co.edu.unicauca.identity_service.dto.CreateUserRequest;
+import co.edu.unicauca.identity_service.dto.CurrentUserResponse;
 import co.edu.unicauca.identity_service.dto.UserResponse;
 import co.edu.unicauca.identity_service.service.UserService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -25,6 +28,8 @@ import org.springframework.web.bind.annotation.RestController;
  *       (Resident Service invoca tras aprobar la vinculación).</dd>
  *   <dt>{@code GET /api/users}, {@code GET /api/users/{userId}}</dt>
  *   <dd>Lectura administrativa (rol ADMIN).</dd>
+ *   <dt>{@code GET /api/users/me}</dt>
+ *   <dd>Identidad actual desde JWT, con JIT y UUID interno.</dd>
  *   <dt>{@code DELETE /api/users/{userId}}</dt>
  *   <dd>Desactivación (HU-006), rol ADMIN.</dd>
  * </dl>
@@ -46,6 +51,13 @@ public class UserController {
     @PreAuthorize("hasRole('ADMIN') or hasAuthority('SCOPE_write:users')")
     public UserResponse create(@Valid @RequestBody CreateUserRequest request) {
         return userService.provision(request);
+    }
+
+    /** Identidad del portador del JWT; no acepta un selector de usuario. */
+    @GetMapping("/me")
+    @PreAuthorize("isAuthenticated()")
+    public CurrentUserResponse me(@AuthenticationPrincipal Jwt jwt) {
+        return new CurrentUserResponse(userService.resolveAuthenticatedSubject(jwt.getSubject()));
     }
 
     @GetMapping("/{userId}")

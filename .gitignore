@@ -43,6 +43,7 @@ gradle-app.setting
 .idea/**/dataSources.local.xml
 .idea/**/httpRequests/
 .idea/**/libraries/
+.vscode/
 .vscode/*
 !.vscode/settings.json
 !.vscode/tasks.json

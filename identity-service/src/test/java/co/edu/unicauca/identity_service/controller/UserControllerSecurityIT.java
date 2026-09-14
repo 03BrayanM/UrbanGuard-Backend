@@ -110,6 +110,97 @@ class UserControllerSecurityIT {
     // ------------------------------------------------------------ operaciones
 
     @Test
+    void meSinJwtEs401() throws Exception {
+        mvc.perform(get("/api/users/me"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void meConJwtInvalidoEs401() throws Exception {
+        mvc.perform(get("/api/users/me")
+                        .header("Authorization", "Bearer " + SecurityTestConfig.tokenFirmaInvalida()))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void meConJwtSinSubjectEs401() throws Exception {
+        String token = SecurityTestConfig.tokenWithIssuerAndAudience(
+                null, null, null, SecurityTestConfig.ISSUER, SecurityTestConfig.AUDIENCE);
+
+        mvc.perform(get("/api/users/me").header("Authorization", "Bearer " + token))
+                .andExpect(status().isUnauthorized());
+        assertThat(repository.count()).isZero();
+    }
+
+    @Test
+    void meConIssuerOAudienceInvalidosEs401() throws Exception {
+        String wrongIssuer = SecurityTestConfig.tokenWithIssuerAndAudience(
+                "auth0|issuer-invalido", null, null,
+                "https://otro-issuer.example/", SecurityTestConfig.AUDIENCE);
+        String wrongAudience = SecurityTestConfig.tokenWithIssuerAndAudience(
+                "auth0|audiencia-invalida", null, null,
+                SecurityTestConfig.ISSUER, "https://otra-api.example/");
+
+        mvc.perform(get("/api/users/me").header("Authorization", "Bearer " + wrongIssuer))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/users/me").header("Authorization", "Bearer " + wrongAudience))
+                .andExpect(status().isUnauthorized());
+        assertThat(repository.count()).isZero();
+    }
+
+    @Test
+    void meCreaUsuarioMinimoDesdeSubjectSinRolNiEmail() throws Exception {
+        String subject = "auth0|me-nuevo";
+        String token = SecurityTestConfig.token(subject, null, null);
+
+        mvc.perform(get("/api/users/me").header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").isNotEmpty())
+                .andExpect(jsonPath("$.userId").doesNotExist())
+                .andExpect(jsonPath("$.email").doesNotExist())
+                .andExpect(jsonPath("$.activo").doesNotExist());
+
+        Usuario saved = repository.findByAuth0Subject(subject).orElseThrow();
+        assertThat(saved.getPublicId()).isNotNull();
+        assertThat(saved.getEmail()).isNull();
+        assertThat(saved.getId()).isNotNull();
+    }
+
+    @Test
+    void meExistenteYRepetidoDevuelveMismoUuidSinSelectorDeOtroUsuario() throws Exception {
+        seedUsuario("auth0|me-existente", "me@example.com");
+        seedUsuario("auth0|otro", "otro@example.com");
+        Usuario current = repository.findByAuth0Subject("auth0|me-existente").orElseThrow();
+        Usuario other = repository.findByAuth0Subject("auth0|otro").orElseThrow();
+        String token = SecurityTestConfig.token("auth0|me-existente", null, null);
+
+        mvc.perform(get("/api/users/me")
+                        .param("userId", "auth0|otro")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(current.getPublicId().toString()));
+        mvc.perform(get("/api/users/me").header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(current.getPublicId().toString()));
+        assertThat(current.getPublicId()).isNotEqualTo(other.getPublicId());
+        assertThat(repository.count()).isEqualTo(2);
+    }
+
+    @Test
+    void meInactivoEs403YNoSeReactiva() throws Exception {
+        Usuario inactive = repository.saveAndFlush(Usuario.ofAuthenticatedSubject("auth0|me-inactivo"));
+        inactive.setActivo(false);
+        repository.saveAndFlush(inactive);
+
+        mvc.perform(get("/api/users/me")
+                        .header("Authorization", "Bearer " + SecurityTestConfig.token("auth0|me-inactivo", null, null)))
+                .andExpect(status().isForbidden());
+
+        assertThat(repository.findByAuth0Subject("auth0|me-inactivo").orElseThrow().isActivo()).isFalse();
+        assertThat(repository.count()).isEqualTo(1);
+    }
+
+    @Test
     @DisplayName("GET de un usuario existente → 200 con todos los campos")
     void getUsuario200() throws Exception {
         seedUsuario("auth0|admin1", "admin@example.com");
@@ -220,7 +311,7 @@ class UserControllerSecurityIT {
                         .header("Authorization", "Bearer " + tokenAdmin()))
                 .andExpect(status().isNoContent());
 
-        assertThat(repository.findByUserId("auth0|r3").orElseThrow().isActivo()).isFalse();
+        assertThat(repository.findByAuth0Subject("auth0|r3").orElseThrow().isActivo()).isFalse();
 
         mvc.perform(get("/api/users/auth0|r3")
                         .header("Authorization", "Bearer " + tokenAdmin()))

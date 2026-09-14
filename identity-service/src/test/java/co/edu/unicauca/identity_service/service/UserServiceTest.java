@@ -8,7 +8,10 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.sql.SQLException;
 import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 
 import co.edu.unicauca.identity_service.client.auth0.Auth0Client;
 import co.edu.unicauca.identity_service.client.auth0.Auth0Client.Auth0User;
@@ -16,6 +19,7 @@ import co.edu.unicauca.identity_service.dto.CreateUserRequest;
 import co.edu.unicauca.identity_service.dto.UserResponse;
 import co.edu.unicauca.identity_service.entity.Usuario;
 import co.edu.unicauca.identity_service.exception.Auth0Exception;
+import co.edu.unicauca.identity_service.exception.InvalidAuthenticatedSubjectException;
 import co.edu.unicauca.identity_service.exception.ResourceNotFoundException;
 import co.edu.unicauca.identity_service.repository.UserRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -27,6 +31,8 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.access.AccessDeniedException;
+import org.hibernate.exception.ConstraintViolationException;
 
 /**
  * Unit tests de {@link UserService}. Auth0 SIEMPRE mockeado (§34): jamás llamadas
@@ -69,8 +75,132 @@ class UserServiceTest {
     }
 
     @Nested
+    @DisplayName("JIT por subject autenticado")
+    class Jit {
+
+        @Test
+        void subjectAusenteSeRechazaSinCrearUsuario() {
+            assertThatThrownBy(() -> service.resolveAuthenticatedSubject(null))
+                    .isInstanceOf(InvalidAuthenticatedSubjectException.class);
+            assertThatThrownBy(() -> service.resolveAuthenticatedSubject("  "))
+                    .isInstanceOf(InvalidAuthenticatedSubjectException.class);
+            verify(repository, never()).saveAndFlush(any());
+        }
+
+        @Test
+        void usuarioNuevoNoRequiereEmailNiAuth0() {
+            when(repository.findByAuth0Subject(AUTH0_ID)).thenReturn(Optional.empty());
+
+            UUID id = service.resolveAuthenticatedSubject(AUTH0_ID);
+
+            assertThat(id).isNotNull();
+            assertThat(id.toString()).isNotEqualTo(AUTH0_ID);
+            org.mockito.ArgumentCaptor<Usuario> saved = org.mockito.ArgumentCaptor.forClass(Usuario.class);
+            verify(repository).saveAndFlush(saved.capture());
+            assertThat(saved.getValue().getAuth0Subject()).isEqualTo(AUTH0_ID);
+            assertThat(saved.getValue().getEmail()).isNull();
+            verify(auth0Client, never()).findUserByEmail(any());
+            verify(auth0Client, never()).createUser(any());
+        }
+
+        @Test
+        void existenteYSegundaLlamadaMantienenUuidSinMutarEstado() {
+            Usuario existing = usuarioActivo();
+            when(repository.findByAuth0Subject(AUTH0_ID)).thenReturn(Optional.of(existing));
+
+            assertThat(service.resolveAuthenticatedSubject(AUTH0_ID)).isEqualTo(existing.getPublicId());
+            assertThat(service.resolveAuthenticatedSubject(AUTH0_ID)).isEqualTo(existing.getPublicId());
+            assertThat(existing.isActivo()).isTrue();
+            verify(repository, never()).saveAndFlush(any());
+        }
+
+        @Test
+        void inactivoSeRechazaSinReactivarNiCrearOtraFila() {
+            Usuario existing = usuarioActivo();
+            existing.setActivo(false);
+            when(repository.findByAuth0Subject(AUTH0_ID)).thenReturn(Optional.of(existing));
+
+            assertThatThrownBy(() -> service.resolveAuthenticatedSubject(AUTH0_ID))
+                    .isInstanceOf(AccessDeniedException.class);
+            assertThat(existing.isActivo()).isFalse();
+            verify(repository, never()).saveAndFlush(any());
+        }
+
+        @Test
+        void llamadaRepetidaTrasCrearDevuelveMismoUuid() {
+            AtomicReference<Usuario> saved = new AtomicReference<>();
+            when(repository.findByAuth0Subject(AUTH0_ID))
+                    .thenAnswer(inv -> Optional.ofNullable(saved.get()));
+            when(repository.saveAndFlush(any())).thenAnswer(inv -> {
+                Usuario user = inv.getArgument(0);
+                saved.set(user);
+                return user;
+            });
+
+            UUID first = service.resolveAuthenticatedSubject(AUTH0_ID);
+            UUID second = service.resolveAuthenticatedSubject(AUTH0_ID);
+
+            assertThat(second).isEqualTo(first);
+            verify(repository).saveAndFlush(any());
+        }
+
+        @Test
+        void carreraPorSubjectDevuelveUuidGanador() {
+            Usuario winner = usuarioActivo();
+            when(repository.findByAuth0Subject(AUTH0_ID))
+                    .thenReturn(Optional.empty(), Optional.of(winner));
+            when(repository.saveAndFlush(any())).thenThrow(new DataIntegrityViolationException(
+                    "subject duplicado", new ConstraintViolationException(
+                    "unique", new SQLException("duplicate", "23505"), "users_user_id_key")));
+
+            assertThat(service.resolveAuthenticatedSubject(AUTH0_ID)).isEqualTo(winner.getPublicId());
+        }
+
+        @Test
+        void carreraConFilaGanadoraInactivaEs403() {
+            Usuario winner = usuarioActivo();
+            winner.setActivo(false);
+            when(repository.findByAuth0Subject(AUTH0_ID))
+                    .thenReturn(Optional.empty(), Optional.of(winner));
+            when(repository.saveAndFlush(any())).thenThrow(new DataIntegrityViolationException(
+                    "subject duplicado", new ConstraintViolationException(
+                    "unique", new SQLException("duplicate", "23505"), "users_user_id_key")));
+
+            assertThatThrownBy(() -> service.resolveAuthenticatedSubject(AUTH0_ID))
+                    .isInstanceOf(AccessDeniedException.class);
+            assertThat(winner.isActivo()).isFalse();
+        }
+
+        @Test
+        void otroConflictoDeIntegridadNoSeInterpretaComoCarrera() {
+            when(repository.findByAuth0Subject(AUTH0_ID)).thenReturn(Optional.empty());
+            DataIntegrityViolationException error = new DataIntegrityViolationException(
+                    "uuid duplicado", new ConstraintViolationException(
+                    "unique", new SQLException("duplicate", "23505"), "uk_users_public_id"));
+            when(repository.saveAndFlush(any())).thenThrow(error);
+
+            assertThatThrownBy(() -> service.resolveAuthenticatedSubject(AUTH0_ID)).isSameAs(error);
+        }
+    }
+
+    @Nested
     @DisplayName("Provisión (HU-039, idempotencia)")
     class Provision {
+
+        @Test
+        void provisionAdminCompletaPerfilDeUsuarioCreadoPorJit() {
+            Usuario jitUser = Usuario.ofAuthenticatedSubject(AUTH0_ID);
+            when(repository.findByEmailIgnoreCase(EMAIL)).thenReturn(Optional.empty());
+            when(auth0Client.findUserByEmail(EMAIL)).thenReturn(Optional.of(auth0User()));
+            when(repository.findByAuth0Subject(AUTH0_ID)).thenReturn(Optional.of(jitUser));
+
+            UserResponse response = service.provision(request());
+
+            assertThat(response.email()).isEqualTo(EMAIL);
+            assertThat(response.nombres()).isEqualTo(NOMBRES);
+            assertThat(jitUser.getPublicId()).isNotNull();
+            verify(auth0Client, never()).createUser(any());
+        }
 
         @Test
         @DisplayName("reenvío: si ya existe localmente, devuelve el existente sin tocar Auth0")
@@ -170,7 +300,7 @@ class UserServiceTest {
         @DisplayName("bloquea en Auth0 y luego marca activo=false")
         void desactivaAuth0ThenDb() {
             Usuario target = usuarioActivo();
-            when(repository.findByUserId(AUTH0_ID)).thenReturn(Optional.of(target));
+            when(repository.findByAuth0Subject(AUTH0_ID)).thenReturn(Optional.of(target));
             when(repository.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
 
             service.deactivate(AUTH0_ID);
@@ -182,7 +312,7 @@ class UserServiceTest {
         @Test
         @DisplayName("usuario inexistente → 404")
         void inexistente404() {
-            when(repository.findByUserId(AUTH0_ID)).thenReturn(Optional.empty());
+            when(repository.findByAuth0Subject(AUTH0_ID)).thenReturn(Optional.empty());
 
             assertThatThrownBy(() -> service.get(AUTH0_ID))
                     .isInstanceOf(ResourceNotFoundException.class);
