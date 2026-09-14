@@ -1,6 +1,6 @@
 # ─────────────────────────────────────────────────────────────
 # PERFIL: development
-# Ideal para ejecución local sin infraestructura externa.
+# Ejecución local con Redis para el rate limiter heredado.
 # Redis sigue siendo necesario para el rate limiter.
 # ─────────────────────────────────────────────────────────────
 server:
@@ -14,10 +14,6 @@ spring:
 
 eureka:
   client:
-    enabled: false
-
-app:
-  security:
     enabled: false
 
 management:

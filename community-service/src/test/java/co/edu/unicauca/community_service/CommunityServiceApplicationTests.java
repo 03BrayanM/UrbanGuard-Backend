@@ -19,7 +19,9 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 @SpringBootTest(properties = {
 	"AUTH0_ISSUER_URI=https://issuer.test/",
-	"AUTH0_AUDIENCE=urbanguard-test"
+	"AUTH0_AUDIENCE=urbanguard-test",
+	"IDENTITY_SERVICE_BASE_URL=http://identity.test",
+	"ACTIVATION_FIXED_CODE=0000"
 })
 @EnabledIfEnvironmentVariable(named = "COMMUNITY_DB_PASSWORD", matches = ".+")
 class CommunityServiceApplicationTests {

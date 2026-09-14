@@ -32,3 +32,11 @@ management:
   endpoint:
     health:
       show-details: never
+
+app:
+  activation:
+    fixed-code: ${ACTIVATION_FIXED_CODE} # Prototipo; no apto para producción.
+  identity:
+    base-url: ${IDENTITY_SERVICE_BASE_URL}
+    connect-timeout: ${IDENTITY_CONNECT_TIMEOUT:2s}
+    read-timeout: ${IDENTITY_READ_TIMEOUT:3s}

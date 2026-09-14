@@ -1,0 +1,35 @@
+package co.edu.unicauca.community_service.service;
+
+import java.util.Set;
+import java.util.UUID;
+
+import co.edu.unicauca.community_service.dto.request.CreateComplexRequest;
+import co.edu.unicauca.community_service.dto.response.CreateComplexResponse;
+import co.edu.unicauca.community_service.entity.Membership;
+import co.edu.unicauca.community_service.repository.MembershipRepository;
+import co.edu.unicauca.community_service.entity.MembershipRole;
+import co.edu.unicauca.community_service.entity.ResidentialComplex;
+import co.edu.unicauca.community_service.repository.ResidentialComplexRepository;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+public class ComplexCreationTransaction {
+
+    private final ResidentialComplexRepository complexes;
+    private final MembershipRepository memberships;
+
+    public ComplexCreationTransaction(ResidentialComplexRepository complexes, MembershipRepository memberships) {
+        this.complexes = complexes;
+        this.memberships = memberships;
+    }
+
+    @Transactional
+    public CreateComplexResponse create(UUID userId, CreateComplexRequest request) {
+        ResidentialComplex complex = complexes.save(new ResidentialComplex(
+                request.name(), request.address(), request.city()));
+        Membership membership = memberships.save(new Membership(userId, complex, Set.of(MembershipRole.ADMIN)));
+        memberships.flush();
+        return new CreateComplexResponse(complex.getId(), membership.getId(), membership.getRoles());
+    }
+}

@@ -51,7 +51,7 @@ API Gateway centralizado para la arquitectura de microservicios UrbanGuard. Es e
 ```
 Cliente → Netty (reactor)
   → WebFilters: CorrelationIdWebFilter, RequestLoggingWebFilter
-  → Spring Security (si app.security.enabled=true: valida JWT)
+  → Spring Security (valida JWT en todas las rutas salvo health)
   → RoutePredicateHandlerMapping (selecciona ruta)
   → Filtros de ruta: RequestRateLimiter → CircuitBreaker → Retry
   → NettyRoutingFilter (forward al microservicio)
@@ -61,14 +61,15 @@ Cliente → Netty (reactor)
 ## Requisitos
 
 - **JDK 21** (verificar con `java -version`)
-- **Redis 7+** para rate limiting:
+- **JWT_ISSUER_URI** y **JWT_AUDIENCE** de la API UrbanGuard, obligatorios en todos los perfiles.
+- **Redis 7+** para el rate limiting heredado:
   - `docker-compose up -d redis`, o
   - una instancia local en `localhost:6379`
 
 ## Instalación y Ejecución
 
 ```bash
-# 1. Iniciar Redis (opcional pero recomendado)
+# 1. Configurar JWT_ISSUER_URI y JWT_AUDIENCE; iniciar Redis
 docker-compose up -d redis
 
 # 2. Ejecutar tests
@@ -86,8 +87,10 @@ El Gateway escucha en `http://localhost:8080`.
 
 | Route ID | Predicado | URI (dev) | URI (prod) |
 |---|---|---|---|
-| `identity-service` | `/api/users/**`, `/api/auth/**` | `http://localhost:8081` | `lb://identity-service` |
-| `community-service` | `/api/community/**` | `http://localhost:8082` | `lb://community-service` |
+| `identity-service` | `/api/users/**` | `http://localhost:8081` | `lb://identity-service` |
+| `community-service` | `POST /api/activations/verification-requests`, `POST /api/activations/verifications`, `POST /api/complexes` | `http://localhost:8082` | `lb://community-service` |
+
+El Gateway conserva método, path y Bearer originales. Los destinos se configuran mediante variables de entorno; los valores `lb://` de los manifiestos heredados dependen de Eureka/LoadBalancer y requieren una revisión separada.
 
 Las URIs se controlan con variables de entorno sin recompilar:
 
@@ -96,47 +99,45 @@ Las URIs se controlan con variables de entorno sin recompilar:
 | `IDENTITY_SERVICE_URI` | `http://localhost:8081` | `lb://identity-service` |
 | `COMMUNITY_SERVICE_URI` | `http://localhost:8082` | `lb://community-service` |
 | `REDIS_HOST` / `REDIS_PORT` | `localhost` / `6379` | IP del cluster Redis |
-| `JWT_ISSUER_URI` | — | URL del Authorization Server |
+| `JWT_ISSUER_URI` | Obligatoria | Issuer exacto del access token Auth0 |
+| `JWT_AUDIENCE` | Obligatoria | Audiencia de la API UrbanGuard; no la Management API de Auth0 |
 | `CORS_ORIGINS` | `http://localhost:3000` | Dominio del frontend |
-| `APP_SECURITY_ENABLED` | `false` | `true` |
 | `EUREKA_ENABLED` | `false` | `true` |
 
 ## Ejemplos de Peticiones
 
 ```bash
 # Ruta a identity-service (GET)
-curl -i http://localhost:8080/api/users/me
+curl -i http://localhost:8080/api/users/me -H "Authorization: Bearer <access-token>"
 
 # Ruta a community-service (POST)
-curl -X POST http://localhost:8080/api/community/posts \
-  -H "Content-Type: application/json" \
-  -d '{"title":"Alerta de seguridad"}'
+curl -X POST http://localhost:8080/api/activations/verification-requests \
+  -H "Authorization: Bearer <access-token>"
 
 # Con Correlation ID explícito
-curl -i http://localhost:8080/api/users/me -H "X-Correlation-ID: abc-123"
+curl -i http://localhost:8080/api/users/me -H "Authorization: Bearer <access-token>" -H "X-Correlation-ID: abc-123"
 
 # Ruta no existente (404)
-curl -i http://localhost:8080/api/nonexistent
+curl -i http://localhost:8080/api/nonexistent -H "Authorization: Bearer <access-token>"
 
 # Health check
 curl -i http://localhost:8080/actuator/health
 
 # Rutas activas del Gateway
-curl -i http://localhost:8080/actuator/gateway/routes
+curl -i http://localhost:8080/actuator/gateway/routes -H "Authorization: Bearer <access-token>"
 
 # Métricas Prometheus
-curl -i http://localhost:8080/actuator/prometheus
+curl -i http://localhost:8080/actuator/prometheus -H "Authorization: Bearer <access-token>"
 ```
 
 ## Seguridad (JWT)
 
-La seguridad se controla con `app.security.enabled` (variable `APP_SECURITY_ENABLED`).
+El Gateway actúa como **OAuth2 Resource Server** en todos los perfiles:
 
-- **Dev (`false`):** todas las rutas públicas. Ideal para desarrollo sin Authorization Server.
-- **Prod (`true`):** el Gateway actúa como **OAuth2 Resource Server**:
-  - Valida la firma del JWT contra el JWKS del `jwt.issuer-uri`.
-  - Verifica expiración (`exp`) e issuer (`iss`).
-  - Rechaza tokens inválidos con `401`.
+- Valida firma, expiración, issuer y audiencia con `JWT_ISSUER_URI` y `JWT_AUDIENCE`.
+- Exige un Bearer JWT válido para las APIs y endpoints técnicos salvo `/actuator/health` y sus subrutas. El preflight CORS de un origen permitido se procesa sin Bearer; un POST real sigue protegido.
+- No crea sesiones de autenticación; no emite tokens ni interpreta roles residenciales.
+- Los demás endpoints Actuator, fallbacks y rutas inexistentes no tienen excepción pública.
 
 El Gateway debe validar *autenticación* (¿quién eres?). Los microservicios deben validar *autorización* de negocio (¿puedes hacer esto?).
 
@@ -195,7 +196,7 @@ Métricas clave: latency, error rate (4xx/5xx), requests rechazados por rate lim
 ./mvnw test
 ```
 
-El perfil `test` (`src/test/resources/application-test.yaml`) elimina dependencias externas (Redis, Eureka) y verifica: enrutamiento 404, propagación del Correlation ID, health checks y registro de rutas.
+El perfil `test` conserva rutas y seguridad de la configuración principal. Las pruebas usan JWT/JWKS firmados y un downstream HTTP local; sustituyen solo el acceso a Redis para no necesitar infraestructura externa. Cubren los tres POST, la ruta de identidad, preservación del Bearer, rechazos JWT, health público y rutas heredadas/inexistentes.
 
 ## Docker
 

@@ -11,10 +11,13 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import co.edu.unicauca.community_service.service.ComplexCreationTransaction;
 
 @SpringBootTest(properties = {
 	"AUTH0_ISSUER_URI=https://issuer.test/",
 	"AUTH0_AUDIENCE=urbanguard-test",
+	"IDENTITY_SERVICE_BASE_URL=http://identity.test",
+	"ACTIVATION_FIXED_CODE=0000",
 	"spring.autoconfigure.exclude="
 		+ "org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration,"
 		+ "org.springframework.boot.hibernate.autoconfigure.HibernateJpaAutoConfiguration,"
@@ -28,6 +31,9 @@ class ActuatorHealthTests {
 
 	@MockitoBean
 	private JwtDecoder jwtDecoder;
+
+	@MockitoBean
+	private ComplexCreationTransaction creation;
 
 	@Test
 	void healthIsPublicAndDoesNotExposeSensitiveDetails() throws Exception {

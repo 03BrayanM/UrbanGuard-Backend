@@ -1,8 +1,10 @@
-package co.edu.unicauca.community_service.config;
+package co.edu.unicauca.community_service.security;
 
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 
 import java.time.Instant;
 import java.util.List;
@@ -15,6 +17,7 @@ import org.springframework.security.oauth2.jwt.BadJwtException;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import co.edu.unicauca.community_service.exception.ApiErrorWriter;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -24,7 +27,7 @@ import org.springframework.web.bind.annotation.RestController;
 		"AUTH0_ISSUER_URI=https://issuer.test/",
 		"AUTH0_AUDIENCE=urbanguard-test"
 	})
-@Import({SecurityConfig.class, SecurityConfigTests.TestController.class})
+@Import({SecurityConfig.class, ApiErrorWriter.class, SecurityConfigTests.TestController.class})
 class SecurityConfigTests {
 
 	private final MockMvc mockMvc;
@@ -40,7 +43,10 @@ class SecurityConfigTests {
 	@Test
 	void protectedResourceRejectsMissingToken() throws Exception {
 		mockMvc.perform(get("/test/protected"))
-			.andExpect(status().isUnauthorized());
+			.andExpect(status().isUnauthorized())
+			.andExpect(jsonPath("$.status").value(401))
+			.andExpect(result -> org.assertj.core.api.Assertions.assertThat(
+				result.getResponse().getHeader("WWW-Authenticate")).startsWith("Bearer"));
 	}
 
 	@Test
@@ -49,7 +55,9 @@ class SecurityConfigTests {
 
 		mockMvc.perform(get("/test/protected")
 				.header("Authorization", "Bearer invalid-token"))
-			.andExpect(status().isUnauthorized());
+			.andExpect(status().isUnauthorized())
+			.andExpect(jsonPath("$.status").value(401))
+			.andExpect(header().exists("WWW-Authenticate"));
 	}
 
 	@Test

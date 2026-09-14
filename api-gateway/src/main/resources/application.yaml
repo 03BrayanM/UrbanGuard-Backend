@@ -24,7 +24,8 @@ spring:
     oauth2:
       resourceserver:
         jwt:
-          issuer-uri: ${JWT_ISSUER_URI:http://localhost:9000}
+          issuer-uri: ${JWT_ISSUER_URI}
+          audiences: ${JWT_AUDIENCE}
 
   cloud:
     gateway:
@@ -73,7 +74,7 @@ spring:
         - id: identity-service
           uri: ${IDENTITY_SERVICE_URI:http://localhost:8081}
           predicates:
-            - Path=/api/users/**, /api/auth/**
+            - Path=/api/users/**
           filters:
             - AddRequestHeader=X-Gateway-Source, UrbanGuard-Gateway
             - AddResponseHeader=X-Gateway-Version, 1.0.0
@@ -105,12 +106,13 @@ spring:
                   basedOnPreviousValue: true
 
         # ───────────────────────────────────────────────────────
-        # COMMUNITY SERVICE (Posts/Comentarios/Alertas)
+        # COMMUNITY SERVICE (HU-035/HU-036)
         # ───────────────────────────────────────────────────────
         - id: community-service
           uri: ${COMMUNITY_SERVICE_URI:http://localhost:8082}
           predicates:
-            - Path=/api/community/**
+            - Path=/api/activations/verification-requests, /api/activations/verifications, /api/complexes
+            - Method=POST
           filters:
             - AddRequestHeader=X-Gateway-Source, UrbanGuard-Gateway
             - AddResponseHeader=X-Gateway-Version, 1.0.0
@@ -140,13 +142,6 @@ spring:
                   maxBackoff: 1000ms
                   factor: 2
                   basedOnPreviousValue: true
-
-# ─────────────────────────────────────────────────────────────
-# PROPIEDADES DE LA APLICACIÓN
-# ─────────────────────────────────────────────────────────────
-app:
-  security:
-    enabled: ${SECURITY_ENABLED:false}
 
 # ─────────────────────────────────────────────────────────────
 # RESILIENCE4J (FASE 7: Circuit Breaker)
@@ -192,7 +187,8 @@ management:
         include: health, info, metrics, prometheus, gateway
   endpoint:
     health:
-      show-details: when_authorized
+      show-details: never
+      show-components: never
     gateway:
       enabled: true
   metrics:

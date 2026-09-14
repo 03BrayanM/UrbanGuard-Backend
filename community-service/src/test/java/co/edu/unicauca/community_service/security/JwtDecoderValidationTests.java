@@ -1,4 +1,4 @@
-package co.edu.unicauca.community_service.config;
+package co.edu.unicauca.community_service.security;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -28,6 +28,8 @@ import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
+import co.edu.unicauca.community_service.service.ComplexCreationTransaction;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -38,6 +40,8 @@ import com.nimbusds.jose.proc.SecurityContext;
 import com.sun.net.httpserver.HttpServer;
 
 @SpringBootTest(properties = {
+	"IDENTITY_SERVICE_BASE_URL=http://identity.test",
+	"ACTIVATION_FIXED_CODE=0000",
 	"spring.autoconfigure.exclude="
 		+ "org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration,"
 		+ "org.springframework.boot.hibernate.autoconfigure.HibernateJpaAutoConfiguration,"
@@ -46,6 +50,9 @@ import com.sun.net.httpserver.HttpServer;
 @AutoConfigureMockMvc
 @Import(JwtDecoderValidationTests.TestController.class)
 class JwtDecoderValidationTests {
+
+	@MockitoBean
+	private ComplexCreationTransaction creation;
 
 	private static final String ISSUER = "https://issuer.test/";
 	private static final String AUDIENCE = "urbanguard-test";

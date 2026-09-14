@@ -4,6 +4,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.time.Instant;
@@ -25,7 +26,7 @@ public class FallbackController {
         return buildServiceUnavailable("El servicio de identidad no está disponible temporalmente.");
     }
 
-    @GetMapping("/community")
+    @RequestMapping(value = "/community", method = {RequestMethod.GET, RequestMethod.POST})
     public ResponseEntity<Map<String, Object>> communityFallback() {
         return buildServiceUnavailable("El servicio de comunidad no está disponible temporalmente.");
     }
