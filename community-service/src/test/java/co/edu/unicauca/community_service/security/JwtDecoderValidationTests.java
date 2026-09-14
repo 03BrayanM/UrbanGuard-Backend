@@ -29,6 +29,8 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import co.edu.unicauca.community_service.service.ComplexCreationTransaction;
+import co.edu.unicauca.community_service.service.JoinCodeService;
+import co.edu.unicauca.community_service.service.JoinCodeRotationTransaction;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -42,6 +44,7 @@ import com.sun.net.httpserver.HttpServer;
 @SpringBootTest(properties = {
 	"IDENTITY_SERVICE_BASE_URL=http://identity.test",
 	"ACTIVATION_FIXED_CODE=0000",
+	"JOIN_CODE_HMAC_SECRET=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
 	"spring.autoconfigure.exclude="
 		+ "org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration,"
 		+ "org.springframework.boot.hibernate.autoconfigure.HibernateJpaAutoConfiguration,"
@@ -53,6 +56,12 @@ class JwtDecoderValidationTests {
 
 	@MockitoBean
 	private ComplexCreationTransaction creation;
+
+	@MockitoBean
+	private JoinCodeService joinCodeService;
+
+	@MockitoBean
+	private JoinCodeRotationTransaction joinCodeRotationTransaction;
 
 	private static final String ISSUER = "https://issuer.test/";
 	private static final String AUDIENCE = "urbanguard-test";

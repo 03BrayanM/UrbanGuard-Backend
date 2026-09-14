@@ -73,11 +73,13 @@ class OnboardingPostgresTests {
         registry.add("AUTH0_ISSUER_URI", () -> "https://issuer.test/");
         registry.add("AUTH0_AUDIENCE", () -> "urbanguard-test");
         registry.add("IDENTITY_SERVICE_BASE_URL", () -> "http://identity.test");
+        registry.add("JOIN_CODE_HMAC_SECRET", () -> "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=");
     }
 
     @Autowired MockMvc mvc;
     @Autowired ResidentialComplexRepository complexes;
     @Autowired MembershipRepository memberships;
+    @Autowired co.edu.unicauca.community_service.repository.JoinCodeRepository joinCodes;
     @Autowired ComplexCreationTransaction creation;
     @Autowired JdbcTemplate jdbc;
 
@@ -86,6 +88,7 @@ class OnboardingPostgresTests {
 
     @BeforeEach
     void clean() {
+        joinCodes.deleteAll();
         memberships.deleteAll();
         complexes.deleteAll();
         org.mockito.Mockito.reset(jwtDecoder, identityClient);

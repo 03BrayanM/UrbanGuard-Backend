@@ -1,5 +1,5 @@
 server:
-  port: 8080
+  port: ${SERVER_PORT:8080}
 
 spring:
   application:
@@ -106,12 +106,12 @@ spring:
                   basedOnPreviousValue: true
 
         # ───────────────────────────────────────────────────────
-        # COMMUNITY SERVICE (HU-035/HU-036)
+        # COMMUNITY SERVICE (HU-035/HU-036/HU-037)
         # ───────────────────────────────────────────────────────
         - id: community-service
           uri: ${COMMUNITY_SERVICE_URI:http://localhost:8082}
           predicates:
-            - Path=/api/activations/verification-requests, /api/activations/verifications, /api/complexes
+            - Path=/api/activations/verification-requests, /api/activations/verifications, /api/complexes, /api/complexes/{complexId}/join-codes
             - Method=POST
           filters:
             - AddRequestHeader=X-Gateway-Source, UrbanGuard-Gateway

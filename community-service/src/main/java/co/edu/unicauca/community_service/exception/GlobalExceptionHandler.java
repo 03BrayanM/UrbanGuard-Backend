@@ -7,6 +7,7 @@ import org.springframework.web.ErrorResponse;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
@@ -19,6 +20,11 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(HttpMessageNotReadableException.class)
     ResponseEntity<ApiError> handleUnreadable(HttpServletRequest request) {
         return response(HttpStatus.BAD_REQUEST, "Cuerpo de la petición inválido", request);
+    }
+
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    ResponseEntity<ApiError> handleTypeMismatch(HttpServletRequest request) {
+        return response(HttpStatus.BAD_REQUEST, "Parámetro de la petición inválido", request);
     }
 
     @ExceptionHandler(Exception.class)

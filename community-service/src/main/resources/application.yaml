@@ -40,3 +40,8 @@ app:
     base-url: ${IDENTITY_SERVICE_BASE_URL}
     connect-timeout: ${IDENTITY_CONNECT_TIMEOUT:2s}
     read-timeout: ${IDENTITY_READ_TIMEOUT:3s}
+  join-code:
+    hmac-secret: ${JOIN_CODE_HMAC_SECRET}
+
+server:
+  port: ${SERVER_PORT:8082}

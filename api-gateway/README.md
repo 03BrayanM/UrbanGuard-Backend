@@ -88,7 +88,7 @@ El Gateway escucha en `http://localhost:8080`.
 | Route ID | Predicado | URI (dev) | URI (prod) |
 |---|---|---|---|
 | `identity-service` | `/api/users/**` | `http://localhost:8081` | `lb://identity-service` |
-| `community-service` | `POST /api/activations/verification-requests`, `POST /api/activations/verifications`, `POST /api/complexes` | `http://localhost:8082` | `lb://community-service` |
+| `community-service` | `POST /api/activations/verification-requests`, `POST /api/activations/verifications`, `POST /api/complexes`, `POST /api/complexes/{complexId}/join-codes` | `http://localhost:8082` | `lb://community-service` |
 
 El Gateway conserva método, path y Bearer originales. Los destinos se configuran mediante variables de entorno; los valores `lb://` de los manifiestos heredados dependen de Eureka/LoadBalancer y requieren una revisión separada.
 
@@ -196,7 +196,7 @@ Métricas clave: latency, error rate (4xx/5xx), requests rechazados por rate lim
 ./mvnw test
 ```
 
-El perfil `test` conserva rutas y seguridad de la configuración principal. Las pruebas usan JWT/JWKS firmados y un downstream HTTP local; sustituyen solo el acceso a Redis para no necesitar infraestructura externa. Cubren los tres POST, la ruta de identidad, preservación del Bearer, rechazos JWT, health público y rutas heredadas/inexistentes.
+El perfil `test` conserva rutas y seguridad de la configuración principal. Las pruebas usan JWT/JWKS firmados y un downstream HTTP local; sustituyen solo el acceso a Redis para no necesitar infraestructura externa. Cubren los cuatro POST, la ruta de identidad, preservación del Bearer, rechazos JWT, CORS, fallback, health público y rutas heredadas/inexistentes.
 
 ## Docker
 
