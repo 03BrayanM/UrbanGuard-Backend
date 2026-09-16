@@ -20,6 +20,8 @@ services:
       - SPRING_PROFILES_ACTIVE=dev
       - REDIS_HOST=redis
       - REDIS_PORT=6379
+      - JWT_ISSUER_URI=${JWT_ISSUER_URI}
+      - JWT_AUDIENCE=${JWT_AUDIENCE}
     depends_on:
       - redis
 

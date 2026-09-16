@@ -34,10 +34,6 @@ eureka:
   instance:
     prefer-ip-address: true
 
-app:
-  security:
-    enabled: true
-
 management:
   endpoints:
     web:

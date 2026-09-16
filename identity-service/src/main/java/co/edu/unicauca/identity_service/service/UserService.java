@@ -2,24 +2,26 @@ package co.edu.unicauca.identity_service.service;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 
 import co.edu.unicauca.identity_service.client.auth0.Auth0Client;
 import co.edu.unicauca.identity_service.client.auth0.Auth0Client.Auth0User;
 import co.edu.unicauca.identity_service.dto.CreateUserRequest;
-import co.edu.unicauca.identity_service.dto.UpdateUserRequest;
 import co.edu.unicauca.identity_service.dto.UserResponse;
 import co.edu.unicauca.identity_service.entity.Usuario;
 import co.edu.unicauca.identity_service.exception.Auth0Exception;
 import co.edu.unicauca.identity_service.exception.ExternalServiceException;
+import co.edu.unicauca.identity_service.exception.InvalidAuthenticatedSubjectException;
 import co.edu.unicauca.identity_service.exception.ResourceNotFoundException;
 import co.edu.unicauca.identity_service.mapper.UserMapper;
 import co.edu.unicauca.identity_service.repository.UserRepository;
+import org.hibernate.exception.ConstraintViolationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
-import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 
 /**
@@ -27,9 +29,10 @@ import org.springframework.stereotype.Service;
  * contiene lógica: delega aquí.
  *
  * <p><strong>Contexto (usuario puro).</strong> Este servicio persiste solo la
- * cuenta (userId de Auth0), el email y datos personales. El {@code rol} y el
- * {@code conjunto_id} NO se guardan ni se administran aquí: viven en Auth0
- * (emisión de claims del JWT) y en los servicios de dominio que los consumen.
+ * cuenta (UUID interno y subject de Auth0), el email opcional y datos personales.
+ * El {@code rol} y el {@code conjunto_id} NO se guardan aquí: community-service
+ * es la fuente de verdad de membresías y roles residenciales. La autorización
+ * heredada de endpoints administrativos basada en claims queda fuera de este cambio.
  *
  * <p><strong>Consistencia Auth0 vs User Database (§19).</strong> Provisionar
  * (HU-039) y desactivar (HU-006) tocan Auth0 y la base local. Estrategia —
@@ -66,6 +69,47 @@ public class UserService {
         this.auth0Client = auth0Client;
     }
 
+    /** Resuelve la identidad interna exclusivamente desde un subject ya autenticado. */
+    public UUID resolveAuthenticatedSubject(String auth0Subject) {
+        if (auth0Subject == null || auth0Subject.isBlank()) {
+            throw new InvalidAuthenticatedSubjectException();
+        }
+
+        Optional<Usuario> existing = repository.findByAuth0Subject(auth0Subject);
+        if (existing.isPresent()) {
+            return activePublicId(existing.get());
+        }
+
+        try {
+            return repository.saveAndFlush(Usuario.ofAuthenticatedSubject(auth0Subject)).getPublicId();
+        } catch (DataIntegrityViolationException exception) {
+            if (!isAuth0SubjectUniqueConflict(exception)) {
+                throw exception;
+            }
+            return repository.findByAuth0Subject(auth0Subject)
+                    .map(this::activePublicId)
+                    .orElseThrow(() -> exception);
+        }
+    }
+
+    private UUID activePublicId(Usuario user) {
+        if (!user.isActivo()) {
+            throw new AccessDeniedException("Cuenta de usuario inactiva");
+        }
+        return user.getPublicId();
+    }
+
+    private boolean isAuth0SubjectUniqueConflict(DataIntegrityViolationException exception) {
+        Throwable cause = exception;
+        while (cause != null) {
+            if (cause instanceof ConstraintViolationException violation) {
+                return "users_user_id_key".equalsIgnoreCase(violation.getConstraintName());
+            }
+            cause = cause.getCause();
+        }
+        return false;
+    }
+
     /**
      * Provisión tras aprobar una {@code SolicitudVinculacion} (HU-039, lado Identity
      * Service). Idempotente: reintentos/timeouts no crean cuentas duplicadas.
@@ -89,19 +133,39 @@ public class UserService {
 
         Auth0User auth0User = provisionInAuth0(email);
 
+        // Una llamada JIT anterior pudo crear esta identidad sin email. El POST
+        // heredado completa ese registro, en vez de intentar duplicar el subject.
+        Optional<Usuario> existingBySubject = repository.findByAuth0Subject(auth0User.userId());
+        if (existingBySubject.isPresent()) {
+            return completeProfileIfMissing(existingBySubject.get(), request, email);
+        }
+
         try {
             Usuario saved = repository.saveAndFlush(
                     Usuario.of(auth0User.userId(), email, request.nombres(), request.apellidos(), request.telefono()));
-            log.info("Usuario {} provisionado", saved.getUserId());
+            log.info("Usuario {} provisionado", saved.getAuth0Subject());
             return UserMapper.toResponse(saved);
         } catch (DataIntegrityViolationException e) {
-            // Carrera: otra request guardó el mismo email/user_id justo antes.
-            Usuario winner = repository.findByEmailIgnoreCase(email)
-                    .orElseThrow(() -> new ExternalServiceException(HttpStatus.BAD_GATEWAY,
-                            "Usuario creado pero persistencia local incompleta; reintenta la misma petición", e));
-            log.warn("Carrera idempotente de provisión: se devuelve el usuario ganador {}", winner.getUserId());
-            return UserMapper.toResponse(winner);
+            // Una carrera por subject solo puede recuperar esa misma identidad.
+            Usuario winner = repository.findByAuth0Subject(auth0User.userId())
+                    .orElseGet(() -> repository.findByEmailIgnoreCase(email)
+                            .filter(u -> auth0User.userId().equals(u.getAuth0Subject()))
+                            .orElseThrow(() -> new ExternalServiceException(HttpStatus.BAD_GATEWAY,
+                                    "Usuario creado pero persistencia local incompleta; reintenta la misma petición", e)));
+            log.warn("Carrera idempotente de provisión: se devuelve el usuario ganador {}", winner.getAuth0Subject());
+            return completeProfileIfMissing(winner, request, email);
         }
+    }
+
+    private UserResponse completeProfileIfMissing(Usuario user, CreateUserRequest request, String email) {
+        if (user.getEmail() != null) {
+            return UserMapper.toResponse(user);
+        }
+        user.setEmail(email);
+        user.setNombres(request.nombres());
+        user.setApellidos(request.apellidos());
+        user.setTelefono(request.telefono());
+        return UserMapper.toResponse(repository.saveAndFlush(user));
     }
 
     private Auth0User provisionInAuth0(String email) {
@@ -126,59 +190,6 @@ public class UserService {
         return UserMapper.toResponse(getActive(targetUserId));
     }
 
-    /**
-     * GET {@code /api/users/me} — Self-Healing via JIT Lazy Provisioning.
-     * El {@code userId} SIEMPRE sale del {@code sub} del JWT validado localmente
-     * (nunca de path/header/body controlados por el cliente).
-     * <ul>
-     *   <li>Si el registro existe → se devuelve el perfil existente.</li>
-     *   <li>Si no existe → se crea (INSERT) con {@code sub} + {@code email} del
-     *       JWT y nombres/apellidos/telefono en NULL, y se devuelve el perfil.</li>
-     * </ul>
-     * El INSERT es idempotente/concurrency-safe: dos requests casi simultáneas
-     * del mismo usuario no duplican fila (UNIQUE {@code user_id}) ni devuelven 500;
-     * la carrera se resuelve devolviendo el ganador tras {@code DataIntegrityViolationException}.
-     */
-    public UserResponse getMe(Jwt jwt) {
-        String userId = jwt.getSubject();
-        String email = jwt.getClaimAsString("email");
-
-        Optional<Usuario> existing = repository.findByUserId(userId);
-        if (existing.isPresent()) {
-            log.info("GET /me: usuario existente {}", userId);
-            return UserMapper.toResponse(existing.get());
-        }
-
-        try {
-            Usuario created = repository.saveAndFlush(
-                    Usuario.of(userId, email, null, null, null));
-            log.info("GET /me: JIT provisioning creó el usuario {}", userId);
-            return UserMapper.toResponse(created);
-        } catch (DataIntegrityViolationException e) {
-            // Carrera: otra request guardó el mismo user_id justo antes.
-            Usuario winner = repository.findByUserId(userId)
-                    .orElseThrow(() -> new ExternalServiceException(HttpStatus.BAD_GATEWAY,
-                            "No se pudo persistir el perfil recién creado; reintenta la misma petición", e));
-            log.warn("GET /me: carrera idempotente, se devuelve el usuario ganador {}", userId);
-            return UserMapper.toResponse(winner);
-        }
-    }
-
-    /**
-     * PUT {@code /api/users/me} — actualización parcial del perfil propio.
-     * Solo edita nombres/apellidos/telefono y SOLO los campos no nulos del body.
-     * {@code email}, {@code userId}, {@code activo} y timestamps no son editables
-     * desde este endpoint. El destinatario es SIEMPRE el {@code sub} del JWT.
-     */
-    public UserResponse updateMe(Jwt jwt, UpdateUserRequest request) {
-        String userId = jwt.getSubject();
-        Usuario user = getActive(userId);
-        UserMapper.applyUpdate(user, request);
-        Usuario saved = repository.saveAndFlush(user);
-        log.info("PUT /me: perfil de {} actualizado", userId);
-        return UserMapper.toResponse(saved);
-    }
-
     /** GET — listado de usuarios activos. */
     public List<UserResponse> list() {
         return repository.findAllByActivoTrue().stream().map(UserMapper::toResponse).toList();
@@ -191,12 +202,12 @@ public class UserService {
     public void deactivate(String targetUserId) {
         Usuario target = getActive(targetUserId);
 
-        auth0Client.setBlocked(target.getUserId(), true);
+        auth0Client.setBlocked(target.getAuth0Subject(), true);
 
         try {
             target.setActivo(false);
             repository.saveAndFlush(target);
-            log.info("Usuario {} desactivado", target.getUserId());
+            log.info("Usuario {} desactivado", target.getAuth0Subject());
         } catch (DataAccessException e) {
             throw new ExternalServiceException(HttpStatus.BAD_GATEWAY,
                     "Auth0 ya quedó bloqueado; reintenta la misma petición para completar la desactivación local", e);
@@ -207,7 +218,7 @@ public class UserService {
 
     /** Usuarios inactivos "no existen" (404). */
     private Usuario getActive(String targetUserId) {
-        return repository.findByUserId(targetUserId)
+        return repository.findByAuth0Subject(targetUserId)
                 .filter(Usuario::isActivo)
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Usuario no encontrado o desactivado: " + targetUserId));

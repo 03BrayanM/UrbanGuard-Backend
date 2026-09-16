@@ -4,6 +4,7 @@ import java.util.List;
 
 import co.edu.unicauca.identity_service.dto.CreateUserRequest;
 import co.edu.unicauca.identity_service.dto.UpdateUserRequest;
+import co.edu.unicauca.identity_service.dto.CurrentUserResponse;
 import co.edu.unicauca.identity_service.dto.UserResponse;
 import co.edu.unicauca.identity_service.service.UserService;
 import jakarta.validation.Valid;
@@ -29,6 +30,8 @@ import org.springframework.web.bind.annotation.RestController;
  *       (Resident Service invoca tras aprobar la vinculación).</dd>
  *   <dt>{@code GET /api/users}, {@code GET /api/users/{userId}}</dt>
  *   <dd>Lectura administrativa (rol ADMIN).</dd>
+ *   <dt>{@code GET /api/users/me}</dt>
+ *   <dd>Identidad actual desde JWT, con JIT y UUID interno.</dd>
  *   <dt>{@code DELETE /api/users/{userId}}</dt>
  *   <dd>Desactivación (HU-006), rol ADMIN.</dd>
  *   <dt>{@code GET/PUT /api/users/me}</dt>
@@ -55,28 +58,11 @@ public class UserController {
         return userService.provision(request);
     }
 
-    /**
-     * Perfil propio (Self-Healing via JIT Lazy Provisioning). Cualquier rol
-     * autenticado puede llamarlo: no depende del claim de rol. El {@code userId}
-     * sale SIEMPRE del {@code sub} del JWT validado localmente.
-     * Si el registro no existe, se crea en el momento con nombres/apellidos/
-     * telefono en NULL y se devuelve el perfil recién creado.
-     */
+    /** Identidad del portador del JWT; no acepta un selector de usuario. */
     @GetMapping("/me")
     @PreAuthorize("isAuthenticated()")
-    public UserResponse getMe(@AuthenticationPrincipal Jwt jwt) {
-        return userService.getMe(jwt);
-    }
-
-    /**
-     * Actualización parcial del perfil propio. Cualquier rol autenticado, pero
-     * SOLO puede modificar su propio registro ({@code userId} del JWT).
-     * Campos editables: nombres, apellidos, telefono (todos opcionales).
-     */
-    @PutMapping("/me")
-    @PreAuthorize("isAuthenticated()")
-    public UserResponse updateMe(@AuthenticationPrincipal Jwt jwt, @Valid @RequestBody UpdateUserRequest request) {
-        return userService.updateMe(jwt, request);
+    public CurrentUserResponse me(@AuthenticationPrincipal Jwt jwt) {
+        return new CurrentUserResponse(userService.resolveAuthenticatedSubject(jwt.getSubject()));
     }
 
     @GetMapping("/{userId}")

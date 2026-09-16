@@ -1,6 +1,7 @@
 package co.edu.unicauca.identity_service.entity;
 
 import java.time.Instant;
+import java.util.UUID;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -18,21 +19,19 @@ import org.hibernate.annotations.UpdateTimestamp;
  *
  * <p><strong>`Usuario` NO es `Persona`.</strong>
  * <ul>
- *   <li>{@code Usuario} (este servicio) es la cuenta/login: userId de Auth0 y
- *       los datos personales de la cuenta. Sin rol ni conjunto: esos conceptos
- *       viven en el token (claims emitidos por Auth0) y en los servicios de
- *       dominio, no en la User Database.</li>
+ *   <li>{@code Usuario} (este servicio) es la cuenta interna: UUID público,
+ *       correlación técnica con Auth0 y datos personales opcionales. No guarda
+ *       membresías ni roles residenciales; community-service es su fuente de verdad.</li>
  *   <li>{@code Persona} (Resident Service) es el registro censal de quién vive
  *       o trabaja en el conjunto (propietario, arrendatario, vigilante).</li>
  * </ul>
  * Son entidades distintas, en servicios distintos, con bases de datos distintas.
  *
- * <p><strong>Identificador.</strong> El identificador de negocio es {@code userId}
- * (el {@code sub} emitido por Auth0, p.ej. {@code auth0|uMxq...}). La clave
- * primaria técnica {@code id} existe aparte porque: (a) no reescribe el id que
- * dicta el proveedor de identidad, (b) permite claves compuestas/relaciones JPA
- * internas más baratas, y (c) el correo/firma de Auth0 podría cambiar de formato
- * sin tocar la identidad interna. {@code userId} es {@code UNIQUE} en base.
+ * <p><strong>Identificadores.</strong> {@code id} es la PK técnica local;
+ * {@code publicId} es la identidad estable entre servicios; {@code auth0Subject}
+ * corresponde al {@code sub} del JWT y es únicamente la correlación con Auth0.
+ * Los tres valores son distintos. La columna física heredada del subject sigue
+ * llamándose {@code user_id}; su renombrado queda para una migración futura.
  */
 @Entity
 @Table(name = "users")
@@ -42,11 +41,15 @@ public class Usuario {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    /** Identificador emitido por Auth0 ({@code sub}). Único. */
-    @Column(name = "user_id", nullable = false, unique = true, length = 255)
-    private String userId;
+    /** Identificador de dominio entre servicios. Nunca es la PK JPA ni el subject. */
+    @Column(name = "public_id", nullable = false, unique = true, updatable = false)
+    private UUID publicId;
 
-    @Column(nullable = false, unique = true, length = 255)
+    /** Correlación técnica con Auth0. La columna física user_id es deuda legacy. */
+    @Column(name = "user_id", nullable = false, unique = true, length = 255)
+    private String auth0Subject;
+
+    @Column(unique = true, length = 255)
     private String email;
 
     @Column(length = 100)
@@ -74,9 +77,10 @@ public class Usuario {
         // Requerido por JPA (sin invocarlo directamente).
     }
 
-    public static Usuario of(String userId, String email, String nombres, String apellidos, String telefono) {
+    public static Usuario of(String auth0Subject, String email, String nombres, String apellidos, String telefono) {
         Usuario u = new Usuario();
-        u.userId = userId;
+        u.publicId = UUID.randomUUID();
+        u.auth0Subject = auth0Subject;
         u.email = email;
         u.nombres = nombres;
         u.apellidos = apellidos;
@@ -85,12 +89,20 @@ public class Usuario {
         return u;
     }
 
+    public static Usuario ofAuthenticatedSubject(String auth0Subject) {
+        return of(auth0Subject, null, null, null, null);
+    }
+
     public Long getId() {
         return id;
     }
 
-    public String getUserId() {
-        return userId;
+    public UUID getPublicId() {
+        return publicId;
+    }
+
+    public String getAuth0Subject() {
+        return auth0Subject;
     }
 
     public String getEmail() {
