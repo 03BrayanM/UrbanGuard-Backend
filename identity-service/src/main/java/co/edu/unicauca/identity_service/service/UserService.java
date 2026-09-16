@@ -6,6 +6,7 @@ import java.util.Optional;
 import co.edu.unicauca.identity_service.client.auth0.Auth0Client;
 import co.edu.unicauca.identity_service.client.auth0.Auth0Client.Auth0User;
 import co.edu.unicauca.identity_service.dto.CreateUserRequest;
+import co.edu.unicauca.identity_service.dto.UpdateUserRequest;
 import co.edu.unicauca.identity_service.dto.UserResponse;
 import co.edu.unicauca.identity_service.entity.Usuario;
 import co.edu.unicauca.identity_service.exception.Auth0Exception;
@@ -18,6 +19,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.stereotype.Service;
 
 /**
@@ -122,6 +124,59 @@ public class UserService {
     /** GET — consulta de usuario por userId (solo activos). */
     public UserResponse get(String targetUserId) {
         return UserMapper.toResponse(getActive(targetUserId));
+    }
+
+    /**
+     * GET {@code /api/users/me} — Self-Healing via JIT Lazy Provisioning.
+     * El {@code userId} SIEMPRE sale del {@code sub} del JWT validado localmente
+     * (nunca de path/header/body controlados por el cliente).
+     * <ul>
+     *   <li>Si el registro existe → se devuelve el perfil existente.</li>
+     *   <li>Si no existe → se crea (INSERT) con {@code sub} + {@code email} del
+     *       JWT y nombres/apellidos/telefono en NULL, y se devuelve el perfil.</li>
+     * </ul>
+     * El INSERT es idempotente/concurrency-safe: dos requests casi simultáneas
+     * del mismo usuario no duplican fila (UNIQUE {@code user_id}) ni devuelven 500;
+     * la carrera se resuelve devolviendo el ganador tras {@code DataIntegrityViolationException}.
+     */
+    public UserResponse getMe(Jwt jwt) {
+        String userId = jwt.getSubject();
+        String email = jwt.getClaimAsString("email");
+
+        Optional<Usuario> existing = repository.findByUserId(userId);
+        if (existing.isPresent()) {
+            log.info("GET /me: usuario existente {}", userId);
+            return UserMapper.toResponse(existing.get());
+        }
+
+        try {
+            Usuario created = repository.saveAndFlush(
+                    Usuario.of(userId, email, null, null, null));
+            log.info("GET /me: JIT provisioning creó el usuario {}", userId);
+            return UserMapper.toResponse(created);
+        } catch (DataIntegrityViolationException e) {
+            // Carrera: otra request guardó el mismo user_id justo antes.
+            Usuario winner = repository.findByUserId(userId)
+                    .orElseThrow(() -> new ExternalServiceException(HttpStatus.BAD_GATEWAY,
+                            "No se pudo persistir el perfil recién creado; reintenta la misma petición", e));
+            log.warn("GET /me: carrera idempotente, se devuelve el usuario ganador {}", userId);
+            return UserMapper.toResponse(winner);
+        }
+    }
+
+    /**
+     * PUT {@code /api/users/me} — actualización parcial del perfil propio.
+     * Solo edita nombres/apellidos/telefono y SOLO los campos no nulos del body.
+     * {@code email}, {@code userId}, {@code activo} y timestamps no son editables
+     * desde este endpoint. El destinatario es SIEMPRE el {@code sub} del JWT.
+     */
+    public UserResponse updateMe(Jwt jwt, UpdateUserRequest request) {
+        String userId = jwt.getSubject();
+        Usuario user = getActive(userId);
+        UserMapper.applyUpdate(user, request);
+        Usuario saved = repository.saveAndFlush(user);
+        log.info("PUT /me: perfil de {} actualizado", userId);
+        return UserMapper.toResponse(saved);
     }
 
     /** GET — listado de usuarios activos. */

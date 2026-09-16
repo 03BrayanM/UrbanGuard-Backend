@@ -8,11 +8,14 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.time.Instant;
+import java.util.Map;
 import java.util.Optional;
 
 import co.edu.unicauca.identity_service.client.auth0.Auth0Client;
 import co.edu.unicauca.identity_service.client.auth0.Auth0Client.Auth0User;
 import co.edu.unicauca.identity_service.dto.CreateUserRequest;
+import co.edu.unicauca.identity_service.dto.UpdateUserRequest;
 import co.edu.unicauca.identity_service.dto.UserResponse;
 import co.edu.unicauca.identity_service.entity.Usuario;
 import co.edu.unicauca.identity_service.exception.Auth0Exception;
@@ -27,6 +30,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.oauth2.jwt.Jwt;
 
 /**
  * Unit tests de {@link UserService}. Auth0 SIEMPRE mockeado (§34): jamás llamadas
@@ -185,6 +189,84 @@ class UserServiceTest {
             when(repository.findByUserId(AUTH0_ID)).thenReturn(Optional.empty());
 
             assertThatThrownBy(() -> service.get(AUTH0_ID))
+                    .isInstanceOf(ResourceNotFoundException.class);
+        }
+    }
+
+    @Nested
+    @DisplayName("Perfil propio GET/PUT /me (JIT provisioning)")
+    class PerfilPropio {
+
+        private static Jwt jwt(String sub, String email) {
+            return new Jwt("token", Instant.now(), Instant.now().plusSeconds(3600),
+                    Map.of("alg", "RS256"),
+                    Map.of("sub", sub, "email", email));
+        }
+
+        @Test
+        @DisplayName("GET /me: usuario existente → devuelve el perfil sin guardar")
+        void getMeExistenteDevuelvePerfil() {
+            Usuario existente = usuarioActivo();
+            when(repository.findByUserId(AUTH0_ID)).thenReturn(Optional.of(existente));
+
+            UserResponse r = service.getMe(jwt(AUTH0_ID, EMAIL));
+
+            assertThat(r.userId()).isEqualTo(AUTH0_ID);
+            assertThat(r.email()).isEqualTo(EMAIL);
+            verify(repository, never()).saveAndFlush(any());
+        }
+
+        @Test
+        @DisplayName("GET /me: usuario nuevo → crea con email del JWT y datos personales en null")
+        void getMeNuevoCreaConNulls() {
+            when(repository.findByUserId(AUTH0_ID)).thenReturn(Optional.empty());
+
+            UserResponse r = service.getMe(jwt(AUTH0_ID, EMAIL));
+
+            assertThat(r.userId()).isEqualTo(AUTH0_ID);
+            assertThat(r.email()).isEqualTo(EMAIL);
+            assertThat(r.nombres()).isNull();
+            assertThat(r.apellidos()).isNull();
+            assertThat(r.telefono()).isNull();
+            assertThat(r.activo()).isTrue();
+            verify(repository).saveAndFlush(any());
+        }
+
+        @Test
+        @DisplayName("GET /me: carrera local (dos llamadas casi simultáneas) → devuelve el ganador, no duplica ni falla 500")
+        void getMeCarreraDevuelveGanador() {
+            Usuario ganador = usuarioActivo();
+            when(repository.findByUserId(AUTH0_ID))
+                    .thenReturn(Optional.empty())                       // primer check: no existe
+                    .thenReturn(Optional.of(ganador));                  // tras la carrera: ya existe
+            when(repository.saveAndFlush(any())).thenThrow(new DataIntegrityViolationException("duplicado"));
+
+            UserResponse r = service.getMe(jwt(AUTH0_ID, EMAIL));
+
+            assertThat(r.userId()).isEqualTo(AUTH0_ID);
+        }
+
+        @Test
+        @DisplayName("PUT /me: actualización parcial solo aplica los campos no nulos")
+        void putMeAplicaSoloNoNulos() {
+            Usuario existente = usuarioActivo();
+            when(repository.findByUserId(AUTH0_ID)).thenReturn(Optional.of(existente));
+            when(repository.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
+
+            UserResponse r = service.updateMe(jwt(AUTH0_ID, EMAIL), new UpdateUserRequest(null, null, "+57 320 000"));
+
+            assertThat(r.nombres()).isEqualTo(NOMBRES);
+            assertThat(r.apellidos()).isEqualTo(APELLIDOS);
+            assertThat(r.telefono()).isEqualTo("+57 320 000");
+        }
+
+        @Test
+        @DisplayName("PUT /me: usuario inexistente o desactivado → 404")
+        void putMeInexistente404() {
+            when(repository.findByUserId(AUTH0_ID)).thenReturn(Optional.empty());
+
+            assertThatThrownBy(() -> service.updateMe(jwt(AUTH0_ID, EMAIL),
+                    new UpdateUserRequest("X", null, null)))
                     .isInstanceOf(ResourceNotFoundException.class);
         }
     }

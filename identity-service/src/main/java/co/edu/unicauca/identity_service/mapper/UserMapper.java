@@ -1,5 +1,6 @@
 package co.edu.unicauca.identity_service.mapper;
 
+import co.edu.unicauca.identity_service.dto.UpdateUserRequest;
 import co.edu.unicauca.identity_service.dto.UserResponse;
 import co.edu.unicauca.identity_service.entity.Usuario;
 
@@ -26,5 +27,21 @@ public final class UserMapper {
                 u.isActivo(),
                 u.getCreatedAt(),
                 u.getUpdatedAt());
+    }
+
+    /**
+     * Aplica solo los campos no nulos del request sobre la entidad existente.
+     * {@code null} en el request = "no cambiar este campo".
+     */
+    public static void applyUpdate(Usuario user, UpdateUserRequest req) {
+        if (req.nombres() != null) {
+            user.setNombres(req.nombres());
+        }
+        if (req.apellidos() != null) {
+            user.setApellidos(req.apellidos());
+        }
+        if (req.telefono() != null) {
+            user.setTelefono(req.telefono());
+        }
     }
 }
