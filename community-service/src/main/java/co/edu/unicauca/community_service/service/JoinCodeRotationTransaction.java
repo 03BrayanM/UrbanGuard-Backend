@@ -34,7 +34,7 @@ public class JoinCodeRotationTransaction {
         ResidentialComplex complex = complexes.findByIdForUpdate(complexId)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Conjunto no encontrado"));
         boolean admin = memberships.findByUserIdAndComplex_Id(userId, complexId)
-                .map(membership -> membership.getRoles().contains(MembershipRole.ADMIN))
+                .map(membership -> membership.getRole() == MembershipRole.ADMIN)
                 .orElse(false);
         if (!admin) {
             throw new ApiException(HttpStatus.FORBIDDEN, "Acceso denegado");

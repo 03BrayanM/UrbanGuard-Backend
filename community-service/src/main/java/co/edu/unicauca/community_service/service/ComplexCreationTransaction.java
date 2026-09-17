@@ -1,6 +1,5 @@
 package co.edu.unicauca.community_service.service;
 
-import java.util.Set;
 import java.util.UUID;
 
 import co.edu.unicauca.community_service.dto.request.CreateComplexRequest;
@@ -27,9 +26,10 @@ public class ComplexCreationTransaction {
     @Transactional
     public CreateComplexResponse create(UUID userId, CreateComplexRequest request) {
         ResidentialComplex complex = complexes.save(new ResidentialComplex(
-                request.name(), request.address(), request.city()));
-        Membership membership = memberships.save(new Membership(userId, complex, Set.of(MembershipRole.ADMIN)));
+                request.name(), request.address(), request.city(), request.numberOfUnits()));
+        Membership membership = memberships.save(new Membership(
+                userId, complex, MembershipRole.ADMIN, null));
         memberships.flush();
-        return new CreateComplexResponse(complex.getId(), membership.getId(), membership.getRoles());
+        return new CreateComplexResponse(complex.getId(), membership.getId(), membership.getRole());
     }
 }

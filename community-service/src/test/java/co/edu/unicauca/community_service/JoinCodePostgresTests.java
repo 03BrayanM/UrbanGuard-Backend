@@ -14,7 +14,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CyclicBarrier;
@@ -107,9 +106,10 @@ class JoinCodePostgresTests {
         when(identity.currentUserId(TOKEN)).thenReturn(USER);
     }
 
-    private ResidentialComplex complexWithRoles(Set<MembershipRole> roles) {
-        ResidentialComplex complex = complexes.save(new ResidentialComplex("Conjunto", "Calle 1", "Popayán"));
-        memberships.save(new Membership(USER, complex, roles));
+    private ResidentialComplex complexWithRole(MembershipRole role) {
+        ResidentialComplex complex = complexes.save(new ResidentialComplex("Conjunto", "Calle 1", "Popayán", 100));
+        String unit = role == MembershipRole.RESIDENT ? "Apto 101" : null;
+        memberships.save(new Membership(USER, complex, role, unit));
         return complex;
     }
 
@@ -124,7 +124,7 @@ class JoinCodePostgresTests {
 
     @Test
     void adminGeneratesOnlyCodeAndExpiryWithProtectedPersistence() throws Exception {
-        ResidentialComplex complex = complexWithRoles(Set.of(MembershipRole.ADMIN));
+        ResidentialComplex complex = complexWithRole(MembershipRole.ADMIN);
         JsonNode response = generate(complex.getId());
         verify(identity).currentUserId(TOKEN);
         assertThat(response.size()).isEqualTo(2);
@@ -145,7 +145,11 @@ class JoinCodePostgresTests {
 
     @Test
     void rejectsNonAdminMissingMembershipUnknownComplexAndMissingJwt() throws Exception {
-        ResidentialComplex residentComplex = complexWithRoles(Set.of(MembershipRole.RESIDENT));
+        ResidentialComplex residentComplex = complexWithRole(MembershipRole.RESIDENT);
+        mvc.perform(post("/api/complexes/{complexId}/join-codes", residentComplex.getId())
+                .header("Authorization", "Bearer " + TOKEN)).andExpect(status().isForbidden());
+        memberships.deleteAll();
+        memberships.save(new Membership(USER, residentComplex, MembershipRole.GUARD, null));
         mvc.perform(post("/api/complexes/{complexId}/join-codes", residentComplex.getId())
                 .header("Authorization", "Bearer " + TOKEN)).andExpect(status().isForbidden());
         memberships.deleteAll();
@@ -160,8 +164,8 @@ class JoinCodePostgresTests {
 
     @Test
     void adminOfAnotherComplexCannotGenerateHere() throws Exception {
-        ResidentialComplex administered = complexWithRoles(Set.of(MembershipRole.ADMIN));
-        ResidentialComplex other = complexes.save(new ResidentialComplex("Otro", "Calle 2", "Popayán"));
+        ResidentialComplex administered = complexWithRole(MembershipRole.ADMIN);
+        ResidentialComplex other = complexes.save(new ResidentialComplex("Otro", "Calle 2", "Popayán", 50));
         assertThat(memberships.findByUserIdAndComplex_Id(USER, administered.getId())).isPresent();
         mvc.perform(post("/api/complexes/{complexId}/join-codes", other.getId())
                 .header("Authorization", "Bearer " + TOKEN))
@@ -181,7 +185,7 @@ class JoinCodePostgresTests {
 
     @Test
     void identityFailureDoesNotWrite() throws Exception {
-        ResidentialComplex complex = complexWithRoles(Set.of(MembershipRole.ADMIN));
+        ResidentialComplex complex = complexWithRole(MembershipRole.ADMIN);
         for (HttpStatus remoteStatus : List.of(HttpStatus.UNAUTHORIZED, HttpStatus.FORBIDDEN,
                 HttpStatus.BAD_GATEWAY, HttpStatus.SERVICE_UNAVAILABLE, HttpStatus.GATEWAY_TIMEOUT)) {
             doThrow(new ApiException(remoteStatus, "Identidad no disponible"))
@@ -195,7 +199,7 @@ class JoinCodePostgresTests {
 
     @Test
     void rotationRevokesPreviousIncludingExpiredActive() throws Exception {
-        ResidentialComplex complex = complexWithRoles(Set.of(MembershipRole.ADMIN));
+        ResidentialComplex complex = complexWithRole(MembershipRole.ADMIN);
         JsonNode first = generate(complex.getId());
         JoinCode old = codes.findAll().getFirst();
         jdbc.update("UPDATE join_codes SET created_at = ?, expires_at = ? WHERE id = ?",
@@ -213,12 +217,12 @@ class JoinCodePostgresTests {
 
     @Test
     void historicalCollisionRegeneratesIncludingAcrossComplexes() throws Exception {
-        ResidentialComplex firstComplex = complexWithRoles(Set.of(MembershipRole.ADMIN));
+        ResidentialComplex firstComplex = complexWithRole(MembershipRole.ADMIN);
         String first = generate(firstComplex.getId()).get("code").asText();
         generate(firstComplex.getId());
         assertThat(codes.findAll().stream().filter(code -> code.getCodeHash().equals(hasher.hash(first)))
                 .findFirst().orElseThrow().getStatus()).isEqualTo(JoinCodeStatus.REVOKED);
-        ResidentialComplex secondComplex = complexWithRoles(Set.of(MembershipRole.ADMIN));
+        ResidentialComplex secondComplex = complexWithRole(MembershipRole.ADMIN);
         doReturn(first, "K7M3PX").when(generator).generate();
         String second = generate(secondComplex.getId()).get("code").asText();
         assertThat(second).isEqualTo("K7M3PX");
@@ -228,7 +232,7 @@ class JoinCodePostgresTests {
 
     @Test
     void repeatedCollisionExhaustsWithoutRevokingExistingCode() throws Exception {
-        ResidentialComplex complex = complexWithRoles(Set.of(MembershipRole.ADMIN));
+        ResidentialComplex complex = complexWithRole(MembershipRole.ADMIN);
         String first = generate(complex.getId()).get("code").asText();
         doReturn(first).when(generator).generate();
         mvc.perform(post("/api/complexes/{complexId}/join-codes", complex.getId())
@@ -241,7 +245,7 @@ class JoinCodePostgresTests {
 
     @Test
     void failedInsertRollsBackRevocationOfPreviousCode() throws Exception {
-        ResidentialComplex complex = complexWithRoles(Set.of(MembershipRole.ADMIN));
+        ResidentialComplex complex = complexWithRole(MembershipRole.ADMIN);
         generate(complex.getId());
         UUID previousId = codes.findAll().getFirst().getId();
         assertThatThrownBy(() -> rotation.rotate(USER, complex.getId(), "x".repeat(65)))
@@ -254,7 +258,7 @@ class JoinCodePostgresTests {
 
     @Test
     void concurrentRotationsLeaveOnlyOneActive() throws Exception {
-        ResidentialComplex complex = complexWithRoles(Set.of(MembershipRole.ADMIN));
+        ResidentialComplex complex = complexWithRole(MembershipRole.ADMIN);
         CyclicBarrier barrier = new CyclicBarrier(2);
         try (var executor = Executors.newFixedThreadPool(2)) {
             Callable<String> task = () -> {
@@ -270,7 +274,7 @@ class JoinCodePostgresTests {
 
     @Test
     void flywayConstraintsAndIndexesAreEnforcedByPostgres() {
-        ResidentialComplex complex = complexWithRoles(Set.of(MembershipRole.ADMIN));
+        ResidentialComplex complex = complexWithRole(MembershipRole.ADMIN);
         UUID id = UUID.randomUUID();
         Instant now = Instant.now();
         String insert = "INSERT INTO join_codes(id,complex_id,code_hash,status,created_at,expires_at,revoked_at) VALUES (?,?,?,?,?,?,?)";
@@ -291,7 +295,7 @@ class JoinCodePostgresTests {
         assertThatThrownBy(() -> jdbc.update(insert, UUID.randomUUID(), complex.getId(), "a".repeat(64),
                 "ACTIVE", timestamp(now), timestamp(now.plusSeconds(1800)), null)).isInstanceOf(DataIntegrityViolationException.class);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM flyway_schema_history WHERE success = true", Integer.class))
-                .isEqualTo(2);
+                .isEqualTo(3);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM pg_indexes WHERE tablename='join_codes' "
                 + "AND indexname='uq_join_codes_active_complex'", Integer.class)).isEqualTo(1);
     }

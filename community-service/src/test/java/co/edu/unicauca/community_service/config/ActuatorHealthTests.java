@@ -12,6 +12,7 @@ import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import co.edu.unicauca.community_service.service.ComplexCreationTransaction;
+import co.edu.unicauca.community_service.service.ComplexListingService;
 import co.edu.unicauca.community_service.service.JoinCodeService;
 import co.edu.unicauca.community_service.service.JoinCodeRotationTransaction;
 
@@ -37,6 +38,9 @@ class ActuatorHealthTests {
 
 	@MockitoBean
 	private ComplexCreationTransaction creation;
+
+	@MockitoBean
+	private ComplexListingService complexListingService;
 
 	@MockitoBean
 	private JoinCodeService joinCodeService;
