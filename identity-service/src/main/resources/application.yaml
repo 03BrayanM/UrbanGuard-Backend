@@ -1,6 +1,8 @@
 spring:
   application:
     name: identity-service
+  config:
+    import: "optional:file:../.env[.properties]"
 
   # ---- User Database (PostgreSQL, database-per-service) ----
   # Credenciales vía variables de entorno; nunca hardcodear en Git.

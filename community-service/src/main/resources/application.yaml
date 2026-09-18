@@ -1,6 +1,8 @@
 spring:
   application:
     name: community-service
+  config:
+    import: "optional:file:../.env[.properties]"
 
   datasource:
     url: ${COMMUNITY_DB_URL:jdbc:postgresql://localhost:5432/urbanguard_community}
