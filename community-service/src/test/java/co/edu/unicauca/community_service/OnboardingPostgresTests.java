@@ -13,7 +13,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.time.Instant;
 import java.util.List;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CyclicBarrier;
@@ -21,6 +20,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
+import jakarta.persistence.EntityManagerFactory;
 import co.edu.unicauca.community_service.dto.request.CreateComplexRequest;
 import co.edu.unicauca.community_service.service.ComplexCreationTransaction;
 import co.edu.unicauca.community_service.entity.Membership;
@@ -30,6 +30,8 @@ import co.edu.unicauca.community_service.entity.ResidentialComplex;
 import co.edu.unicauca.community_service.repository.ResidentialComplexRepository;
 import co.edu.unicauca.community_service.exception.ApiException;
 import co.edu.unicauca.community_service.client.IdentityClient;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -46,6 +48,7 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.hibernate.SessionFactory;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -59,7 +62,7 @@ class OnboardingPostgresTests {
     private static final UUID USER_ID = UUID.fromString("e0c12a7d-2906-4d46-9d08-380d0f18f097");
     private static final String TOKEN = "original-jwt";
     private static final String CREATE_BODY = """
-            {"activationCode":"0000","name":"Conjunto Ejemplo","address":"Calle 1 # 2-3","city":"Popayán"}
+            {"activationCode":"0000","name":"Conjunto Ejemplo","address":"Calle 1 # 2-3","city":"Popayán","numberOfUnits":100}
             """;
 
     @Container
@@ -82,6 +85,8 @@ class OnboardingPostgresTests {
     @Autowired co.edu.unicauca.community_service.repository.JoinCodeRepository joinCodes;
     @Autowired ComplexCreationTransaction creation;
     @Autowired JdbcTemplate jdbc;
+    @Autowired ObjectMapper mapper;
+    @Autowired EntityManagerFactory entityManagerFactory;
 
     @MockitoBean JwtDecoder jwtDecoder;
     @MockitoBean IdentityClient identityClient;
@@ -176,13 +181,16 @@ class OnboardingPostgresTests {
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.complexId").exists())
                 .andExpect(jsonPath("$.membershipId").exists())
-                .andExpect(jsonPath("$.roles[0]").value("ADMIN"));
+                .andExpect(jsonPath("$.role").value("ADMIN"))
+                .andExpect(jsonPath("$.roles").doesNotExist());
         verify(identityClient).currentUserId(TOKEN);
         assertThat(complexes.count()).isEqualTo(1);
         assertThat(memberships.count()).isEqualTo(1);
         Membership membership = memberships.findAll().getFirst();
         assertThat(membership.getUserId()).isEqualTo(USER_ID);
-        assertThat(membership.getRoles()).containsExactly(MembershipRole.ADMIN);
+        assertThat(membership.getRole()).isEqualTo(MembershipRole.ADMIN);
+        assertThat(membership.getUnit()).isNull();
+        assertThat(complexes.findAll().getFirst().getNumberOfUnits()).isEqualTo(100);
     }
 
     @Test
@@ -214,11 +222,25 @@ class OnboardingPostgresTests {
     }
 
     @Test
-    void unrelatedMissingRouteAndWrongMethodKeepTheirHttpStatus() throws Exception {
-        mvc.perform(get("/api/complexes").header("Authorization", "Bearer " + TOKEN))
-                .andExpect(status().isMethodNotAllowed());
+    void unrelatedMissingRouteKeepsItsHttpStatus() throws Exception {
         mvc.perform(get("/api/missing").header("Authorization", "Bearer " + TOKEN))
                 .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void hu036RequiresPositiveNumberOfUnits() throws Exception {
+        for (String body : List.of(
+                CREATE_BODY.replace(",\"numberOfUnits\":100", ""),
+                CREATE_BODY.replace("\"numberOfUnits\":100", "\"numberOfUnits\":0"),
+                CREATE_BODY.replace("\"numberOfUnits\":100", "\"numberOfUnits\":-1"))) {
+            mvc.perform(post("/api/complexes")
+                    .header("Authorization", "Bearer " + TOKEN)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(body))
+                    .andExpect(status().isBadRequest());
+        }
+        verifyNoInteractions(identityClient);
+        assertThat(complexes.count()).isZero();
     }
 
     @Test
@@ -239,63 +261,142 @@ class OnboardingPostgresTests {
 
     @Test
     void hu036RollsBackComplexWhenMembershipCannotBePersisted() {
-        CreateComplexRequest request = new CreateComplexRequest("0000", "Conjunto", "Calle 1", "Popayán");
+        CreateComplexRequest request = new CreateComplexRequest("0000", "Conjunto", "Calle 1", "Popayán", 100);
         assertThatThrownBy(() -> creation.create(null, request)).isInstanceOf(Exception.class);
         assertThat(complexes.count()).isZero();
         assertThat(memberships.count()).isZero();
     }
 
     @Test
-    void hu036MembershipModelStoresMultipleRoles() {
-        ResidentialComplex complex = complexes.save(new ResidentialComplex("Conjunto", "Calle 1", "Popayán"));
-        assertThatThrownBy(() -> new Membership(USER_ID, complex, Set.of()))
+    void membershipModelStoresExactlyOneRoleAndUnitAccordingToRole() {
+        ResidentialComplex complex = complexes.save(new ResidentialComplex("Conjunto", "Calle 1", "Popayán", 100));
+        assertThatThrownBy(() -> new Membership(USER_ID, complex, null, null))
                 .isInstanceOf(IllegalArgumentException.class);
-        Membership membership = memberships.saveAndFlush(new Membership(USER_ID, complex,
-                Set.of(MembershipRole.ADMIN, MembershipRole.GUARD)));
-        assertThat(memberships.findById(membership.getId()).orElseThrow().getRoles())
-                .containsExactlyInAnyOrder(MembershipRole.ADMIN, MembershipRole.GUARD);
+        assertThatThrownBy(() -> new Membership(USER_ID, complex, MembershipRole.RESIDENT, "   "))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        Membership admin = memberships.save(new Membership(USER_ID, complex, MembershipRole.ADMIN, null));
+        Membership resident = memberships.save(new Membership(UUID.randomUUID(), complex,
+                MembershipRole.RESIDENT, "Apto 302"));
+        Membership guard = memberships.saveAndFlush(new Membership(UUID.randomUUID(), complex,
+                MembershipRole.GUARD, null));
+
+        assertThat(memberships.findById(admin.getId()).orElseThrow().getRole()).isEqualTo(MembershipRole.ADMIN);
+        assertThat(memberships.findById(resident.getId()).orElseThrow().getUnit()).isEqualTo("Apto 302");
+        assertThat(memberships.findById(guard.getId()).orElseThrow().getUnit()).isNull();
     }
 
     @Test
     void hu036FlywayConstraintsRejectInvalidTextsRolesAndDuplicateMemberships() {
         assertThatThrownBy(() -> jdbc.update(
-                "INSERT INTO residential_complexes(id,name,address,city) VALUES (?,?,?,?)",
-                UUID.randomUUID(), "   ", "Calle 1", "Popayán"))
+                "INSERT INTO residential_complexes(id,name,address,city,number_of_units) VALUES (?,?,?,?,?)",
+                UUID.randomUUID(), "   ", "Calle 1", "Popayán", 100))
                 .isInstanceOf(DataIntegrityViolationException.class);
         assertThatThrownBy(() -> jdbc.update(
-                "INSERT INTO residential_complexes(id,name,address,city) VALUES (?,?,?,?)",
-                UUID.randomUUID(), "Conjunto", "x".repeat(256), "Popayán"))
+                "INSERT INTO residential_complexes(id,name,address,city,number_of_units) VALUES (?,?,?,?,?)",
+                UUID.randomUUID(), "Conjunto", "x".repeat(256), "Popayán", 100))
                 .isInstanceOf(DataIntegrityViolationException.class);
         assertThatThrownBy(() -> jdbc.update(
-                "INSERT INTO residential_complexes(id,name,address,city) VALUES (?,?,?,?)",
-                UUID.randomUUID(), "Conjunto", "Calle 1", "\t"))
+                "INSERT INTO residential_complexes(id,name,address,city,number_of_units) VALUES (?,?,?,?,?)",
+                UUID.randomUUID(), "Conjunto", "Calle 1", "\t", 100))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> jdbc.update(
+                "INSERT INTO residential_complexes(id,name,address,city,number_of_units) VALUES (?,?,?,?,?)",
+                UUID.randomUUID(), "Conjunto", "Calle 1", "Popayán", 0))
                 .isInstanceOf(DataIntegrityViolationException.class);
 
         UUID complexId = UUID.randomUUID();
         UUID membershipId = UUID.randomUUID();
-        jdbc.update("INSERT INTO residential_complexes(id,name,address,city) VALUES (?,?,?,?)",
-                complexId, "Conjunto", "Calle 1", "Popayán");
-        jdbc.update("INSERT INTO memberships(id,user_id,complex_id) VALUES (?,?,?)",
-                membershipId, USER_ID, complexId);
+        jdbc.update("INSERT INTO residential_complexes(id,name,address,city,number_of_units) VALUES (?,?,?,?,?)",
+                complexId, "Conjunto", "Calle 1", "Popayán", 100);
+        jdbc.update("INSERT INTO memberships(id,user_id,complex_id,role,unit) VALUES (?,?,?,?,?)",
+                membershipId, USER_ID, complexId, "ADMIN", null);
         assertThatThrownBy(() -> jdbc.update(
-                "INSERT INTO memberships(id,user_id,complex_id) VALUES (?,?,?)",
-                UUID.randomUUID(), USER_ID, complexId))
+                "INSERT INTO memberships(id,user_id,complex_id,role,unit) VALUES (?,?,?,?,?)",
+                UUID.randomUUID(), USER_ID, complexId, "GUARD", null))
                 .isInstanceOf(DataIntegrityViolationException.class);
         assertThatThrownBy(() -> jdbc.update(
-                "INSERT INTO membership_roles(membership_id,role) VALUES (?,?)", membershipId, "OWNER"))
+                "INSERT INTO memberships(id,user_id,complex_id,role,unit) VALUES (?,?,?,?,?)",
+                UUID.randomUUID(), UUID.randomUUID(), complexId, "OWNER", null))
                 .isInstanceOf(DataIntegrityViolationException.class);
         assertThatThrownBy(() -> jdbc.update(
-                "INSERT INTO membership_roles(membership_id,role) VALUES (?,?)", UUID.randomUUID(), "ADMIN"))
+                "INSERT INTO memberships(id,user_id,complex_id,role,unit) VALUES (?,?,?,?,?)",
+                UUID.randomUUID(), UUID.randomUUID(), complexId, null, null))
                 .isInstanceOf(DataIntegrityViolationException.class);
         assertThatThrownBy(() -> jdbc.update(
-                "INSERT INTO memberships(id,user_id,complex_id) VALUES (?,?,?)",
-                UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID()))
+                "INSERT INTO memberships(id,user_id,complex_id,role,unit) VALUES (?,?,?,?,?)",
+                UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "ADMIN", null))
                 .isInstanceOf(DataIntegrityViolationException.class);
+        assertThat(jdbc.queryForObject("SELECT to_regclass('membership_roles') IS NULL", Boolean.class)).isTrue();
+        assertThat(jdbc.queryForObject(
+                "SELECT count(*) FROM flyway_schema_history WHERE success = true", Integer.class)).isEqualTo(3);
+    }
+
+    @Test
+    void listingReturnsEmptyForUserWithoutMembershipsAndRequiresJwt() throws Exception {
+        when(identityClient.currentUserId(TOKEN)).thenReturn(USER_ID);
+        mvc.perform(get("/api/complexes").header("Authorization", "Bearer " + TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(result -> assertThat(result.getResponse().getContentAsString()).isEqualTo("[]"));
+        verify(identityClient).currentUserId(TOKEN);
+        mvc.perform(get("/api/complexes")).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void listingReturnsOnlyCurrentUsersComplexesWithMembershipRoleAndUnit() throws Exception {
+        UUID otherUser = UUID.randomUUID();
+        ResidentialComplex shared = complexes.save(new ResidentialComplex(
+                "Compartido", "Calle 1", "Popayán", 80));
+        ResidentialComplex administered = complexes.save(new ResidentialComplex(
+                "Administrado", "Calle 2", "Cali", 120));
+        ResidentialComplex guarded = complexes.save(new ResidentialComplex(
+                "Custodiado", "Calle 3", "Pasto", 45));
+        ResidentialComplex foreign = complexes.save(new ResidentialComplex(
+                "Ajeno", "Calle 4", "Bogotá", 60));
+
+        memberships.save(new Membership(USER_ID, shared, MembershipRole.RESIDENT, "Apto 302"));
+        memberships.save(new Membership(otherUser, shared, MembershipRole.RESIDENT, "Apto 901"));
+        memberships.save(new Membership(USER_ID, administered, MembershipRole.ADMIN, null));
+        memberships.save(new Membership(USER_ID, guarded, MembershipRole.GUARD, null));
+        memberships.saveAndFlush(new Membership(otherUser, foreign, MembershipRole.ADMIN, null));
+        when(identityClient.currentUserId(TOKEN)).thenReturn(USER_ID);
+
+        var statistics = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
+        statistics.setStatisticsEnabled(true);
+        statistics.clear();
+
+        String body = mvc.perform(get("/api/complexes").header("Authorization", "Bearer " + TOKEN))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        JsonNode response = mapper.readTree(body);
+        assertThat(response).hasSize(3);
+        JsonNode resident = findById(response, shared.getId());
+        assertThat(resident.get("numberOfUnits").asInt()).isEqualTo(80);
+        assertThat(resident.get("role").asText()).isEqualTo("RESIDENT");
+        assertThat(resident.get("unit").asText()).isEqualTo("Apto 302");
+        assertThat(findById(response, administered.getId()).get("role").asText()).isEqualTo("ADMIN");
+        assertThat(findById(response, guarded.getId()).get("role").asText()).isEqualTo("GUARD");
+        assertThat(response.toString()).doesNotContain("Apto 901", foreign.getId().toString());
+        assertThat(statistics.getPrepareStatementCount()).isEqualTo(1);
+        verify(identityClient).currentUserId(TOKEN);
+    }
+
+    @Test
+    void listingPropagatesIdentityErrorsWithoutReturningData() throws Exception {
+        for (HttpStatus status : List.of(HttpStatus.UNAUTHORIZED, HttpStatus.FORBIDDEN,
+                HttpStatus.BAD_GATEWAY, HttpStatus.SERVICE_UNAVAILABLE, HttpStatus.GATEWAY_TIMEOUT)) {
+            org.mockito.Mockito.reset(identityClient);
+            doThrow(new ApiException(status, "Identidad no disponible"))
+                    .when(identityClient).currentUserId(TOKEN);
+            mvc.perform(get("/api/complexes").header("Authorization", "Bearer " + TOKEN))
+                    .andExpect(result -> assertThat(result.getResponse().getStatus()).isEqualTo(status.value()));
+        }
     }
 
     @Test
     void hu036DistinctConcurrentRequestsMayCreateTwoComplexes() throws Exception {
-        CreateComplexRequest request = new CreateComplexRequest("0000", "Conjunto", "Calle 1", "Popayán");
+        CreateComplexRequest request = new CreateComplexRequest("0000", "Conjunto", "Calle 1", "Popayán", 100);
         CyclicBarrier barrier = new CyclicBarrier(2);
         try (ExecutorService executor = Executors.newFixedThreadPool(2)) {
             Callable<UUID> call = () -> {
@@ -307,5 +408,14 @@ class OnboardingPostgresTests {
         }
         assertThat(complexes.count()).isEqualTo(2);
         assertThat(memberships.count()).isEqualTo(2);
+    }
+
+    private JsonNode findById(JsonNode response, UUID id) {
+        for (JsonNode item : response) {
+            if (id.toString().equals(item.get("id").asText())) {
+                return item;
+            }
+        }
+        throw new AssertionError("No se encontró el conjunto " + id);
     }
 }

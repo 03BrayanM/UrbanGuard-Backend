@@ -1,12 +1,9 @@
 package co.edu.unicauca.community_service.entity;
 
-import java.util.HashSet;
-import java.util.Set;
+import java.util.Objects;
 import java.util.UUID;
 
-import jakarta.persistence.CollectionTable;
 import jakarta.persistence.Column;
-import jakarta.persistence.ElementCollection;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
@@ -32,23 +29,28 @@ public class Membership {
     @JoinColumn(name = "complex_id", nullable = false)
     private ResidentialComplex complex;
 
-    @ElementCollection(fetch = FetchType.EAGER)
-    @CollectionTable(name = "membership_roles", joinColumns = @JoinColumn(name = "membership_id"))
     @Column(name = "role", nullable = false, length = 32)
     @Enumerated(EnumType.STRING)
-    private Set<MembershipRole> roles = new HashSet<>();
+    private MembershipRole role;
+
+    @Column(name = "unit", columnDefinition = "TEXT")
+    private String unit;
 
     protected Membership() {
     }
 
-    public Membership(UUID userId, ResidentialComplex complex, Set<MembershipRole> roles) {
-        if (roles == null || roles.isEmpty()) {
-            throw new IllegalArgumentException("La membresía requiere al menos un rol");
+    public Membership(UUID userId, ResidentialComplex complex, MembershipRole role, String unit) {
+        if (role == null) {
+            throw new IllegalArgumentException("La membresía requiere un rol");
+        }
+        if (role == MembershipRole.RESIDENT && (unit == null || unit.isBlank())) {
+            throw new IllegalArgumentException("La membresía RESIDENT requiere una unidad");
         }
         this.id = UUID.randomUUID();
-        this.userId = userId;
-        this.complex = complex;
-        this.roles.addAll(roles);
+        this.userId = Objects.requireNonNull(userId, "El usuario es obligatorio");
+        this.complex = Objects.requireNonNull(complex, "El conjunto es obligatorio");
+        this.role = role;
+        this.unit = unit;
     }
 
     public UUID getId() {
@@ -59,7 +61,15 @@ public class Membership {
         return userId;
     }
 
-    public Set<MembershipRole> getRoles() {
-        return Set.copyOf(roles);
+    public ResidentialComplex getComplex() {
+        return complex;
+    }
+
+    public MembershipRole getRole() {
+        return role;
+    }
+
+    public String getUnit() {
+        return unit;
     }
 }

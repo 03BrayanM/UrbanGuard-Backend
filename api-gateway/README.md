@@ -89,6 +89,7 @@ El Gateway escucha en `http://localhost:8080`.
 |---|---|---|---|
 | `identity-service` | `/api/users/**` | `http://localhost:8081` | `lb://identity-service` |
 | `community-service` | `POST /api/activations/verification-requests`, `POST /api/activations/verifications`, `POST /api/complexes`, `POST /api/complexes/{complexId}/join-codes` | `http://localhost:8082` | `lb://community-service` |
+| `community-service-complex-listing` | `GET /api/complexes` | `http://localhost:8082` | `lb://community-service` |
 
 El Gateway conserva método, path y Bearer originales. Los destinos se configuran mediante variables de entorno; los valores `lb://` de los manifiestos heredados dependen de Eureka/LoadBalancer y requieren una revisión separada.
 
@@ -114,6 +115,10 @@ curl -i http://localhost:8080/api/users/me -H "Authorization: Bearer <access-tok
 curl -X POST http://localhost:8080/api/activations/verification-requests \
   -H "Authorization: Bearer <access-token>"
 
+# Listado autenticado de conjuntos (GET)
+curl -i http://localhost:8080/api/complexes \
+  -H "Authorization: Bearer <access-token>"
+
 # Con Correlation ID explícito
 curl -i http://localhost:8080/api/users/me -H "Authorization: Bearer <access-token>" -H "X-Correlation-ID: abc-123"
 
@@ -135,7 +140,7 @@ curl -i http://localhost:8080/actuator/prometheus -H "Authorization: Bearer <acc
 El Gateway actúa como **OAuth2 Resource Server** en todos los perfiles:
 
 - Valida firma, expiración, issuer y audiencia con `JWT_ISSUER_URI` y `JWT_AUDIENCE`.
-- Exige un Bearer JWT válido para las APIs y endpoints técnicos salvo `/actuator/health` y sus subrutas. El preflight CORS de un origen permitido se procesa sin Bearer; un POST real sigue protegido.
+- Exige un Bearer JWT válido para las APIs y endpoints técnicos salvo `/actuator/health` y sus subrutas. El preflight CORS de un origen permitido se procesa sin Bearer; las solicitudes reales, incluido `GET /api/complexes`, siguen protegidas.
 - No crea sesiones de autenticación; no emite tokens ni interpreta roles residenciales.
 - Los demás endpoints Actuator, fallbacks y rutas inexistentes no tienen excepción pública.
 
@@ -196,7 +201,7 @@ Métricas clave: latency, error rate (4xx/5xx), requests rechazados por rate lim
 ./mvnw test
 ```
 
-El perfil `test` conserva rutas y seguridad de la configuración principal. Las pruebas usan JWT/JWKS firmados y un downstream HTTP local; sustituyen solo el acceso a Redis para no necesitar infraestructura externa. Cubren los cuatro POST, la ruta de identidad, preservación del Bearer, rechazos JWT, CORS, fallback, health público y rutas heredadas/inexistentes.
+El perfil `test` conserva rutas y seguridad de la configuración principal. Las pruebas usan JWT/JWKS firmados y un downstream HTTP local; sustituyen solo el acceso a Redis para no necesitar infraestructura externa. Cubren los cuatro POST, `GET /api/complexes`, la ruta de identidad, path y respuesta transparentes, preservación del Bearer, rechazos JWT, CORS, fallback, health público y métodos/rutas no expuestos.
 
 ## Docker
 

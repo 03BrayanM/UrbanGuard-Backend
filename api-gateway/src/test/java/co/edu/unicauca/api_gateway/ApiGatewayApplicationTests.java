@@ -127,6 +127,21 @@ class ApiGatewayApplicationTests {
     }
 
     @Test
+    void complexListingGetPreservesExactPathBearerAndDownstreamResponse() {
+        String bearer = "Bearer " + token(ISSUER, AUDIENCE, SIGNING_KEY, Instant.now().plusSeconds(300));
+        int communityBefore = communityCalls.get();
+        int identityBefore = identityCalls.get();
+        webTestClient.get().uri("/api/complexes").header("Authorization", bearer)
+                .exchange().expectStatus().isOk()
+                .expectHeader().contentType("application/json")
+                .expectBody().json("[]");
+        assertThat(communityCalls.get()).isEqualTo(communityBefore + 1);
+        assertThat(identityCalls.get()).isEqualTo(identityBefore);
+        assertThat(lastCommunityForwarded.get())
+                .isEqualTo(new ForwardedRequest("GET", "/api/complexes", bearer));
+    }
+
+    @Test
     void existingUsersRouteStillForwardsToIdentityService() {
         String bearer = "Bearer " + token(ISSUER, AUDIENCE, SIGNING_KEY, Instant.now().plusSeconds(300));
         int before = identityCalls.get();
@@ -142,12 +157,12 @@ class ApiGatewayApplicationTests {
     void missingAndInvalidBearerAreRejectedBeforeRouting() {
         int before = communityCalls.get();
         WebTestClient.bindToServer().baseUrl("http://127.0.0.1:" + port).build()
-                .post().uri(JOIN_CODES_PATH)
+                .get().uri("/api/complexes")
                 .header("Origin", "http://localhost:3000")
                 .exchange().expectStatus().isUnauthorized();
-        webTestClient.post().uri(JOIN_CODES_PATH).header("Authorization", "Bearer malformed")
+        webTestClient.get().uri("/api/complexes").header("Authorization", "Bearer malformed")
                 .exchange().expectStatus().isUnauthorized();
-        webTestClient.post().uri(JOIN_CODES_PATH)
+        webTestClient.get().uri("/api/complexes")
                 .header("Authorization", "Bearer " + token(ISSUER, AUDIENCE, OTHER_KEY,
                         Instant.now().plusSeconds(300)))
                 .exchange().expectStatus().isUnauthorized();
@@ -162,7 +177,7 @@ class ApiGatewayApplicationTests {
                 token(ISSUER, "https://other-api.test/", SIGNING_KEY, Instant.now().plusSeconds(300)),
                 token(ISSUER, AUDIENCE, SIGNING_KEY, Instant.now().minusSeconds(300))
         }) {
-            webTestClient.post().uri(JOIN_CODES_PATH)
+            webTestClient.get().uri("/api/complexes")
                     .header("Authorization", "Bearer " + rejectedToken)
                     .exchange().expectStatus().isUnauthorized();
         }
@@ -184,39 +199,39 @@ class ApiGatewayApplicationTests {
     }
 
     @Test
-    void configuredCorsOriginCanPreflightApprovedPostWithoutBearer() {
+    void configuredCorsOriginCanPreflightComplexListingGetWithoutBearer() {
         assertThat(gatewayCors.getCorsConfigurations()).containsKey("/**");
         assertThat(gatewayCors.getCorsConfigurations().get("/**").getAllowedOrigins())
                 .contains("http://localhost:3000");
-        assertThat(gatewayCors.getCorsConfigurations().get("/**").getAllowedMethods()).contains("POST");
+        assertThat(gatewayCors.getCorsConfigurations().get("/**").getAllowedMethods()).contains("GET");
         assertThat(gatewayCors.getCorsConfigurations().get("/**").getAllowedHeaders())
                 .contains("Authorization", "Content-Type");
         WebTestClient.bindToServer().baseUrl("http://127.0.0.1:" + port).build()
-                .options().uri(JOIN_CODES_PATH)
+                .options().uri("/api/complexes")
                 .header("Origin", "http://localhost:3000")
-                .header("Access-Control-Request-Method", "POST")
+                .header("Access-Control-Request-Method", "GET")
                 .header("Access-Control-Request-Headers", "authorization,content-type")
                 .exchange().expectStatus().isOk()
                 .expectHeader().valueEquals("Access-Control-Allow-Origin", "http://localhost:3000");
-        webTestClient.post().uri(JOIN_CODES_PATH).exchange().expectStatus().isUnauthorized();
+        webTestClient.get().uri("/api/complexes").exchange().expectStatus().isUnauthorized();
     }
 
     @Test
     void unapprovedCorsOriginCannotPreflight() {
         WebTestClient.bindToServer().baseUrl("http://127.0.0.1:" + port).build()
-                .options().uri(JOIN_CODES_PATH)
+                .options().uri("/api/complexes")
                 .header("Origin", "https://unapproved.example")
-                .header("Access-Control-Request-Method", "POST")
+                .header("Access-Control-Request-Method", "GET")
                 .exchange().expectStatus().isForbidden()
                 .expectHeader().doesNotExist("Access-Control-Allow-Origin");
     }
 
     @Test
-    void communityFailureUsesPostFallback() {
+    void communityFailureUsesComplexListingGetFallback() {
         String token = token(ISSUER, AUDIENCE, SIGNING_KEY, Instant.now().plusSeconds(300));
         failCommunity.set(true);
         try {
-            webTestClient.post().uri(JOIN_CODES_PATH)
+            webTestClient.get().uri("/api/complexes")
                     .headers(headers -> headers.setBearerAuth(token))
                     .exchange().expectStatus().isEqualTo(503);
         } finally {
@@ -235,7 +250,12 @@ class ApiGatewayApplicationTests {
             webTestClient.post().uri(path).headers(headers -> headers.setBearerAuth(token))
                     .exchange().expectStatus().isNotFound();
         }
-        webTestClient.get().uri("/api/complexes").headers(headers -> headers.setBearerAuth(token))
+        webTestClient.put().uri("/api/complexes").headers(headers -> headers.setBearerAuth(token))
+                .exchange().expectStatus().isNotFound();
+        webTestClient.delete().uri("/api/complexes").headers(headers -> headers.setBearerAuth(token))
+                .exchange().expectStatus().isNotFound();
+        webTestClient.get().uri("/api/complexes/8f08b636-b69b-40f9-8252-340049437e15")
+                .headers(headers -> headers.setBearerAuth(token))
                 .exchange().expectStatus().isNotFound();
         webTestClient.get().uri(JOIN_CODES_PATH).headers(headers -> headers.setBearerAuth(token))
                 .exchange().expectStatus().isNotFound();
@@ -299,6 +319,16 @@ class ApiGatewayApplicationTests {
                 lastCommunityForwarded.set(new ForwardedRequest(exchange.getRequestMethod(),
                         exchange.getRequestURI().getRawPath(),
                         exchange.getRequestHeaders().getFirst("Authorization")));
+                if ("GET".equals(exchange.getRequestMethod())
+                        && "/api/complexes".equals(exchange.getRequestURI().getRawPath())) {
+                    byte[] body = "[]".getBytes(StandardCharsets.UTF_8);
+                    exchange.getResponseHeaders().set("Content-Type", "application/json");
+                    exchange.sendResponseHeaders(200, body.length);
+                    try (var output = exchange.getResponseBody()) {
+                        output.write(body);
+                    }
+                    return;
+                }
                 exchange.sendResponseHeaders(204, -1);
                 exchange.close();
             });
