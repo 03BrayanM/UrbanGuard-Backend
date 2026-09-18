@@ -29,6 +29,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import co.edu.unicauca.community_service.service.ComplexCreationTransaction;
+import co.edu.unicauca.community_service.service.ComplexListingService;
 import co.edu.unicauca.community_service.service.JoinCodeService;
 import co.edu.unicauca.community_service.service.JoinCodeRotationTransaction;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -56,6 +57,9 @@ class JwtDecoderValidationTests {
 
 	@MockitoBean
 	private ComplexCreationTransaction creation;
+
+	@MockitoBean
+	private ComplexListingService complexListingService;
 
 	@MockitoBean
 	private JoinCodeService joinCodeService;
