@@ -1,9 +1,0 @@
-# Perfil de test: conserva rutas y seguridad reales; evita infraestructura externa.
-eureka:
-  client:
-    enabled: false
-
-management:
-  health:
-    redis:
-      enabled: false

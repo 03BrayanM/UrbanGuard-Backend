@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+	<modelVersion>4.0.0</modelVersion>
+
+	<parent>
+		<groupId>org.springframework.boot</groupId>
+		<artifactId>spring-boot-starter-parent</artifactId>
+		<version>3.4.3</version>
+		<relativePath/>
+	</parent>
+
+	<groupId>co.edu.unicauca</groupId>
+	<artifactId>api-gateway</artifactId>
+	<version>0.0.1-SNAPSHOT</version>
+	<name>api-gateway</name>
+	<description>API Gateway centralizado para UrbanGuard - Microservices Architecture</description>
+
+	<properties>
+		<java.version>21</java.version>
+		<spring-cloud.version>2024.0.0</spring-cloud.version>
+	</properties>
+
+	<dependencies>
+
+		<!-- ═══════════════════════════════════════════════════════════════
+		     FASE 1: CORE - Routing reactivo (WebFlux + Reactor Netty)
+		     ═══════════════════════════════════════════════════════════════
+		     Incluye transitivamente: spring-boot-starter-webflux,
+		     reactor-netty (servidor HTTP no bloqueante),
+		     spring-cloud-gateway-server (motor de rutas, predicados, filtros).
+		     NO incluye spring-boot-starter-web (Tomcat/Servlet). -->
+		<dependency>
+			<groupId>org.springframework.cloud</groupId>
+			<artifactId>spring-cloud-starter-gateway</artifactId>
+		</dependency>
+
+		<!-- ═══════════════════════════════════════════════════════════════
+		     FASE 5: SECURITY - OAuth2 Resource Server (JWT)
+		     ═══════════════════════════════════════════════════════════════
+		     Valida firma JWT, expiración, issuer y audience.
+		     Incluye JWTDecoder reactive y JWKS auto-configurado. -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-security</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-oauth2-resource-server</artifactId>
+		</dependency>
+
+		<!-- ═══════════════════════════════════════════════════════════════
+		     FASE 6: RATE LIMITING - Redis Reactivo
+		     ═══════════════════════════════════════════════════════════════
+		     Estado distribuido de tokens para Rate Limiting atómico.
+		     Sin Redis, RequestRateLimiter no puede funcionar. -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-data-redis-reactive</artifactId>
+		</dependency>
+
+		<!-- ═══════════════════════════════════════════════════════════════
+		     FASE 7: RESILIENCIA - Circuit Breaker + Retry
+		     ═══════════════════════════════════════════════════════════════
+		     Resilience4j para Circuit Breaker + TimeLimiter.
+		     El Retry nativo del Gateway ya incluye backoff. -->
+		<dependency>
+			<groupId>org.springframework.cloud</groupId>
+			<artifactId>spring-cloud-starter-circuitbreaker-reactor-resilience4j</artifactId>
+		</dependency>
+
+		<!-- ═══════════════════════════════════════════════════════════════
+		     FASE 9: OBSERVABILITY - Actuator + Prometheus
+		     ═══════════════════════════════════════════════════════════════
+		     Health checks, métricas HTTP, estado de circuit breakers,
+		     rutas activas y exportación a formato Prometheus. -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-actuator</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>io.micrometer</groupId>
+			<artifactId>micrometer-registry-prometheus</artifactId>
+		</dependency>
+
+		<!-- ═══════════════════════════════════════════════════════════════
+		     TESTING
+		     ═══════════════════════════════════════════════════════════════ -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-test</artifactId>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>io.projectreactor</groupId>
+			<artifactId>reactor-test</artifactId>
+			<scope>test</scope>
+		</dependency>
+	</dependencies>
+
+	<dependencyManagement>
+		<dependencies>
+			<dependency>
+				<groupId>org.springframework.cloud</groupId>
+				<artifactId>spring-cloud-dependencies</artifactId>
+				<version>${spring-cloud.version}</version>
+				<type>pom</type>
+				<scope>import</scope>
+			</dependency>
+		</dependencies>
+	</dependencyManagement>
+
+	<build>
+		<plugins>
+			<plugin>
+				<groupId>org.springframework.boot</groupId>
+				<artifactId>spring-boot-maven-plugin</artifactId>
+			</plugin>
+		</plugins>
+	</build>
+
+</project>

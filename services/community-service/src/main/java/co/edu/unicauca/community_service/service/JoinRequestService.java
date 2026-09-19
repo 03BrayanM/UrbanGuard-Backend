@@ -1,0 +1,198 @@
+package co.edu.unicauca.community_service.service;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Locale;
+import java.util.UUID;
+
+import co.edu.unicauca.community_service.client.IdentityClient;
+import co.edu.unicauca.community_service.dto.request.CreateJoinRequest;
+import co.edu.unicauca.community_service.dto.response.ComplexLookupResponse;
+import co.edu.unicauca.community_service.dto.response.CommunityMeResponse;
+import co.edu.unicauca.community_service.dto.response.ComplexSummaryResponse;
+import co.edu.unicauca.community_service.dto.response.JoinRequestResponse;
+import co.edu.unicauca.community_service.entity.JoinCode;
+import co.edu.unicauca.community_service.entity.JoinCodeStatus;
+import co.edu.unicauca.community_service.entity.JoinRequest;
+import co.edu.unicauca.community_service.entity.JoinRequestStatus;
+import co.edu.unicauca.community_service.entity.Membership;
+import co.edu.unicauca.community_service.entity.MembershipRole;
+import co.edu.unicauca.community_service.entity.ResidentialComplex;
+import co.edu.unicauca.community_service.entity.Unit;
+import co.edu.unicauca.community_service.exception.ApiException;
+import co.edu.unicauca.community_service.repository.JoinCodeRepository;
+import co.edu.unicauca.community_service.repository.JoinRequestRepository;
+import co.edu.unicauca.community_service.repository.MembershipRepository;
+import co.edu.unicauca.community_service.repository.ResidentialComplexRepository;
+import co.edu.unicauca.community_service.repository.UnitRepository;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+@Service
+public class JoinRequestService {
+    private static final Logger log = LoggerFactory.getLogger(JoinRequestService.class);
+    private final JoinCodeRepository joinCodes;
+    private final JoinCodeHasher hasher;
+    private final ResidentialComplexRepository complexes;
+    private final UnitRepository units;
+    private final JoinRequestRepository requests;
+    private final MembershipRepository memberships;
+    private final IdentityClient identity;
+    private final JoinRequestTransaction transaction;
+
+    public JoinRequestService(JoinCodeRepository joinCodes, JoinCodeHasher hasher,
+            ResidentialComplexRepository complexes, UnitRepository units,
+            JoinRequestRepository requests, MembershipRepository memberships,
+            IdentityClient identity, JoinRequestTransaction transaction) {
+        this.joinCodes = joinCodes;
+        this.hasher = hasher;
+        this.complexes = complexes;
+        this.units = units;
+        this.requests = requests;
+        this.memberships = memberships;
+        this.identity = identity;
+        this.transaction = transaction;
+    }
+
+    @Transactional(readOnly = true)
+    public ComplexLookupResponse lookup(String code) {
+        String normalizedCode = code.trim().toUpperCase(Locale.ROOT);
+        String hash = hasher.hash(normalizedCode);
+        log.info("Join-code lookup received: length={}", normalizedCode.length());
+        return joinCodes.findAll().stream()
+                .filter(j -> j.getStatus() == JoinCodeStatus.ACTIVE && j.isValidAt(Instant.now())
+                        && j.getCodeHash().trim().equals(hash))
+                .findFirst()
+                .map(JoinCode::getComplex)
+                .map(c -> new ComplexLookupResponse(c.getId(), c.getName(), c.getAddress(), c.getCity(),
+                        c.getNumberOfUnits(), units.findAllByComplex_IdOrderByIdentifier(c.getId()).stream()
+                                .map(u -> new co.edu.unicauca.community_service.dto.response.UnitLookupResponse(
+                                        u.getId(), u.getIdentifier()))
+                                .toList()))
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Código de conjunto inválido"));
+    }
+
+    @Transactional
+    public JoinRequest create(CreateJoinRequest input, String jwt) {
+        UUID userId = identity.currentUserId(jwt);
+        ResidentialComplex complex = complexes.findById(input.complexId())
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Conjunto no encontrado"));
+        Unit unit = units.findByIdAndComplex_Id(input.unitId(), complex.getId())
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Unidad no pertenece al conjunto"));
+        if (memberships.findByUserIdAndComplex_Id(userId, complex.getId()).isPresent()
+                || requests.existsByUserIdAndComplex_IdAndStatus(userId, complex.getId(), JoinRequestStatus.PENDING)) {
+            throw new ApiException(HttpStatus.CONFLICT, "El usuario ya tiene una vinculación o solicitud pendiente");
+        }
+        try {
+            return requests.saveAndFlush(new JoinRequest(userId, complex, unit));
+        } catch (DataIntegrityViolationException ex) {
+            throw new ApiException(HttpStatus.CONFLICT, "La solicitud ya existe");
+        }
+    }
+
+    @Transactional(readOnly = true)
+    public List<JoinRequestResponse> listForAdmin(String status, String jwt) {
+        UUID adminId = identity.currentUserId(jwt);
+        JoinRequestStatus requestStatus;
+        try {
+            requestStatus = JoinRequestStatus.valueOf(status.toUpperCase(java.util.Locale.ROOT));
+        } catch (IllegalArgumentException ex) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Estado no soportado");
+        }
+        return requests.findForAdmin(requestStatus, adminId).stream()
+                .map(this::toResponse).toList();
+    }
+
+    public JoinRequest approve(UUID requestId, String jwt, String auth0Subject) {
+        UUID adminId = identity.currentUserId(jwt);
+        JoinRequest pending = requests.findById(requestId)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Solicitud no encontrada"));
+        if (!memberships.existsByUserIdAndComplex_IdAndRole(adminId, pending.getComplex().getId(), MembershipRole.ADMIN)) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "El administrador no tiene alcance sobre el conjunto");
+        }
+        boolean alreadyResident = memberships.existsByUserIdAndRole(pending.getUserId(), MembershipRole.RESIDENT)
+                || memberships.existsByUserIdAndRole(pending.getUserId(), MembershipRole.ADMIN);
+        JoinRequest request = transaction.approve(requestId, adminId);
+        if (alreadyResident) {
+            request.markRoleSynchronized();
+            return requests.save(request);
+        }
+        try {
+            identity.promoteRole(auth0Subject, "RESIDENT");
+            request.markRoleSynchronized();
+        } catch (RuntimeException ex) {
+            request.markRoleSyncFailure(ex.getMessage());
+        }
+        return requests.save(request);
+    }
+
+    public JoinRequest reject(UUID requestId, String jwt, String reason) {
+        UUID adminId = identity.currentUserId(jwt);
+        JoinRequest pending = requests.findById(requestId)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Solicitud no encontrada"));
+        if (!memberships.existsByUserIdAndComplex_IdAndRole(adminId, pending.getComplex().getId(), MembershipRole.ADMIN)) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "El administrador no tiene alcance sobre el conjunto");
+        }
+        return transaction.reject(requestId, adminId, reason);
+    }
+
+    public CommunityMeResponse me(String jwt, String auth0Subject) {
+        UUID userId = identity.currentUserId(jwt);
+        List<JoinRequest> ownRequests = requests.findForUser(userId);
+        boolean pendingSync = ownRequests.stream().anyMatch(r -> r.getStatus() == JoinRequestStatus.APPROVED
+                && r.isRoleSyncPending());
+        if (pendingSync) {
+            ownRequests.stream().filter(r -> r.getStatus() == JoinRequestStatus.APPROVED && r.isRoleSyncPending())
+                    .findFirst().ifPresent(request -> {
+                        try {
+                            identity.promoteRole(auth0Subject, "RESIDENT");
+                            request.markRoleSynchronized();
+                            requests.save(request);
+                        } catch (RuntimeException ex) {
+                            request.markRoleSyncFailure(ex.getMessage());
+                            requests.save(request);
+                        }
+                    });
+        }
+        List<Membership> membershipsForUser = memberships.findAllWithComplexByUserId(userId);
+        ownRequests = requests.findForUser(userId);
+        boolean refresh = ownRequests.stream().anyMatch(r -> r.getStatus() == JoinRequestStatus.APPROVED
+                    && !r.isRoleSyncPending());
+        return new CommunityMeResponse(
+                membershipsForUser.stream().map(this::toSummary).toList(),
+                ownRequests.stream().filter(r -> r.getStatus() == JoinRequestStatus.PENDING)
+                        .map(this::toResponse).toList(), refresh);
+    }
+
+    private ComplexSummaryResponse toSummary(Membership membership) {
+        ResidentialComplex c = membership.getComplex();
+        return new ComplexSummaryResponse(c.getId(), c.getName(), c.getAddress(), c.getCity(),
+                c.getNumberOfUnits(), membership.getRole(),
+                membership.getUnitReference() == null ? membership.getUnit() : membership.getUnitReference().getIdentifier());
+    }
+
+    public JoinRequestResponse toResponse(JoinRequest request) {
+        String applicantName = request.getUserId().toString();
+        String applicantEmail = "";
+        try {
+            IdentityClient.UserDetails user = identity.getUser(request.getUserId());
+            String fullName = String.join(" ",
+                    user.nombres() == null ? "" : user.nombres().trim(),
+                    user.apellidos() == null ? "" : user.apellidos().trim()).trim();
+            if (!fullName.isBlank()) {
+                applicantName = fullName;
+            }
+            if (user.email() != null && !user.email().isBlank()) {
+                applicantEmail = user.email();
+            }
+        } catch (RuntimeException ex) {
+            log.warn("No se pudo enriquecer la solicitud {} con datos del usuario {}", request.getId(),
+                    request.getUserId());
+        }
+        return JoinRequestResponse.from(request, applicantName, applicantEmail);
+    }
+}

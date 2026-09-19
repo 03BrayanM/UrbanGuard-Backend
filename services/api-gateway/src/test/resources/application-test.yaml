@@ -1,0 +1,5 @@
+# Perfil de test: conserva rutas y seguridad reales; evita infraestructura externa.
+management:
+  health:
+    redis:
+      enabled: false

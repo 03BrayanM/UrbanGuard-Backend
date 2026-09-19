@@ -1,0 +1,55 @@
+spring:
+  application:
+    name: community-service
+  config:
+    import: "optional:file:../../.env[.properties]"
+
+  datasource:
+    url: ${COMMUNITY_DB_URL:jdbc:postgresql://localhost:5432/urbanguard_community}
+    username: ${COMMUNITY_DB_USER:community}
+    password: ${COMMUNITY_DB_PASSWORD}
+
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: ${AUTH0_ISSUER_URI}
+          audiences:
+            - ${AUTH0_AUDIENCE}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
+
+app:
+  activation:
+    fixed-code: ${ACTIVATION_FIXED_CODE} # Prototipo; no apto para producción.
+  identity:
+    base-url: ${IDENTITY_SERVICE_BASE_URL}
+    connect-timeout: ${IDENTITY_CONNECT_TIMEOUT:2s}
+    read-timeout: ${IDENTITY_READ_TIMEOUT:3s}
+    # Secreto S2S compartido con identity-service; requerido en producción.
+    internal-key: ${INTERNAL_SHARED_SECRET:}
+  join-code:
+    hmac-secret: ${JOIN_CODE_HMAC_SECRET}
+
+server:
+  port: ${SERVER_PORT:8082}
+
+logging:
+  level:
+    org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping: DEBUG

@@ -1,0 +1,24 @@
+# ─────────────────────────────────────────────────────────────
+# PERFIL: development
+# Ejecución local con Redis para el rate limiter heredado.
+# Redis sigue siendo necesario para el rate limiter.
+# ─────────────────────────────────────────────────────────────
+server:
+  port: 8080
+
+spring:
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+
+management:
+  health:
+    redis:
+      enabled: false
+
+logging:
+  level:
+    co.edu.unicauca.api_gateway: DEBUG
+    org.springframework.cloud.gateway: DEBUG
+    org.springframework.security: DEBUG

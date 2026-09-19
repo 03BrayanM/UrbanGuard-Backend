@@ -1,72 +1,73 @@
-# UrbanGuard Backend
+# UrbanGuard
 
-UrbanGuard es una plataforma móvil para centralizar la seguridad, la administración, la comunicación y la operación cotidiana de conjuntos residenciales. Está dirigida a administradores, residentes y personal de vigilancia que necesitan coordinar sus actividades desde un canal común y trazable.
+UrbanGuard is organized as a filesystem-rooted monorepo:
 
-La solución reemplaza procesos dispersos —como registros físicos, carteleras, mensajería informal y comunicaciones verbales— por flujos digitales respaldados por los servicios de este repositorio.
+- `services/api-gateway` — public gateway (`8080`)
+- `services/identity-service` — identity API (`8081` inside Compose)
+- `services/community-service` — community API (`8082` inside Compose)
+- `frontend/android` — Android client
+- `infra/postgres/init` — database-per-service initialization
+- `legacy/UrbanGuard-Apigateway` — incomplete duplicate skeleton, not composed
 
-## Acerca de UrbanGuard
+## Local Compose
 
-UrbanGuard busca facilitar la gestión operativa de la propiedad horizontal y mejorar el acceso oportuno a la información. Cada actor utiliza la plataforma de acuerdo con sus responsabilidades:
+1. Copy non-secret settings and edit the Auth0 values:
 
-- **Administradores:** coordinan la operación del conjunto y consultan información para apoyar sus decisiones.
-- **Residentes:** gestionan visitas, solicitudes y comunicaciones relacionadas con su comunidad.
-- **Vigilantes:** atienden procesos de acceso y registran actividades operativas de seguridad física.
+   ```powershell
+   Copy-Item .env.example .env
+   ```
 
-## Capacidades principales
+2. Generate ignored local secret files (or copy the `.example` templates and
+   replace every placeholder):
 
-- Autenticación y acceso según los roles asociados a cada conjunto.
-- Gestión de conjuntos, residentes, propietarios, arrendatarios y apartamentos.
-- Invitaciones y control de ingreso de visitantes mediante códigos QR.
-- Reportes de daños con evidencia y seguimiento de su estado.
-- Creación y trazabilidad de peticiones, quejas, reclamos y sugerencias (PQRS).
-- Noticias, comunicados oficiales y notificaciones.
-- Rondas de vigilancia mediante puntos de control NFC.
-- Activación, configuración inicial e incorporación de integrantes al conjunto.
-- Reservas de espacios comunes.
-- Métricas operativas para la administración.
-- Registro, notificación y entrega de paquetería.
+   ```powershell
+   New-Item -ItemType Directory -Force .secrets | Out-Null
+   function New-RandomSecretFile($path) {
+     $bytes = New-Object byte[] 32
+     [System.Security.Cryptography.RandomNumberGenerator]::Fill($bytes)
+     [Convert]::ToBase64String($bytes) | Set-Content $path
+   }
+   New-RandomSecretFile .secrets/postgres_admin_password
+   New-RandomSecretFile .secrets/identity_db_password
+   New-RandomSecretFile .secrets/community_db_password
+   New-RandomSecretFile .secrets/internal_shared_secret
+   New-RandomSecretFile .secrets/join_code_hmac_secret
+   Get-Random -Minimum 1000 -Maximum 10000 | Set-Content .secrets/activation_fixed_code
+   Set-Content .secrets/auth0_client_secret
+   ```
 
-## Backend
+   Put the Auth0 Management API client secret in
+   `.secrets/auth0_client_secret` locally. Secret files are ignored and are
+   never required in Git.
 
-Este repositorio reúne las APIs y los servicios que soportan las operaciones de UrbanGuard. El backend aplica las reglas de negocio, gestiona la persistencia, integra la autenticación y proporciona a la aplicación Android un acceso controlado a las capacidades de la plataforma.
+3. Validate and start the stack:
 
-## Arquitectura
+   ```powershell
+   docker compose config
+   docker compose up -d --build
+   docker compose ps
+   ```
 
-UrbanGuard Backend utiliza una arquitectura de microservicios organizada por responsabilidades de dominio. Un API Gateway actúa como punto de entrada, Auth0 proporciona identidad y autenticación, y cada microservicio administra sus propias reglas y datos. PostgreSQL se utiliza para la persistencia de los servicios que la requieren.
+4. Stop the stack (preserve database and Redis volumes):
 
-## Servicios
+   ```powershell
+   docker compose down
+   ```
 
-La arquitectura inicial define los siguientes servicios:
+   To remove persisted local data as well, use
+   `docker compose down -v`.
 
-- **API Gateway:** punto de entrada y enrutamiento hacia los servicios del backend.
-- **Identity Service:** representación interna de usuarios e integración con Auth0.
-- **Community Service:** gestión de conjuntos residenciales, membresías, roles y vinculación de usuarios.
+Only the gateway publishes a host port by default. Compose-internal calls use
+`identity-service:8081`, `community-service:8082`, `postgres:5432`, and
+`redis:6379`; no Eureka server or discovery configuration is required.
 
-## Tecnologías principales
+## Android URL notes
 
-- Java y Spring Boot
-- Spring Security y Spring Cloud Gateway
-- Spring Data JPA y PostgreSQL
-- Flyway y Lombok
-- Auth0, OAuth 2.0, OpenID Connect y JWT
-- REST y JSON
+The Android app should call the gateway, not the individual services:
 
-## Autenticación
+- Android Studio emulator: `http://10.0.2.2:8080`
+- Physical device: `http://<development-machine-LAN-IP>:8080`
 
-Auth0 gestiona la identidad y autenticación mediante OAuth 2.0 y OpenID Connect. Los clientes utilizan JWT para acceder a las APIs, mientras que UrbanGuard administra las reglas de negocio, las membresías y los roles asociados a cada conjunto residencial.
-
-### Creación de conjuntos con Auth0 Organizations
-
-Cada conjunto residencial se representa como una **Auth0 Organization**: al crearlo, community-service invoca a identity-service (único consumidor de la Management API) para crear la organización, agregar al usuario creador como miembro con rol `ADMIN` y persistir el vínculo (`auth0_organization_id`) en PostgreSQL.
-
-Pasos manuales en el panel de Auth0 (una sola vez):
-
-1. Activar **Organizations** (requiere un plan pagado de Auth0).
-2. Crear los roles de Organizations: `ADMIN`, `RESIDENT`, `GUARD`.
-3. Copiar el ID del rol `ADMIN` y configurarlo en `AUTH0_ADMIN_ROLE_ID` (identidad: Settings → Roles).
-4. Configurar una **M2M application** para la Management API con los scopes mínimos: `create:organizations`, `read:organizations`, `delete:organizations`, `create:organization_members`, `read:organization_members`, `delete:organization_members`, `create:organization_member_roles`, `read:organization_member_roles`.
-5. Configurar en identity-service `AUTH0_DOMAIN`, `AUTH0_CLIENT_ID` y `AUTH0_CLIENT_SECRET` (Management API).
-
-Las llamadas S2S entre community-service e identity-service se autentican con el header `X-Internal-Key` protegido por `INTERNAL_SHARED_SECRET`, configurado en ambos servicios.
-
-UrbanGuard se encuentra actualmente en desarrollo.
+For a physical device, bind the development machine and device to the same
+network, use the machine's LAN IP in `frontend/android/local.properties`, and
+allow inbound TCP 8080 through the local firewall.

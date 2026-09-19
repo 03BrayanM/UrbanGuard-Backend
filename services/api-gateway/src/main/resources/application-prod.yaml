@@ -1,0 +1,39 @@
+# ─────────────────────────────────────────────────────────────
+# PERFIL: production
+# Configuración de producción: JWT, Redis y CORS.
+# ─────────────────────────────────────────────────────────────
+spring:
+  data:
+    redis:
+      host: ${REDIS_HOST:redis}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      timeout: 2s
+
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: ${JWT_ISSUER_URI}
+
+  cloud:
+    gateway:
+      httpclient:
+        connect-timeout: 2000
+        response-timeout: 5s
+      globalcors:
+        cors-configurations:
+          '[/**]':
+            allowed-origins: ${CORS_ORIGINS}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health, info, metrics, prometheus, gateway, circuitbreakers
+
+logging:
+  level:
+    co.edu.unicauca.api_gateway: INFO
+    org.springframework.cloud.gateway: WARN
+    org.springframework.security: WARN
