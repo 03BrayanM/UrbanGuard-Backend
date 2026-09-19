@@ -1,6 +1,7 @@
 package co.edu.unicauca.community_service.exception;
 
 import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.ErrorResponse;
@@ -15,6 +16,12 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(ApiException.class)
     ResponseEntity<ApiError> handleApi(ApiException ex, HttpServletRequest request) {
         return response(ex.getStatus(), ex.getMessage(), request);
+    }
+
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    ResponseEntity<ApiError> handleIntegrity(DataIntegrityViolationException ex, HttpServletRequest request) {
+        // Carrera de creación (unique de clave natural): doble clic concurrente.
+        return response(HttpStatus.CONFLICT, "El conjunto ya existe o viola una restricción de unicidad", request);
     }
 
     @ExceptionHandler(HttpMessageNotReadableException.class)

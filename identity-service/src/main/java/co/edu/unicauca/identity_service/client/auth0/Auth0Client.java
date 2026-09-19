@@ -129,6 +129,121 @@ public class Auth0Client {
                 .exchange((req, res) -> parse(res, OBJECT)));
     }
 
+    // ------------------------------------------- Auth0 Organizations
+
+    /**
+     * Crea una organización de Auth0 para un conjunto residencial. El {@code name}
+     * es un slug único e inmutable en el tenant (convención {@code c_<uuid>}); el
+     * {@code display_name} puede contener el nombre humano del conjunto. El
+     * metadata {@code source=urbanguard} permite identificar y limpiar huérfanas.
+     */
+    public String createOrganization(String name, String displayName) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("name", name);
+        body.put("display_name", displayName);
+        body.put("metadata", Map.of("source", "urbanguard"));
+
+        Map<String, Object> created = execute(() -> managementClient.post()
+                .uri(uri("/api/v2/organizations"))
+                .header(HttpHeaders.AUTHORIZATION, bearer())
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(body)
+                .exchange((req, res) -> parse(res, OBJECT)));
+        Object id = created.get("id");
+        if (!(id instanceof String organizationId) || organizationId.isBlank()) {
+            throw new Auth0Exception(HttpStatus.BAD_GATEWAY,
+                    "Auth0 no devolvió el id de la organización", "MISSING_ORGANIZATION_ID");
+        }
+        return organizationId;
+    }
+
+    private static final int ORG_PAGE_SIZE = 100;
+    private static final int MAX_ORG_PAGES = 10;
+
+    /**
+     * Busca una organización por su {@code name} (slug). Es la base de la
+     * idempotencia: si crear ya la creó (reintento), se reutiliza en vez de duplicar.
+     *
+     * <p>{@code q} y {@code fields} no son admitidos por este endpoint en el
+     * tenant, así que se pagina ({@code page}/{@code per_page}) y se filtra en
+     * memoria por {@code name}.
+     */
+    public Optional<String> findOrganizationIdByName(String name) {
+        int page = 0;
+        while (page < MAX_ORG_PAGES) {
+            int currentPage = page;
+            List<Map<String, Object>> organizations = execute(() -> managementClient.get()
+                    .uri(builder -> builder.scheme("https").host(props.domain())
+                            .path("/api/v2/organizations")
+                            .queryParam("per_page", String.valueOf(ORG_PAGE_SIZE))
+                            .queryParam("page", String.valueOf(currentPage))
+                            .build())
+                    .header(HttpHeaders.AUTHORIZATION, bearer())
+                    .exchange((req, res) -> parse(res, LIST)));
+            Optional<String> match = organizations.stream()
+                    .filter(org -> name.equals(org.get("name")))
+                    .map(org -> (String) org.get("id"))
+                    .filter(id -> id != null && !id.isBlank())
+                    .findFirst();
+            if (match.isPresent()) {
+                return match;
+            }
+            if (organizations.size() < ORG_PAGE_SIZE) {
+                break;
+            }
+            page++;
+        }
+        return Optional.empty();
+    }
+
+    /** Elimina la organización (compensación cuando falla la persistencia local). */
+    public void deleteOrganization(String organizationId) {
+        execute(() -> managementClient.delete()
+                .uri(uri("/api/v2/organizations/{organizationId}"), organizationId)
+                .header(HttpHeaders.AUTHORIZATION, bearer())
+                .exchange((req, res) -> parse(res, OBJECT)));
+    }
+
+    /**
+     * Verifica si el usuario es miembro de la organización. Hasta 100 miembros por
+     * página: suficiente para conjuntos reales del MVP (1-2 administradores).
+     */
+    public boolean isOrganizationMember(String organizationId, String userId) {
+        List<Map<String, Object>> members = execute(() -> managementClient.get()
+                .uri(builder -> builder.scheme("https").host(props.domain())
+                        .path("/api/v2/organizations/{organizationId}/members")
+                        .queryParam("per_page", "100")
+                        .build(organizationId))
+                .header(HttpHeaders.AUTHORIZATION, bearer())
+                .exchange((req, res) -> parse(res, LIST)));
+        return members.stream()
+                .filter(Map.class::isInstance)
+                .map(Map.class::cast)
+                .map(member -> member.get("user_id"))
+                .anyMatch(userId::equals);
+    }
+
+    /** Agrega un usuario como miembro de la organización. */
+    public void addOrganizationMember(String organizationId, String userId) {
+        execute(() -> managementClient.post()
+                .uri(uri("/api/v2/organizations/{organizationId}/members"), organizationId)
+                .header(HttpHeaders.AUTHORIZATION, bearer())
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("members", List.of(userId)))
+                .exchange((req, res) -> parse(res, OBJECT)));
+    }
+
+    /** Asigna un rol de organización (p. ej. ADMIN) a un miembro de la organización. */
+    public void assignOrganizationRole(String organizationId, String userId, String roleId) {
+        execute(() -> managementClient.post()
+                .uri(uri("/api/v2/organizations/{organizationId}/members/{userId}/roles"),
+                        organizationId, userId)
+                .header(HttpHeaders.AUTHORIZATION, bearer())
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("roles", List.of(roleId)))
+                .exchange((req, res) -> parse(res, OBJECT)));
+    }
+
     // ------------------------------------------------------------- helpers
 
     private String uri(String path) {

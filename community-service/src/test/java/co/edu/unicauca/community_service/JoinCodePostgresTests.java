@@ -222,7 +222,8 @@ class JoinCodePostgresTests {
         generate(firstComplex.getId());
         assertThat(codes.findAll().stream().filter(code -> code.getCodeHash().equals(hasher.hash(first)))
                 .findFirst().orElseThrow().getStatus()).isEqualTo(JoinCodeStatus.REVOKED);
-        ResidentialComplex secondComplex = complexWithRole(MembershipRole.ADMIN);
+        ResidentialComplex secondComplex = complexes.save(new ResidentialComplex("Otro Conjunto", "Calle 9", "Popayán", 60));
+        memberships.save(new Membership(USER, secondComplex, MembershipRole.ADMIN, null));
         doReturn(first, "K7M3PX").when(generator).generate();
         String second = generate(secondComplex.getId()).get("code").asText();
         assertThat(second).isEqualTo("K7M3PX");
@@ -295,7 +296,7 @@ class JoinCodePostgresTests {
         assertThatThrownBy(() -> jdbc.update(insert, UUID.randomUUID(), complex.getId(), "a".repeat(64),
                 "ACTIVE", timestamp(now), timestamp(now.plusSeconds(1800)), null)).isInstanceOf(DataIntegrityViolationException.class);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM flyway_schema_history WHERE success = true", Integer.class))
-                .isEqualTo(3);
+                .isEqualTo(4);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM pg_indexes WHERE tablename='join_codes' "
                 + "AND indexname='uq_join_codes_active_complex'", Integer.class)).isEqualTo(1);
     }

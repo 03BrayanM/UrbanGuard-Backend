@@ -61,15 +61,15 @@ Cliente → Netty (reactor)
 ## Requisitos
 
 - **JDK 21** (verificar con `java -version`)
-- **JWT_ISSUER_URI** y **JWT_AUDIENCE** de la API UrbanGuard, obligatorios en todos los perfiles.
 - **Redis 7+** para el rate limiting heredado:
   - `docker-compose up -d redis`, o
   - una instancia local en `localhost:6379`
+- **JWT_ISSUER_URI** y **JWT_AUDIENCE**: se cargan desde `../.env` (o el `.env` de la raíz del repo) vía `spring.config.import`. `application.yaml` incluye valores por defecto de desarrollo, así que el Gateway arranca aunque las variables no estén definidas.
 
 ## Instalación y Ejecución
 
 ```bash
-# 1. Configurar JWT_ISSUER_URI y JWT_AUDIENCE; iniciar Redis
+# 1. Iniciar Redis (requerido por el rate limiter)
 docker-compose up -d redis
 
 # 2. Ejecutar tests
@@ -78,6 +78,16 @@ docker-compose up -d redis
 # 3. Iniciar el Gateway (perfil dev)
 ./mvnw spring-boot:run -Dspring-boot.run.profiles=dev
 ```
+
+> **Importante (Windows):** ejecuta los pasos anteriores desde el directorio `api-gateway/`. La ruta `../.env` del `spring.config.import` resuelve solo si el working directory es `api-gateway/` (o la raíz del repo). Si prefieres no depender de los defaults, exporta las variables antes de iniciar en PowerShell:
+>
+> ```powershell
+> $env:JWT_ISSUER_URI = "https://dev-5fpoxdyk0iffzgs3.us.auth0.com/"
+> $env:JWT_AUDIENCE   = "https://urbanguard.com"
+> .\mvnw.cmd spring-boot:run "-Dspring-boot.run.profiles=dev"
+> ```
+>
+> Error frecuente: `IllegalStateException: Error processing condition on ... jwtDecoderByIssuerUri` indica que `JWT_ISSUER_URI` no se resolvió (el `.env` no se importó por working directory incorrecto).
 
 El Gateway escucha en `http://localhost:8080`.
 

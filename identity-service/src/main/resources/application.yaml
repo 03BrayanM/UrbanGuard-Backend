@@ -36,24 +36,30 @@ spring:
       resourceserver:
         jwt:
           issuer-uri: ${JWT_ISSUER_URI:http://localhost:8484/}
-          audiences: ${JWT_AUDIENCE:https://urbanguard.com/api}
+          audiences: ${JWT_AUDIENCE:https://urbanguard.com}
 
   jackson:
     default-property-inclusion: non_null
 
 # ---- Auth0 Management API (User Service es el ÚNICO consumidor autorizado) ----
 app:
+  internal:
+    # Secreto S2S compartido con community-service; requerido en producción.
+    shared-secret: ${INTERNAL_SHARED_SECRET:}
   auth0:
     domain: ${AUTH0_DOMAIN:dev-urbanguard.us.auth0.com}
     client-id: ${AUTH0_CLIENT_ID:}
     client-secret: ${AUTH0_CLIENT_SECRET:}
-    audience: ${AUTH0_AUDIENCE:https://dev-urbanguard.us.auth0.com/api/v2/}
+    audience: ${AUTH0_MANAGEMENT_AUDIENCE:https://dev-urbanguard.us.auth0.com/api/v2/}
     connection: ${AUTH0_CONNECTION:Username-Password-Authentication}
     timeout: 3s
+    # Rol ADMIN de Organizations, creado una vez en el panel de Auth0.
+    admin-role-id: ${AUTH0_ADMIN_ROLE_ID:}
   claims:
     # Custom claim definido por UrbanGuard (ARCHITECTURE.md §22). El conjunto_id
     # lo consumen otros servicios; aquí el usuario es puro (sin rol/conjunto).
     rol: https://urbanguard.com/rol
+    staff: https://urbanguard.com/staff
 
 server:
   port: ${SERVER_PORT:8081}

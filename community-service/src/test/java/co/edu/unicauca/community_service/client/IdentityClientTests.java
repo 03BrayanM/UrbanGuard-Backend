@@ -26,6 +26,9 @@ class IdentityClientTests {
     private static final AtomicInteger STATUS = new AtomicInteger(200);
     private static final AtomicReference<String> BODY = new AtomicReference<>();
     private static final AtomicReference<String> AUTHORIZATION = new AtomicReference<>();
+    private static final AtomicReference<String> INTERNAL_KEY = new AtomicReference<>();
+    private static final AtomicReference<String> REQUEST_METHOD = new AtomicReference<>();
+    private static final AtomicReference<String> REQUEST_BODY = new AtomicReference<>();
     private static final AtomicInteger DELAY_MS = new AtomicInteger();
 
     @BeforeAll
@@ -40,6 +43,22 @@ class IdentityClientTests {
                     Thread.currentThread().interrupt();
                 }
             }
+            byte[] bytes = BODY.get().getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            try {
+                exchange.sendResponseHeaders(STATUS.get(), bytes.length);
+                exchange.getResponseBody().write(bytes);
+            } catch (IOException ignored) {
+                // El cliente puede cerrar la conexión al agotar el timeout.
+            } finally {
+                exchange.close();
+            }
+        });
+        server.createContext("/api/auth0/organizations", exchange -> {
+            AUTHORIZATION.set(exchange.getRequestHeaders().getFirst("Authorization"));
+            INTERNAL_KEY.set(exchange.getRequestHeaders().getFirst("X-Internal-Key"));
+            REQUEST_METHOD.set(exchange.getRequestMethod());
+            REQUEST_BODY.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
             byte[] bytes = BODY.get().getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().set("Content-Type", "application/json");
             try {
@@ -98,6 +117,47 @@ class IdentityClientTests {
         }
     }
 
+    @Test
+    void createsOrganizationForwardingJwtInternalKeyAndDisplayName() {
+        UUID complexId = UUID.randomUUID();
+        reply(200, "{\"auth0OrganizationId\":\"org_1\"}");
+
+        String orgId = client(Duration.ofSeconds(3), "secret").createAuth0Organization(
+                complexId, "Mi Conjunto", "jwt.value");
+
+        assertThat(orgId).isEqualTo("org_1");
+        assertThat(REQUEST_METHOD.get()).isEqualTo("POST");
+        assertThat(AUTHORIZATION.get()).isEqualTo("Bearer jwt.value");
+        assertThat(INTERNAL_KEY.get()).isEqualTo("secret");
+        assertThat(REQUEST_BODY.get()).contains("\"c_" + complexId + "\"").contains("\"Mi Conjunto\"");
+    }
+
+    @Test
+    void createOrganizationInvalidResponseIs502() {
+        reply(200, "{}");
+        assertThatThrownBy(() -> client(Duration.ofSeconds(3), "secret")
+                .createAuth0Organization(UUID.randomUUID(), "Mi Conjunto", "token"))
+                .isInstanceOfSatisfying(ApiException.class,
+                        error -> assertThat(error.getStatus().value()).isEqualTo(502));
+    }
+
+    @Test
+    void deleteOrganization404IsTreatedAsSuccess() {
+        reply(404, "{}");
+        client(Duration.ofSeconds(3), "secret").deleteAuth0Organization("org_1", "token");
+        assertThat(REQUEST_METHOD.get()).isEqualTo("DELETE");
+        assertThat(INTERNAL_KEY.get()).isEqualTo("secret");
+    }
+
+    @Test
+    void deleteOrganizationMapsRemoteFailures() {
+        reply(500, "{}");
+        assertThatThrownBy(() -> client(Duration.ofSeconds(3), "secret")
+                .deleteAuth0Organization("org_1", "token"))
+                .isInstanceOfSatisfying(ApiException.class,
+                        error -> assertThat(error.getStatus().value()).isEqualTo(502));
+    }
+
     private static void reply(int status, String body) {
         STATUS.set(status);
         BODY.set(body);
@@ -111,6 +171,10 @@ class IdentityClientTests {
     }
 
     private static IdentityClient client(Duration readTimeout) {
+        return client(readTimeout, "");
+    }
+
+    private static IdentityClient client(Duration readTimeout, String internalKey) {
         HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
         JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(http);
         factory.setReadTimeout(readTimeout);
@@ -118,6 +182,6 @@ class IdentityClientTests {
                 .requestFactory(factory)
                 .baseUrl("http://127.0.0.1:" + server.getAddress().getPort())
                 .build();
-        return new IdentityClient(rest);
+        return new IdentityClient(rest, internalKey);
     }
 }

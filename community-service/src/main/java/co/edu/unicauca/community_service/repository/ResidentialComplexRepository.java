@@ -14,4 +14,6 @@ public interface ResidentialComplexRepository extends JpaRepository<ResidentialC
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select c from ResidentialComplex c where c.id = :id")
     Optional<ResidentialComplex> findByIdForUpdate(UUID id);
+
+    Optional<ResidentialComplex> findByNameAndAddressAndCity(String name, String address, String city);
 }

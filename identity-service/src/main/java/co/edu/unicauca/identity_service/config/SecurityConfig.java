@@ -33,10 +33,14 @@ import org.springframework.security.web.SecurityFilterChain;
  * {@link JwtAuthenticationConverter}. El claim lo emite Auth0 (los roles de
  * UrbanGuard); este servicio solo lo lee para autorizar. Usuario puro: no hay
  * {@code conjunto_id} que aislar aquí.
+ *
+ * <p><strong>Superadmin de plataforma (capa 2.3):</strong> el claim
+ * {@code https://urbanguard.com/staff} añade la authority {@code ROLE_SUPERADMIN}
+ * independientemente del rol de negocio, coexistiendo ambas authorities.
  */
 @Configuration
 @EnableMethodSecurity
-@EnableConfigurationProperties({Auth0Properties.class, ClaimsProperties.class})
+@EnableConfigurationProperties({Auth0Properties.class, ClaimsProperties.class, InternalAuthProperties.class})
 public class SecurityConfig {
 
     @Bean
@@ -67,6 +71,9 @@ public class SecurityConfig {
             // El claim ya viene en mayúsculas (RESIDENT/GUARD/ADMIN).
             if (rol != null && !rol.isBlank()) {
                 authorities.add(new SimpleGrantedAuthority("ROLE_" + rol));
+            }
+            if (Claims.superadmin(jwt, claimsProperties)) {
+                authorities.add(new SimpleGrantedAuthority("ROLE_SUPERADMIN"));
             }
             return authorities;
         });

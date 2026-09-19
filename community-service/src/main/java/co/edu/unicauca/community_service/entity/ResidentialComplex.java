@@ -27,18 +27,27 @@ public class ResidentialComplex {
     @Column(name = "number_of_units", nullable = false)
     private Integer numberOfUnits;
 
+    @Column(name = "auth0_organization_id", length = 255)
+    private String auth0OrganizationId;
+
     protected ResidentialComplex() {
     }
 
     public ResidentialComplex(String name, String address, String city, Integer numberOfUnits) {
+        this(UUID.randomUUID(), name, address, city, numberOfUnits, null);
+    }
+
+    public ResidentialComplex(UUID id, String name, String address, String city, Integer numberOfUnits,
+            String auth0OrganizationId) {
         if (numberOfUnits == null || numberOfUnits <= 0) {
             throw new IllegalArgumentException("El número de unidades debe ser positivo");
         }
-        this.id = UUID.randomUUID();
+        this.id = Objects.requireNonNull(id, "El id es obligatorio");
         this.name = Objects.requireNonNull(name, "El nombre es obligatorio");
         this.address = Objects.requireNonNull(address, "La dirección es obligatoria");
         this.city = Objects.requireNonNull(city, "La ciudad es obligatoria");
         this.numberOfUnits = numberOfUnits;
+        this.auth0OrganizationId = auth0OrganizationId;
     }
 
     public UUID getId() {
@@ -59,5 +68,9 @@ public class ResidentialComplex {
 
     public Integer getNumberOfUnits() {
         return numberOfUnits;
+    }
+
+    public String getAuth0OrganizationId() {
+        return auth0OrganizationId;
     }
 }

@@ -32,8 +32,9 @@ import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 public class SecurityTestConfig {
 
     public static final String ISSUER = "https://urbanguard-test.auth0.com/";
-    public static final String AUDIENCE = "https://urbanguard.com/api";
+    public static final String AUDIENCE = "https://urbanguard.com";
     public static final String ROL_CLAIM = "https://urbanguard.com/rol";
+    public static final String STAFF_CLAIM = "https://urbanguard.com/staff";
 
     private static final KeyPair KEY_PAIR = generateKeyPair();
 
@@ -48,11 +49,21 @@ public class SecurityTestConfig {
 
     /** Firma un JWT (RS256) con los claims dados. {@code rol=null} omite el claim. */
     public static String token(String subject, String rol, String scopes) {
-        return tokenWithIssuerAndAudience(subject, rol, scopes, ISSUER, AUDIENCE);
+        return token(subject, rol, scopes, null);
+    }
+
+    /** Firma un JWT con rol y/o staff booleano (plataforma). */
+    public static String token(String subject, String rol, String scopes, Boolean staff) {
+        return tokenWithIssuerAndAudience(subject, rol, scopes, staff, ISSUER, AUDIENCE);
     }
 
     public static String tokenWithIssuerAndAudience(
             String subject, String rol, String scopes, String issuer, String audience) {
+        return tokenWithIssuerAndAudience(subject, rol, scopes, null, issuer, audience);
+    }
+
+    public static String tokenWithIssuerAndAudience(
+            String subject, String rol, String scopes, Boolean staff, String issuer, String audience) {
         RSAKey rsaKey = new RSAKey.Builder((RSAPublicKey) KEY_PAIR.getPublic())
                 .privateKey((RSAPrivateKey) KEY_PAIR.getPrivate())
                 .keyID("test-key")
@@ -70,6 +81,9 @@ public class SecurityTestConfig {
         }
         if (rol != null) {
             claims.claim(ROL_CLAIM, rol);
+        }
+        if (staff != null) {
+            claims.claim(STAFF_CLAIM, staff);
         }
         if (scopes != null && !scopes.isBlank()) {
             claims.claim("scope", scopes);
@@ -97,7 +111,7 @@ public class SecurityTestConfig {
         JwtClaimsSet claims = JwtClaimsSet.builder()
                 .issuer(ISSUER)
                 .subject("intruso")
-                .audience(List.of("https://urbanguard.com/api"))
+                .audience(List.of("https://urbanguard.com"))
                 .issuedAt(Instant.now())
                 .expiresAt(Instant.now().plusSeconds(3600))
                 .build();

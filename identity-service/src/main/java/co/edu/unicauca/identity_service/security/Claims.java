@@ -23,4 +23,9 @@ public final class Claims {
         Object value = jwt.getClaim(props.rol());
         return value == null ? null : value.toString();
     }
+
+    public static boolean superadmin(Jwt jwt, ClaimsProperties props) {
+        Object value = jwt.getClaim(props.staff());
+        return Boolean.TRUE.equals(value);
+    }
 }

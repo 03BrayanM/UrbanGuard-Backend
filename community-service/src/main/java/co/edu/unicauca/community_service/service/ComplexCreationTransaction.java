@@ -24,9 +24,11 @@ public class ComplexCreationTransaction {
     }
 
     @Transactional
-    public CreateComplexResponse create(UUID userId, CreateComplexRequest request) {
+    public CreateComplexResponse create(UUID userId, UUID complexId, String auth0OrganizationId,
+            CreateComplexRequest request) {
         ResidentialComplex complex = complexes.save(new ResidentialComplex(
-                request.name(), request.address(), request.city(), request.numberOfUnits()));
+                complexId, request.name(), request.address(), request.city(),
+                request.numberOfUnits(), auth0OrganizationId));
         Membership membership = memberships.save(new Membership(
                 userId, complex, MembershipRole.ADMIN, null));
         memberships.flush();

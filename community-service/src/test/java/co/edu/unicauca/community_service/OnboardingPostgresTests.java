@@ -2,7 +2,10 @@ package co.edu.unicauca.community_service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -174,6 +177,8 @@ class OnboardingPostgresTests {
     @Test
     void hu036CreatesComplexMembershipAndAdminForReturnedUserUuid() throws Exception {
         when(identityClient.currentUserId(TOKEN)).thenReturn(USER_ID);
+        when(identityClient.createAuth0Organization(any(UUID.class), eq("Conjunto Ejemplo"), eq(TOKEN)))
+                .thenReturn("org_1");
         mvc.perform(post("/api/complexes")
                 .header("Authorization", "Bearer " + TOKEN)
                 .contentType(MediaType.APPLICATION_JSON)
@@ -184,13 +189,16 @@ class OnboardingPostgresTests {
                 .andExpect(jsonPath("$.role").value("ADMIN"))
                 .andExpect(jsonPath("$.roles").doesNotExist());
         verify(identityClient).currentUserId(TOKEN);
+        verify(identityClient).createAuth0Organization(any(UUID.class), eq("Conjunto Ejemplo"), eq(TOKEN));
         assertThat(complexes.count()).isEqualTo(1);
         assertThat(memberships.count()).isEqualTo(1);
         Membership membership = memberships.findAll().getFirst();
         assertThat(membership.getUserId()).isEqualTo(USER_ID);
         assertThat(membership.getRole()).isEqualTo(MembershipRole.ADMIN);
         assertThat(membership.getUnit()).isNull();
-        assertThat(complexes.findAll().getFirst().getNumberOfUnits()).isEqualTo(100);
+        ResidentialComplex complex = complexes.findAll().getFirst();
+        assertThat(complex.getNumberOfUnits()).isEqualTo(100);
+        assertThat(complex.getAuth0OrganizationId()).isEqualTo("org_1");
     }
 
     @Test
@@ -262,7 +270,8 @@ class OnboardingPostgresTests {
     @Test
     void hu036RollsBackComplexWhenMembershipCannotBePersisted() {
         CreateComplexRequest request = new CreateComplexRequest("0000", "Conjunto", "Calle 1", "Popayán", 100);
-        assertThatThrownBy(() -> creation.create(null, request)).isInstanceOf(Exception.class);
+        assertThatThrownBy(() -> creation.create(null, UUID.randomUUID(), "org_x", request))
+                .isInstanceOf(Exception.class);
         assertThat(complexes.count()).isZero();
         assertThat(memberships.count()).isZero();
     }
@@ -329,7 +338,68 @@ class OnboardingPostgresTests {
                 .isInstanceOf(DataIntegrityViolationException.class);
         assertThat(jdbc.queryForObject("SELECT to_regclass('membership_roles') IS NULL", Boolean.class)).isTrue();
         assertThat(jdbc.queryForObject(
-                "SELECT count(*) FROM flyway_schema_history WHERE success = true", Integer.class)).isEqualTo(3);
+                "SELECT count(*) FROM flyway_schema_history WHERE success = true", Integer.class)).isEqualTo(4);
+    }
+
+    @Test
+    void vl4AddsAuth0OrganizationIdAndNaturalKeyUniqueness() {
+        UUID id = UUID.randomUUID();
+        jdbc.update("INSERT INTO residential_complexes(id,name,address,city,number_of_units,auth0_organization_id) "
+                        + "VALUES (?,?,?,?,?,?)",
+                id, "Conjunto", "Calle 1", "Popayán", 100, "org_1");
+        assertThat(jdbc.queryForObject(
+                "SELECT auth0_organization_id FROM residential_complexes WHERE id = ?", String.class, id))
+                .isEqualTo("org_1");
+        assertThatThrownBy(() -> jdbc.update(
+                "INSERT INTO residential_complexes(id,name,address,city,number_of_units) VALUES (?,?,?,?,?)",
+                UUID.randomUUID(), "Conjunto", "Calle 1", "Popayán", 50))
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void hu036RetryIsIdempotentAndDoesNotCreateSecondOrganization() throws Exception {
+        when(identityClient.currentUserId(TOKEN)).thenReturn(USER_ID);
+        when(identityClient.createAuth0Organization(any(UUID.class), eq("Conjunto Ejemplo"), eq(TOKEN)))
+                .thenReturn("org_1");
+
+        String firstBody = mvc.perform(post("/api/complexes")
+                .header("Authorization", "Bearer " + TOKEN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(CREATE_BODY))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        String retryBody = mvc.perform(post("/api/complexes")
+                .header("Authorization", "Bearer " + TOKEN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(CREATE_BODY))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+
+        assertThat(retryBody).isEqualTo(firstBody);
+        assertThat(complexes.count()).isEqualTo(1);
+        assertThat(memberships.count()).isEqualTo(1);
+        verify(identityClient, times(1)).createAuth0Organization(any(UUID.class), eq("Conjunto Ejemplo"),
+                eq(TOKEN));
+    }
+
+    @Test
+    void hu036DuplicateOwnedByAnotherUserIsConflict() throws Exception {
+        UUID otherUser = UUID.randomUUID();
+        ResidentialComplex existing = complexes.save(
+                new ResidentialComplex("Conjunto Ejemplo", "Calle 1 # 2-3", "Popayán", 100));
+        memberships.save(new Membership(otherUser, existing, MembershipRole.ADMIN, null));
+        when(identityClient.currentUserId(TOKEN)).thenReturn(USER_ID);
+
+        mvc.perform(post("/api/complexes")
+                .header("Authorization", "Bearer " + TOKEN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(CREATE_BODY))
+                .andExpect(status().isConflict());
+
+        verify(identityClient, org.mockito.Mockito.never())
+                .createAuth0Organization(any(UUID.class), any(String.class), any(String.class));
+        assertThat(complexes.count()).isEqualTo(1);
+        assertThat(memberships.count()).isEqualTo(1);
     }
 
     @Test
@@ -396,14 +466,19 @@ class OnboardingPostgresTests {
 
     @Test
     void hu036DistinctConcurrentRequestsMayCreateTwoComplexes() throws Exception {
-        CreateComplexRequest request = new CreateComplexRequest("0000", "Conjunto", "Calle 1", "Popayán", 100);
+        CreateComplexRequest first = new CreateComplexRequest("0000", "Conjunto", "Calle 1", "Popayán", 100);
+        CreateComplexRequest second = new CreateComplexRequest("0000", "Otro Conjunto", "Calle 9", "Popayán", 60);
         CyclicBarrier barrier = new CyclicBarrier(2);
         try (ExecutorService executor = Executors.newFixedThreadPool(2)) {
-            Callable<UUID> call = () -> {
+            Callable<UUID> callA = () -> {
                 barrier.await();
-                return creation.create(USER_ID, request).complexId();
+                return creation.create(USER_ID, UUID.randomUUID(), "org_a", first).complexId();
             };
-            List<Future<UUID>> results = executor.invokeAll(List.of(call, call));
+            Callable<UUID> callB = () -> {
+                barrier.await();
+                return creation.create(USER_ID, UUID.randomUUID(), "org_b", second).complexId();
+            };
+            List<Future<UUID>> results = executor.invokeAll(List.of(callA, callB));
             assertThat(results.get(0).get()).isNotEqualTo(results.get(1).get());
         }
         assertThat(complexes.count()).isEqualTo(2);

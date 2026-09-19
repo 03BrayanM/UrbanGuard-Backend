@@ -12,5 +12,6 @@ import org.springframework.validation.annotation.Validated;
 public record IdentityClientProperties(
         @NotNull URI baseUrl,
         @NotNull Duration connectTimeout,
-        @NotNull Duration readTimeout) {
+        @NotNull Duration readTimeout,
+        String internalKey) {
 }

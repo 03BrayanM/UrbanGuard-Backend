@@ -200,7 +200,7 @@ src/main/java/co/edu/unicauca/identity_service/
 9. RequestLoggingFilter         → log de salida con duración
 ```
 
-### RBAC (claim `https://urbanguard.com/rol`)
+### RBAC (claim `https://urbanguard.com/rol`) y Superadmin de Plataforma (`https://urbanguard.com/staff`)
 
 Autorización vía el claim `rol` que emite Auth0 (usuario puro: el servicio solo lo
 lee del token, no lo persiste ni lo administra):
@@ -210,6 +210,22 @@ lee del token, no lo persiste ni lo administra):
 | `ADMIN` | `ADMIN` | Crear / desactivar / listar |
 | `GUARD` | `GUARD` | Autenticado (sin permisos administrativos) |
 | `RESIDENT` | `RESIDENT` | Autenticado (sin permisos administrativos) |
+
+#### Superadmin de Plataforma (Capa 2.3)
+- **Claim:** `https://urbanguard.com/staff` (booleano, independiente del claim `rol`).
+- **Configuración en Auth0:** manual vía dashboard en metadata del usuario:
+  ```json
+  "app_metadata": { "platform": "superadmin" }
+  ```
+- **Action Post-Login de Auth0:** emite el claim en `idToken` y `accessToken`:
+  ```javascript
+  if (event.user?.app_metadata?.platform === 'superadmin') {
+    api.idToken.setCustomClaim('https://urbanguard.com/staff', true);
+    api.accessToken.setCustomClaim('https://urbanguard.com/staff', true);
+  }
+  ```
+- **Authority en Spring Security:** `ROLE_SUPERADMIN` (inyectada por `SecurityConfig` cuando `Claims.superadmin(jwt, claimsProperties)` es `true`). Coexiste con cualquier rol de negocio.
+- **Permisos:** acceso administrativo global a `/api/users` (crear, listar, consultar por id, desactivar).
 
 No existe admin de conjunto local: sin `conjunto_id` persistido, el aislamiento por
 conjunto se resuelve en los servicios de dominio, no aquí.
@@ -323,7 +339,7 @@ son capas que solo se cargan si activas ese perfil (y ganan ante conflictos).
 |---|---|---|
 | `IDENTITY_DB_URL`, `IDENTITY_DB_USER`, `IDENTITY_DB_PASSWORD` | Sí | Base exclusiva `urbanguard_identity` |
 | `JWT_ISSUER_URI`, `JWT_AUDIENCE` | Sí | Validación del JWT |
-| `AUTH0_DOMAIN`, `AUTH0_CLIENT_ID`, `AUTH0_CLIENT_SECRET`, `AUTH0_AUDIENCE`, `AUTH0_CONNECTION` | Sí | Management API |
+| `AUTH0_DOMAIN`, `AUTH0_CLIENT_ID`, `AUTH0_CLIENT_SECRET`, `AUTH0_MANAGEMENT_AUDIENCE`, `AUTH0_CONNECTION` | Sí | Management API |
 | `SERVER_PORT` | No | Puerto (default 8081) |
 | `SPRING_PROFILES_ACTIVE` | — | Activa un perfil (`dev`, `prod`) |
 
@@ -371,10 +387,10 @@ $env:IDENTITY_DB_URL = "jdbc:postgresql://localhost:5432/urbanguard_identity"
 $env:IDENTITY_DB_USER = "identity"
 # IDENTITY_DB_PASSWORD debe provenir del entorno seguro del despliegue.
 $env:JWT_ISSUER_URI = "https://dev-xxx.us.auth0.com/"
-$env:JWT_AUDIENCE = "https://urbanguard.com/api"
+$env:JWT_AUDIENCE = "https://urbanguard.com"
 $env:AUTH0_DOMAIN = "dev-xxx.us.auth0.com"
 $env:AUTH0_CLIENT_ID = "..."; $env:AUTH0_CLIENT_SECRET = "..."
-$env:AUTH0_AUDIENCE = "https://dev-xxx.us.auth0.com/api/v2/"
+$env:AUTH0_MANAGEMENT_AUDIENCE = "https://dev-xxx.us.auth0.com/api/v2/"
 .\mvnw.cmd spring-boot:run
 ```
 

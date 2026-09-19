@@ -70,6 +70,10 @@ class UserControllerSecurityIT {
         return SecurityTestConfig.token("auth0|res1", "RESIDENT", null);
     }
 
+    private String tokenSuperadmin() {
+        return SecurityTestConfig.token("auth0|super", null, null, true);
+    }
+
     private void seedUsuario(String userId, String email) {
         repository.saveAndFlush(Usuario.of(userId, email, NOMBRES, APELLIDOS, TELEFONO));
     }
@@ -316,5 +320,75 @@ class UserControllerSecurityIT {
         mvc.perform(get("/api/users/auth0|r3")
                         .header("Authorization", "Bearer " + tokenAdmin()))
                 .andExpect(status().isNotFound());
+    }
+
+    // ------------------------------------------------------------ superadmin
+
+    @Test
+    @DisplayName("SUPERADMIN puede listar usuarios → 200")
+    void superadminPuedeListarUsuarios200() throws Exception {
+        seedUsuario("auth0|s1", "s1@example.com");
+
+        mvc.perform(get("/api/users")
+                        .header("Authorization", "Bearer " + tokenSuperadmin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$").isArray());
+    }
+
+    @Test
+    @DisplayName("SUPERADMIN sin rol de negocio no tiene ROLE_ADMIN pero pasa igual → 200")
+    void superadminNoRolDeNegocio() throws Exception {
+        seedUsuario("auth0|target", "target@example.com");
+
+        mvc.perform(get("/api/users/auth0|target")
+                        .header("Authorization", "Bearer " + tokenSuperadmin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.userId").value("auth0|target"));
+    }
+
+    @Test
+    @DisplayName("SUPERADMIN puede proveer (POST) → 201; Auth0 mockeado")
+    void superadminYAdminPuedenProveer() throws Exception {
+        when(auth0Client.findUserByEmail("super-nuevo@example.com")).thenReturn(Optional.empty());
+        when(auth0Client.createUser("super-nuevo@example.com"))
+                .thenReturn(new Auth0User("auth0|super-nuevo", "super-nuevo@example.com"));
+
+        String body = objectMapper.writeValueAsString(
+                Map.of("email", "super-nuevo@example.com", "nombres", "Elena", "apellidos", "Paz"));
+
+        mvc.perform(post("/api/users")
+                        .header("Authorization", "Bearer " + tokenSuperadmin())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.userId").value("auth0|super-nuevo"));
+
+        assertThat(repository.findByEmailIgnoreCase("super-nuevo@example.com")).isPresent();
+    }
+
+    @Test
+    @DisplayName("SUPERADMIN puede desactivar (DELETE) → 204")
+    void superadminYAdminPuedenEliminar() throws Exception {
+        seedUsuario("auth0|r4", "r4@example.com");
+
+        mvc.perform(delete("/api/users/auth0|r4")
+                        .header("Authorization", "Bearer " + tokenSuperadmin()))
+                .andExpect(status().isNoContent());
+
+        assertThat(repository.findByAuth0Subject("auth0|r4").orElseThrow().isActivo()).isFalse();
+    }
+
+    @Test
+    @DisplayName("RESIDENTE sigue 403 con staff falso o sin staff")
+    void residenteSigue403ConStaffFalsoOSinStaff() throws Exception {
+        String tokenStaffFalso = SecurityTestConfig.token("auth0|res1", "RESIDENT", null, false);
+
+        mvc.perform(get("/api/users")
+                        .header("Authorization", "Bearer " + tokenStaffFalso))
+                .andExpect(status().isForbidden());
+
+        mvc.perform(get("/api/users")
+                        .header("Authorization", "Bearer " + tokenResidente()))
+                .andExpect(status().isForbidden());
     }
 }

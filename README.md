@@ -55,4 +55,18 @@ La arquitectura inicial define los siguientes servicios:
 
 Auth0 gestiona la identidad y autenticación mediante OAuth 2.0 y OpenID Connect. Los clientes utilizan JWT para acceder a las APIs, mientras que UrbanGuard administra las reglas de negocio, las membresías y los roles asociados a cada conjunto residencial.
 
+### Creación de conjuntos con Auth0 Organizations
+
+Cada conjunto residencial se representa como una **Auth0 Organization**: al crearlo, community-service invoca a identity-service (único consumidor de la Management API) para crear la organización, agregar al usuario creador como miembro con rol `ADMIN` y persistir el vínculo (`auth0_organization_id`) en PostgreSQL.
+
+Pasos manuales en el panel de Auth0 (una sola vez):
+
+1. Activar **Organizations** (requiere un plan pagado de Auth0).
+2. Crear los roles de Organizations: `ADMIN`, `RESIDENT`, `GUARD`.
+3. Copiar el ID del rol `ADMIN` y configurarlo en `AUTH0_ADMIN_ROLE_ID` (identidad: Settings → Roles).
+4. Configurar una **M2M application** para la Management API con los scopes mínimos: `create:organizations`, `read:organizations`, `delete:organizations`, `create:organization_members`, `read:organization_members`, `delete:organization_members`, `create:organization_member_roles`, `read:organization_member_roles`.
+5. Configurar en identity-service `AUTH0_DOMAIN`, `AUTH0_CLIENT_ID` y `AUTH0_CLIENT_SECRET` (Management API).
+
+Las llamadas S2S entre community-service e identity-service se autentican con el header `X-Internal-Key` protegido por `INTERNAL_SHARED_SECRET`, configurado en ambos servicios.
+
 UrbanGuard se encuentra actualmente en desarrollo.

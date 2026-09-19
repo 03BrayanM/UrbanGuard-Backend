@@ -4,6 +4,9 @@ server:
 spring:
   application:
     name: api-gateway
+  config:
+    import: "optional:file:../.env[.properties]"
+
 
   # ─────────────────────────────────────────────────────────────
   # REDIS (FASE 6: Rate Limiting distribuido)
@@ -24,8 +27,8 @@ spring:
     oauth2:
       resourceserver:
         jwt:
-          issuer-uri: ${JWT_ISSUER_URI}
-          audiences: ${JWT_AUDIENCE}
+          issuer-uri: ${JWT_ISSUER_URI:https://dev-5fpoxdyk0iffzgs3.us.auth0.com/}
+          audiences: ${JWT_AUDIENCE:https://urbanguard.com}
 
   cloud:
     gateway:
