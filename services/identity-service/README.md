@@ -40,6 +40,7 @@ Microservicio de identidad y usuarios de UrbanGuard. En el repo se llama
 
 ---
 
+
 ## 2. Rol del servicio en la arquitectura
 
 ```
