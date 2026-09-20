@@ -1,5 +1,9 @@
 name: identity-service CI
 
+permissions:
+  id-token: write
+  contents: read
+
 on:
   push:
     branches: [ main, feature/* ]
@@ -31,6 +35,29 @@ jobs:
       - name: Run tests
         run: mvn -B test
 
-      - name: Build Docker image
-        if: github.ref == 'refs/heads/main'
-        run: docker build -t identity-service:${{ github.sha }} .
+      - name: Azure login
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Login to ACR
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        run: az acr login --name urbanguardacr
+
+      - name: Build and push Docker image
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        run: |
+          docker build -t urbanguardacr.azurecr.io/identity-service:${{ github.sha }} -t urbanguardacr.azurecr.io/identity-service:latest .
+          docker push urbanguardacr.azurecr.io/identity-service:${{ github.sha }}
+          docker push urbanguardacr.azurecr.io/identity-service:latest
+
+      - name: Deploy to Azure Container Apps
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        run: |
+          az containerapp update \
+            --name identity-service \
+            --resource-group urbanguard-rg \
+            --image urbanguardacr.azurecr.io/identity-service:${{ github.sha }}
