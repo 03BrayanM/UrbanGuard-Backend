@@ -23,7 +23,6 @@ Microservicio de identidad y usuarios de UrbanGuard. En el repo se llama
 > No implementa login/registro/recuperación (HU-001/002/003): eso ocurre 100% en Auth0.
 
 ---
-
 ## 1. Qué es y qué no es
 
 - **Auth0** es la única fuente de identidad: autentica, emite y firma los JWT y
