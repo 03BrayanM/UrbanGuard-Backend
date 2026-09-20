@@ -1,0 +1,2 @@
+# Scripts montados en el contenedor Postgres deben ser LF (shebang) aunque Windows use autocrlf
+postgres/init/*.sh text eol=lf

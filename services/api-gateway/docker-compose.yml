@@ -1,0 +1,29 @@
+# Infraestructura local para el API Gateway
+services:
+  redis:
+    image: redis:7-alpine
+    container_name: urbanguard-redis
+    ports:
+      - "6379:6379"
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+
+  gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: urbanguard-gateway
+    ports:
+      - "8080:8080"
+    environment:
+      - SPRING_PROFILES_ACTIVE=dev
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - JWT_ISSUER_URI=${JWT_ISSUER_URI:-https://dev-5fpoxdyk0iffzgs3.us.auth0.com/}
+      - JWT_AUDIENCE=${JWT_AUDIENCE:-https://urbanguard.com}
+    depends_on:
+      - redis
+
+volumes:
+  redis-data:
