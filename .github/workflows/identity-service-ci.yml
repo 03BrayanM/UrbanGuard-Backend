@@ -1,0 +1,36 @@
+name: identity-service CI
+
+on:
+  push:
+    branches: [ main, feature/* ]
+    paths:
+      - 'services/identity-service/**'
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'services/identity-service/**'
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/identity-service
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+          cache: 'maven'
+
+      - name: Run tests
+        run: mvn -B test
+
+      - name: Build Docker image
+        if: github.ref == 'refs/heads/main'
+        run: docker build -t identity-service:${{ github.sha }} .
