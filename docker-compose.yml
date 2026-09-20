@@ -2,6 +2,8 @@ services:
   postgres:
     image: postgres:17
     restart: unless-stopped
+    ports:
+      - "5432:5432"
     environment:
       POSTGRES_USER: ${POSTGRES_ADMIN_USER:-postgres}
       POSTGRES_DB: postgres
@@ -47,6 +49,8 @@ services:
       context: ./services/identity-service
       dockerfile: Dockerfile
     restart: unless-stopped
+    ports:
+      - "8081:8081"
     environment:
       SPRING_CONFIG_IMPORT: optional:configtree:/run/secrets/
       SERVER_PORT: 8081
@@ -84,6 +88,8 @@ services:
       context: ./services/community-service
       dockerfile: Dockerfile
     restart: unless-stopped
+    ports:
+      - "8082:8082"
     environment:
       SPRING_CONFIG_IMPORT: optional:configtree:/run/secrets/
       SERVER_PORT: 8082

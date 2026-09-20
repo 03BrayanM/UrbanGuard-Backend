@@ -52,6 +52,12 @@ public class JoinRequest {
     @Column(name = "role_sync_error", length = 500)
     private String roleSyncError;
 
+    @Column(name = "organization_sync_pending", nullable = false)
+    private boolean organizationSyncPending;
+
+    @Column(name = "organization_sync_error", length = 500)
+    private String organizationSyncError;
+
     protected JoinRequest() {
     }
 
@@ -72,6 +78,7 @@ public class JoinRequest {
     public Instant getCreatedAt() { return createdAt; }
     public boolean isRoleSyncPending() { return roleSyncPending; }
     public String getRoleSyncError() { return roleSyncError; }
+    public boolean isOrganizationSyncPending() { return organizationSyncPending; }
 
     public void approve(UUID adminId) {
         ensurePending();
@@ -79,6 +86,7 @@ public class JoinRequest {
         resolvedAt = Instant.now();
         resolvedBy = adminId;
         roleSyncPending = true;
+        organizationSyncPending = true;
     }
 
     public void reject(UUID adminId, String reason) {
@@ -92,6 +100,17 @@ public class JoinRequest {
     public void markRoleSynchronized() {
         roleSyncPending = false;
         roleSyncError = null;
+    }
+
+    public void markOrganizationSynchronized() {
+        organizationSyncPending = false;
+        organizationSyncError = null;
+    }
+
+    public void markOrganizationSyncFailure(String error) {
+        organizationSyncPending = true;
+        organizationSyncError = error == null ? "No fue posible agregar el usuario a la organización"
+                : error.substring(0, Math.min(500, error.length()));
     }
 
     public void markRoleSyncFailure(String error) {

@@ -107,24 +107,42 @@ public class JoinRequestService {
                 .map(this::toResponse).toList();
     }
 
+    @Transactional
     public JoinRequest approve(UUID requestId, String jwt, String auth0Subject) {
         UUID adminId = identity.currentUserId(jwt);
+        log.info("[APPROVE] Iniciando aprobación de solicitud ID={} por adminId={}", requestId, adminId);
         JoinRequest pending = requests.findById(requestId)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Solicitud no encontrada"));
-        if (!memberships.existsByUserIdAndComplex_IdAndRole(adminId, pending.getComplex().getId(), MembershipRole.ADMIN)) {
+        if (!memberships.existsByUserIdAndComplex_IdAndRole(adminId, pending.getComplex().getId(),
+                MembershipRole.ADMIN)) {
+            log.warn("[APPROVE] Admin ID={} no tiene alcance sobre el conjunto ID={}", adminId,
+                    pending.getComplex().getId());
             throw new ApiException(HttpStatus.FORBIDDEN, "El administrador no tiene alcance sobre el conjunto");
         }
         boolean alreadyResident = memberships.existsByUserIdAndRole(pending.getUserId(), MembershipRole.RESIDENT)
                 || memberships.existsByUserIdAndRole(pending.getUserId(), MembershipRole.ADMIN);
         JoinRequest request = transaction.approve(requestId, adminId);
-        if (alreadyResident) {
-            request.markRoleSynchronized();
-            return requests.save(request);
-        }
+        log.info("[APPROVE] Aprobación local en DB exitosa para solicitud ID={}", requestId);
+
+        IdentityClient.UserDetails applicant = null;
         try {
-            identity.promoteRole(auth0Subject, "RESIDENT");
+            applicant = identity.getUser(pending.getUserId());
+            log.info("[APPROVE] Solicitante encontrado en identity: publicId={}, auth0Subject={}", pending.getUserId(),
+                    applicant.userId());
+            String organizationId = pending.getComplex().getAuth0OrganizationId();
+            if (organizationId == null || organizationId.isBlank()) {
+                throw new IllegalStateException("El conjunto no tiene una organización de Auth0 configurada");
+            }
+            log.info("[APPROVE] Agregando usuario auth0Subject={} a Auth0 org={}", applicant.userId(), organizationId);
+            identity.addOrganizationMember(organizationId, applicant.userId());
+            request.markOrganizationSynchronized();
             request.markRoleSynchronized();
+            log.info("[APPROVE] Usuario auth0Subject={} agregado y rol de organización asignado en org={}",
+                    applicant.userId(), organizationId);
         } catch (RuntimeException ex) {
+            log.error("[APPROVE] Error al sincronizar usuario con organización Auth0 para solicitud ID={}: {}",
+                    requestId, ex.getMessage(), ex);
+            request.markOrganizationSyncFailure(ex.getMessage());
             request.markRoleSyncFailure(ex.getMessage());
         }
         return requests.save(request);
@@ -134,12 +152,14 @@ public class JoinRequestService {
         UUID adminId = identity.currentUserId(jwt);
         JoinRequest pending = requests.findById(requestId)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Solicitud no encontrada"));
-        if (!memberships.existsByUserIdAndComplex_IdAndRole(adminId, pending.getComplex().getId(), MembershipRole.ADMIN)) {
+        if (!memberships.existsByUserIdAndComplex_IdAndRole(adminId, pending.getComplex().getId(),
+                MembershipRole.ADMIN)) {
             throw new ApiException(HttpStatus.FORBIDDEN, "El administrador no tiene alcance sobre el conjunto");
         }
         return transaction.reject(requestId, adminId, reason);
     }
 
+    @Transactional
     public CommunityMeResponse me(String jwt, String auth0Subject) {
         UUID userId = identity.currentUserId(jwt);
         List<JoinRequest> ownRequests = requests.findForUser(userId);
@@ -158,21 +178,40 @@ public class JoinRequestService {
                         }
                     });
         }
+        ownRequests.stream().filter(r -> r.getStatus() == JoinRequestStatus.APPROVED
+                && r.isOrganizationSyncPending()).findFirst().ifPresent(request -> {
+                    try {
+                        IdentityClient.UserDetails user = identity.getUser(request.getUserId());
+                        String organizationId = request.getComplex().getAuth0OrganizationId();
+                        if (organizationId == null || organizationId.isBlank()) {
+                            throw new IllegalStateException(
+                                    "El conjunto no tiene una organización de Auth0 configurada");
+                        }
+                        identity.addOrganizationMember(organizationId, user.userId());
+                        request.markOrganizationSynchronized();
+                        requests.save(request);
+                    } catch (RuntimeException ex) {
+                        request.markOrganizationSyncFailure(ex.getMessage());
+                        requests.save(request);
+                    }
+                });
         List<Membership> membershipsForUser = memberships.findAllWithComplexByUserId(userId);
         ownRequests = requests.findForUser(userId);
         boolean refresh = ownRequests.stream().anyMatch(r -> r.getStatus() == JoinRequestStatus.APPROVED
-                    && !r.isRoleSyncPending());
+                && !r.isRoleSyncPending());
         return new CommunityMeResponse(
                 membershipsForUser.stream().map(this::toSummary).toList(),
                 ownRequests.stream().filter(r -> r.getStatus() == JoinRequestStatus.PENDING)
-                        .map(this::toResponse).toList(), refresh);
+                        .map(this::toResponse).toList(),
+                refresh);
     }
 
     private ComplexSummaryResponse toSummary(Membership membership) {
         ResidentialComplex c = membership.getComplex();
         return new ComplexSummaryResponse(c.getId(), c.getName(), c.getAddress(), c.getCity(),
                 c.getNumberOfUnits(), membership.getRole(),
-                membership.getUnitReference() == null ? membership.getUnit() : membership.getUnitReference().getIdentifier());
+                membership.getUnitReference() == null ? membership.getUnit()
+                        : membership.getUnitReference().getIdentifier());
     }
 
     public JoinRequestResponse toResponse(JoinRequest request) {

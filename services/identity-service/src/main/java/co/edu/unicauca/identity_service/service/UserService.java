@@ -221,11 +221,17 @@ public class UserService {
             throw new ResourceNotFoundException("Usuario no encontrado");
         }
         if (role == null || !AUTH0_ROLES.contains(role)) {
-            throw new IllegalArgumentException("Rol inválido");
+            throw new IllegalArgumentException("Rol inválido: " + role);
         }
+        log.info("[PROMOTE-ROLE] Intentando promover rol global {} para usuario auth0Subject={}", role, targetUserId);
         getActive(targetUserId);
-        auth0Client.assignUserRole(targetUserId, role);
-        log.info("Rol {} asignado a {}", role, targetUserId);
+        try {
+            auth0Client.assignUserRole(targetUserId, role);
+            log.info("[PROMOTE-ROLE] Rol global {} asignado exitosamente a auth0Subject={}", role, targetUserId);
+        } catch (Exception e) {
+            log.error("[PROMOTE-ROLE] Error al asignar rol global {} a auth0Subject={}: {}", role, targetUserId, e.getMessage(), e);
+            throw e;
+        }
     }
 
     // ------------------------------------------------------------ helpers

@@ -78,6 +78,24 @@ public class IdentityClient {
         }
     }
 
+    public void addOrganizationMember(String organizationId, String auth0Subject) {
+        try {
+            client.post()
+                    .uri("/api/auth0/organizations/{organizationId}/members", organizationId)
+                    .header(INTERNAL_KEY_HEADER, internalKey)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(Map.of("userId", auth0Subject))
+                    .retrieve()
+                    .toBodilessEntity();
+        } catch (RestClientResponseException ex) {
+            throw mapStatus(ex, "organización");
+        } catch (ResourceAccessException ex) {
+            throw mapAccess(ex, "organización");
+        } catch (RestClientException ex) {
+            throw new ApiException(HttpStatus.BAD_GATEWAY, "Respuesta inválida del servicio de identidad");
+        }
+    }
+
     public UserDetails getUser(UUID publicId) {
         try {
             UserDetails response = client.get()

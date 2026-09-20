@@ -73,6 +73,41 @@ public class Auth0OrganizationService {
         log.info("Organization {} eliminada por compensación", organizationId);
     }
 
+    /** Agrega idempotentemente un usuario a la organización del conjunto y le asigna rol si corresponde. */
+    public void addMember(String organizationId, String auth0Subject) {
+        if (organizationId == null || organizationId.isBlank()
+                || auth0Subject == null || auth0Subject.isBlank()) {
+            throw new IllegalArgumentException("La organización y el usuario son obligatorios");
+        }
+        log.info("[AUTH0-ORG] Intentando agregar miembro: auth0Subject={} a orgId={}", auth0Subject, organizationId);
+        if (!auth0Client.isOrganizationMember(organizationId, auth0Subject)) {
+            try {
+                auth0Client.addOrganizationMember(organizationId, auth0Subject);
+                log.info("[AUTH0-ORG] Usuario {} agregado exitosamente a la org {}", auth0Subject, organizationId);
+            } catch (co.edu.unicauca.identity_service.exception.Auth0Exception e) {
+                if (org.springframework.http.HttpStatus.CONFLICT.equals(e.getStatus())) {
+                    log.info("[AUTH0-ORG] El usuario {} ya era miembro de la org {} (HTTP 409 idempotente)", auth0Subject, organizationId);
+                } else {
+                    log.error("[AUTH0-ORG] Error de Auth0 al agregar usuario {} a la org {}: status={}, code={}, msg={}",
+                            auth0Subject, organizationId, e.getStatus(), e.getCode(), e.getMessage());
+                    throw e;
+                }
+            }
+        } else {
+            log.info("[AUTH0-ORG] El usuario {} ya era miembro de la org {} (verificado previa consulta)", auth0Subject, organizationId);
+        }
+
+        if (props.residentRoleId() != null && !props.residentRoleId().isBlank()) {
+            try {
+                log.info("[AUTH0-ORG] Asignando rol de org RESIDENT ({}) a usuario {} en org {}", props.residentRoleId(), auth0Subject, organizationId);
+                auth0Client.assignOrganizationRole(organizationId, auth0Subject, props.residentRoleId());
+                log.info("[AUTH0-ORG] Rol de org RESIDENT asignado exitosamente a {} en org {}", auth0Subject, organizationId);
+            } catch (Exception e) {
+                log.warn("[AUTH0-ORG] No se pudo asignar rol de org RESIDENT a {} en org {}: {}", auth0Subject, organizationId, e.getMessage());
+            }
+        }
+    }
+
     /** Crea la org; si el slug ya existe (reintento), la reutiliza. */
     private String createOrReuse(String name, String displayName) {
         try {

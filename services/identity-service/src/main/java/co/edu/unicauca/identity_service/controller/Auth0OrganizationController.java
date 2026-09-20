@@ -61,6 +61,18 @@ public class Auth0OrganizationController {
         service.delete(organizationId, jwt.getSubject());
     }
 
+    @PostMapping("/{organizationId}/members")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void addMember(@PathVariable String organizationId,
+            @RequestBody AddOrganizationMemberRequest request,
+            @RequestHeader(value = "X-Internal-Key", required = false) String internalKey) {
+        requireInternalKey(internalKey);
+        service.addMember(organizationId, request.userId());
+    }
+
+    private record AddOrganizationMemberRequest(String userId) {
+    }
+
     private void requireInternalKey(String internalKey) {
         String secret = internalAuth.sharedSecret();
         if (secret == null || secret.isBlank() || !secret.equals(internalKey)) {
