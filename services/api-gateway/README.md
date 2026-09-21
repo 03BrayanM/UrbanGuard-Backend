@@ -6,6 +6,7 @@ API Gateway centralizado para la arquitectura de microservicios UrbanGuard. Es e
 
 ## Pila Tecnológica
 
+
 | Componente | Versión | Papel |
 |---|---|---|
 | Java | 21 (LTS) | Lenguaje de ejecución |
