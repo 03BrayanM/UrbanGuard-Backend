@@ -1,0 +1,67 @@
+name: api-gateway CI
+
+permissions:
+  id-token: write
+  contents: read
+
+on:
+  push:
+    branches: [ main, feature/* ]
+    paths:
+      - 'services/api-gateway/**'
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'services/api-gateway/**'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/api-gateway
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+          cache: 'maven'
+
+      - name: Run tests
+        run: mvn -B test
+
+      - name: Azure login
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Login to ACR
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        run: az acr login --name urbanguardacr
+
+      - name: Build and push Docker image
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        run: |
+          docker build -t urbanguardacr.azurecr.io/api-gateway:${{ github.sha }} -t urbanguardacr.azurecr.io/api-gateway:latest .
+          docker push urbanguardacr.azurecr.io/api-gateway:${{ github.sha }}
+          docker push urbanguardacr.azurecr.io/api-gateway:latest
+
+      - name: Deploy to Azure Container Apps
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        run: |
+          az containerapp update \
+            --name api-gateway \
+            --resource-group urbanguard-rg \
+            --image urbanguardacr.azurecr.io/api-gateway:${{ github.sha }}
