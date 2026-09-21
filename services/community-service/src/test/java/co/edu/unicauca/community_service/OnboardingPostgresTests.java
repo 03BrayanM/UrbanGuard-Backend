@@ -28,6 +28,9 @@ import co.edu.unicauca.community_service.dto.request.CreateComplexRequest;
 import co.edu.unicauca.community_service.service.ComplexCreationTransaction;
 import co.edu.unicauca.community_service.entity.Membership;
 import co.edu.unicauca.community_service.repository.MembershipRepository;
+import co.edu.unicauca.community_service.repository.JoinCodeRepository;
+import co.edu.unicauca.community_service.repository.JoinRequestRepository;
+import co.edu.unicauca.community_service.repository.UnitRepository;
 import co.edu.unicauca.community_service.entity.MembershipRole;
 import co.edu.unicauca.community_service.entity.ResidentialComplex;
 import co.edu.unicauca.community_service.repository.ResidentialComplexRepository;
@@ -86,6 +89,8 @@ class OnboardingPostgresTests {
     @Autowired ResidentialComplexRepository complexes;
     @Autowired MembershipRepository memberships;
     @Autowired co.edu.unicauca.community_service.repository.JoinCodeRepository joinCodes;
+    @Autowired JoinRequestRepository requests;
+    @Autowired UnitRepository units;
     @Autowired ComplexCreationTransaction creation;
     @Autowired JdbcTemplate jdbc;
     @Autowired ObjectMapper mapper;
@@ -98,6 +103,8 @@ class OnboardingPostgresTests {
     void clean() {
         joinCodes.deleteAll();
         memberships.deleteAll();
+        requests.deleteAll();
+        units.deleteAll();
         complexes.deleteAll();
         org.mockito.Mockito.reset(jwtDecoder, identityClient);
         Instant now = Instant.now();
@@ -338,7 +345,7 @@ class OnboardingPostgresTests {
                 .isInstanceOf(DataIntegrityViolationException.class);
         assertThat(jdbc.queryForObject("SELECT to_regclass('membership_roles') IS NULL", Boolean.class)).isTrue();
         assertThat(jdbc.queryForObject(
-                "SELECT count(*) FROM flyway_schema_history WHERE success = true", Integer.class)).isEqualTo(5);
+                "SELECT count(*) FROM flyway_schema_history WHERE success = true", Integer.class)).isEqualTo(7);
     }
 
     @Test

@@ -28,6 +28,11 @@ import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
+import co.edu.unicauca.community_service.repository.JoinCodeRepository;
+import co.edu.unicauca.community_service.repository.JoinRequestRepository;
+import co.edu.unicauca.community_service.repository.MembershipRepository;
+import co.edu.unicauca.community_service.repository.ResidentialComplexRepository;
+import co.edu.unicauca.community_service.repository.UnitRepository;
 import co.edu.unicauca.community_service.service.ComplexCreationTransaction;
 import co.edu.unicauca.community_service.service.ComplexListingService;
 import co.edu.unicauca.community_service.service.ComplexOnboardingService;
@@ -70,6 +75,21 @@ class JwtDecoderValidationTests {
 
 	@MockitoBean
 	private JoinCodeRotationTransaction joinCodeRotationTransaction;
+
+	@MockitoBean
+	private JoinCodeRepository joinCodeRepository;
+
+	@MockitoBean
+	private JoinRequestRepository joinRequestRepository;
+
+	@MockitoBean
+	private ResidentialComplexRepository residentialComplexRepository;
+
+	@MockitoBean
+	private UnitRepository unitRepository;
+
+	@MockitoBean
+	private MembershipRepository membershipRepository;
 
 	private static final String ISSUER = "https://issuer.test/";
 	private static final String AUDIENCE = "urbanguard-test";
