@@ -183,7 +183,8 @@ spring:
         - id: community-service-link-code
           uri: ${COMMUNITY_SERVICE_URI:http://localhost:8082}
           predicates:
-            - Path=/api/community/**
+            - Path=/api/community/conjuntos/codigo/{codigo}
+            - Method=GET
           filters:
             - AddRequestHeader=X-Gateway-Source, UrbanGuard-Gateway
             - AddResponseHeader=X-Gateway-Version, 1.0.0
