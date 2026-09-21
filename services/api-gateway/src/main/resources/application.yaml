@@ -61,7 +61,7 @@ spring:
               - X-Correlation-ID
               - X-User-Id
               - X-User-Roles
-            allow-credentials: true
+            allow-credentials: false
             max-age: 3600
 
       # ─────────────────────────────────────────────────────────
