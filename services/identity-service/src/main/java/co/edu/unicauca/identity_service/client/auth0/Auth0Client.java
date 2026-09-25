@@ -61,8 +61,14 @@ public class Auth0Client {
     /**
      * Respuesta mínima de Auth0 que le interesa al servicio. Sin
      * {@code app_metadata}: el identity service no administra rol/conjunto.
+     * {@code name} es el nombre que el usuario capturó al registrarse (se
+     * espeja desde {@code user_metadata.name} o el atributo {@code name}).
      */
-    public record Auth0User(String userId, String email) {
+    public record Auth0User(String userId, String email, String name) {
+
+        public Auth0User(String userId, String email) {
+            this(userId, email, null);
+        }
     }
 
     public Auth0Client(Auth0Properties props, ObjectMapper objectMapper, RestClient.Builder builder) {
@@ -117,6 +123,25 @@ public class Auth0Client {
         return new Auth0User(
                 (String) created.get("user_id"),
                 (String) created.getOrDefault("email", email));
+    }
+
+    /**
+     * Busca el perfil completo de un usuario por su {@code user_id} (subject).
+     * Base del espejo JIT: cuando la cuenta local no tiene nombre/email, se
+     * rellena desde aquí sin volver a pedírselos al cliente.
+     */
+    public Optional<Auth0User> findUserBySubject(String userId) {
+        Map<String, Object> user = execute(() -> managementClient.get()
+                .uri(builder -> builder.scheme("https").host(props.domain())
+                        .path("/api/v2/users/{id}")
+                        .queryParam("fields", "user_id,email,user_metadata")
+                        .build(userId))
+                .header(HttpHeaders.AUTHORIZATION, bearer())
+                .exchange((req, res) -> parse(res, OBJECT)));
+        if (user.isEmpty()) {
+            return Optional.empty();
+        }
+        return Optional.of(toAuth0User(user));
     }
 
     /** Bloquea (true) o desbloquea (false) el acceso del usuario en Auth0. */
@@ -279,9 +304,24 @@ public class Auth0Client {
     }
 
     private Auth0User toAuth0User(Map<String, Object> user) {
+        String name = null;
+        Object metadata = user.get("user_metadata");
+        if (metadata instanceof Map<?, ?> map) {
+            Object metaName = map.get("name");
+            if (metaName != null) {
+                name = metaName.toString();
+            }
+        }
+        if (name == null || name.isBlank()) {
+            Object profileName = user.get("name");
+            if (profileName != null) {
+                name = profileName.toString();
+            }
+        }
         return new Auth0User(
                 (String) user.get("user_id"),
-                (String) user.getOrDefault("email", ""));
+                (String) user.getOrDefault("email", ""),
+                name);
     }
 
     private String bearer() {

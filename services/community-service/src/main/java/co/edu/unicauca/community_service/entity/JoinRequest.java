@@ -34,6 +34,12 @@ public class JoinRequest {
     @Column(nullable = false, length = 16)
     private JoinRequestStatus status;
 
+    @Column(name = "applicant_name", length = 150)
+    private String applicantName;
+
+    @Column(name = "applicant_email", length = 255)
+    private String applicantEmail;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
@@ -62,10 +68,17 @@ public class JoinRequest {
     }
 
     public JoinRequest(UUID userId, ResidentialComplex complex, Unit unit) {
+        this(userId, complex, unit, null, null);
+    }
+
+    public JoinRequest(UUID userId, ResidentialComplex complex, Unit unit,
+            String applicantName, String applicantEmail) {
         this.id = UUID.randomUUID();
         this.userId = userId;
         this.complex = complex;
         this.unit = unit;
+        this.applicantName = applicantName;
+        this.applicantEmail = applicantEmail;
         this.status = JoinRequestStatus.PENDING;
         this.createdAt = Instant.now();
     }
@@ -74,6 +87,8 @@ public class JoinRequest {
     public UUID getUserId() { return userId; }
     public ResidentialComplex getComplex() { return complex; }
     public Unit getUnit() { return unit; }
+    public String getApplicantName() { return applicantName; }
+    public String getApplicantEmail() { return applicantEmail; }
     public JoinRequestStatus getStatus() { return status; }
     public Instant getCreatedAt() { return createdAt; }
     public boolean isRoleSyncPending() { return roleSyncPending; }

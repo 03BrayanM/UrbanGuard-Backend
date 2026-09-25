@@ -224,6 +224,27 @@ lee del token, no lo persiste ni lo administra):
     api.accessToken.setCustomClaim('https://urbanguard.com/staff', true);
   }
   ```
+
+#### Nombre de usuario (`https://urbanguard.com/name`)
+- Al registrarse la app envía el nombre de dos formas (ver `Auth0Manager.signUpDirect`):
+  - `user_metadata.name`: lo usa este espejo JIT y la Action Post-Login como fallback.
+  - Parámetro root `name`: `/dbconnections/signup` fija con él el atributo `name`
+    del perfil Auth0 (si no se envía, Auth0 lo deja = email). Al hacer login, el
+    claim `name` del ID token ya lleva el nombre capturado.
+- Para usuarios creados antes de este cambio (perfil `name` = email) una **Action
+  Post-Login** copia `user_metadata.name` a un claim namespaced que la app lee con
+  prioridad sobre `name`/`nickname`:
+  ```javascript
+  const name = event.user?.user_metadata?.name;
+  if (name && String(name).trim()) {
+    api.idToken.setCustomClaim('https://urbanguard.com/name', name);
+    api.accessToken.setCustomClaim('https://urbanguard.com/name', name);
+  }
+  ```
+- Para las **solicitudes de vinculación** (community-service) el nombre se espeja
+  automáticamente en la BD local: en el JIT (`resolveAuthenticatedSubject`),
+  `Auth0Client.findUserBySubject` lee el perfil y rellena `nombres`/`email`
+  cuando están vacíos.
 - **Authority en Spring Security:** `ROLE_SUPERADMIN` (inyectada por `SecurityConfig` cuando `Claims.superadmin(jwt, claimsProperties)` es `true`). Coexiste con cualquier rol de negocio.
 - **Permisos:** acceso administrativo global a `/api/users` (crear, listar, consultar por id, desactivar).
 

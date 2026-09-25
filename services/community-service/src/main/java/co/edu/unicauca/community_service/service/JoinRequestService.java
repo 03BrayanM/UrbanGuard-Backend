@@ -28,6 +28,7 @@ import co.edu.unicauca.community_service.repository.UnitRepository;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.transaction.annotation.Transactional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -77,8 +78,9 @@ public class JoinRequestService {
     }
 
     @Transactional
-    public JoinRequest create(CreateJoinRequest input, String jwt) {
-        UUID userId = identity.currentUserId(jwt);
+    public JoinRequest create(CreateJoinRequest input, Jwt jwt) {
+        String token = jwt.getTokenValue();
+        UUID userId = identity.currentUserId(token);
         ResidentialComplex complex = complexes.findById(input.complexId())
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Conjunto no encontrado"));
         Unit unit = units.findByIdAndComplex_Id(input.unitId(), complex.getId())
@@ -87,8 +89,17 @@ public class JoinRequestService {
                 || requests.existsByUserIdAndComplex_IdAndStatus(userId, complex.getId(), JoinRequestStatus.PENDING)) {
             throw new ApiException(HttpStatus.CONFLICT, "El usuario ya tiene una vinculación o solicitud pendiente");
         }
+        // Snapshot del solicitante desde los claims del JWT validado (el front
+        // garantiza el nombre en Auth0; el claim rota al `https://urbanguard.com/name`).
+        String applicantName = jwt.getClaimAsString("https://urbanguard.com/name");
+        if (applicantName == null || applicantName.isBlank()) {
+            applicantName = jwt.getClaimAsString("name");
+        }
+        String applicantEmail = jwt.getClaimAsString("email");
+        log.info("[JOIN-REQUESTS] Llega solicitud: userId={} complexId={} unitId={} nombre={} email={}",
+                userId, complex.getId(), unit.getId(), applicantName, applicantEmail);
         try {
-            return requests.saveAndFlush(new JoinRequest(userId, complex, unit));
+            return requests.saveAndFlush(new JoinRequest(userId, complex, unit, applicantName, applicantEmail));
         } catch (DataIntegrityViolationException ex) {
             throw new ApiException(HttpStatus.CONFLICT, "La solicitud ya existe");
         }
@@ -103,8 +114,11 @@ public class JoinRequestService {
         } catch (IllegalArgumentException ex) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "Estado no soportado");
         }
-        return requests.findForAdmin(requestStatus, adminId).stream()
+        List<JoinRequestResponse> result = requests.findForAdmin(requestStatus, adminId).stream()
                 .map(this::toResponse).toList();
+        log.info("[JOIN-REQUESTS] Admin {} consultó estado={}: {} solicitud(es) recibidas",
+                adminId, requestStatus, result.size());
+        return result;
     }
 
     @Transactional
@@ -215,23 +229,32 @@ public class JoinRequestService {
     }
 
     public JoinRequestResponse toResponse(JoinRequest request) {
-        String applicantName = request.getUserId().toString();
-        String applicantEmail = "";
-        try {
-            IdentityClient.UserDetails user = identity.getUser(request.getUserId());
-            String fullName = String.join(" ",
-                    user.nombres() == null ? "" : user.nombres().trim(),
-                    user.apellidos() == null ? "" : user.apellidos().trim()).trim();
-            if (!fullName.isBlank()) {
-                applicantName = fullName;
+        // 1. Snapshot capturado al crear la solicitud (siempre disponible para las nuevas).
+        String applicantName = request.getApplicantName();
+        String applicantEmail = request.getApplicantEmail();
+        // 2. Fallback: enriquecer desde identity (cubre solicitudes previas al snapshot).
+        if (applicantName == null || applicantName.isBlank() || applicantEmail == null || applicantEmail.isBlank()) {
+            try {
+                IdentityClient.UserDetails user = identity.getUser(request.getUserId());
+                String fullName = String.join(" ",
+                        user.nombres() == null ? "" : user.nombres().trim(),
+                        user.apellidos() == null ? "" : user.apellidos().trim()).trim();
+                if ((applicantName == null || applicantName.isBlank()) && !fullName.isBlank()) {
+                    applicantName = fullName;
+                }
+                if ((applicantEmail == null || applicantEmail.isBlank())
+                        && user.email() != null && !user.email().isBlank()) {
+                    applicantEmail = user.email();
+                }
+            } catch (RuntimeException ex) {
+                log.warn("No se pudo enriquecer la solicitud {} con datos del usuario {}", request.getId(),
+                        request.getUserId());
             }
-            if (user.email() != null && !user.email().isBlank()) {
-                applicantEmail = user.email();
-            }
-        } catch (RuntimeException ex) {
-            log.warn("No se pudo enriquecer la solicitud {} con datos del usuario {}", request.getId(),
-                    request.getUserId());
         }
-        return JoinRequestResponse.from(request, applicantName, applicantEmail);
+        // 3. Último recurso: nunca mostrar el userId (UUID) como nombre.
+        if (applicantName == null || applicantName.isBlank()) {
+            applicantName = "Usuario";
+        }
+        return JoinRequestResponse.from(request, applicantName, applicantEmail == null ? "" : applicantEmail);
     }
 }
