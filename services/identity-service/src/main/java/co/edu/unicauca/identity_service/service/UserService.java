@@ -70,7 +70,15 @@ public class UserService {
         this.auth0Client = auth0Client;
     }
 
-    /** Resuelve la identidad interna exclusivamente desde un subject ya autenticado. */
+    /**
+     * Resuelve la identidad interna exclusivamente desde un subject ya autenticado.
+     *
+     * <p><strong>Espejo de perfil (§A).</strong> Auth0 es la fuente del nombre que
+     * el usuario capturó al registrarse. En el JIT se intenta (best-effort) leer el
+     * perfil de Auth0 y rellenar {@code nombres}/{@code email} locales si están
+     * vacíos; así el Home y las solicitudes de vinculación muestran datos reales.
+     * Si Auth0 falla, el JIT sigue adelante sin romper el flujo.
+     */
     public UUID resolveAuthenticatedSubject(String auth0Subject) {
         if (auth0Subject == null || auth0Subject.isBlank()) {
             throw new InvalidAuthenticatedSubjectException();
@@ -78,11 +86,20 @@ public class UserService {
 
         Optional<Usuario> existing = repository.findByAuth0Subject(auth0Subject);
         if (existing.isPresent()) {
-            return activePublicId(existing.get());
+            Usuario user = existing.get();
+            if (!user.isActivo()) {
+                throw new AccessDeniedException("Cuenta de usuario inactiva");
+            }
+            if (mirrorProfileIfMissing(user)) {
+                repository.saveAndFlush(user);
+            }
+            return user.getPublicId();
         }
 
         try {
-            return repository.saveAndFlush(Usuario.ofAuthenticatedSubject(auth0Subject)).getPublicId();
+            Usuario user = Usuario.ofAuthenticatedSubject(auth0Subject);
+            mirrorProfileIfMissing(user);
+            return repository.saveAndFlush(user).getPublicId();
         } catch (DataIntegrityViolationException exception) {
             if (!isAuth0SubjectUniqueConflict(exception)) {
                 throw exception;
@@ -91,6 +108,39 @@ public class UserService {
                     .map(this::activePublicId)
                     .orElseThrow(() -> exception);
         }
+    }
+
+    /**
+     * Rellena {@code nombres}/{@code email} desde el perfil de Auth0 cuando la
+     * cuenta local aún no los tiene. Returns true si cambió algún campo (el
+     * llamador decide persistir). Best-effort: si Auth0 no responde, no falla.
+     */
+    private boolean mirrorProfileIfMissing(Usuario user) {
+        if (user.getNombres() != null || user.getEmail() != null) {
+            return false;
+        }
+        try {
+            var changed = new boolean[] { false };
+            auth0Client.findUserBySubject(user.getAuth0Subject()).ifPresent(fromAuth0 -> {
+                if (user.getNombres() == null && notBlank(fromAuth0.name())) {
+                    user.setNombres(fromAuth0.name());
+                    changed[0] = true;
+                }
+                if (user.getEmail() == null && notBlank(fromAuth0.email())) {
+                    user.setEmail(fromAuth0.email());
+                    changed[0] = true;
+                }
+            });
+            return changed[0];
+        } catch (RuntimeException exception) {
+            log.warn("No se pudo espejar el perfil de Auth0 para subject={}: {}", user.getAuth0Subject(),
+                    exception.getMessage());
+            return false;
+        }
+    }
+
+    private static boolean notBlank(String value) {
+        return value != null && !value.isBlank();
     }
 
     private UUID activePublicId(Usuario user) {
@@ -247,7 +297,15 @@ public class UserService {
     public UserResponse getByPublicId(UUID publicId) {
         return repository.findByPublicId(publicId)
                 .filter(Usuario::isActivo)
-                .map(UserMapper::toResponse)
+                .map(user -> {
+                    // Auto-curado best-effort: si la cuenta local no tiene nombre/email
+                    // (p. ej. cuentas autoregistradas antes del espejo), se rellena desde
+                    // Auth0 para que las solicitudes de vinculación muestren datos reales.
+                    if (mirrorProfileIfMissing(user)) {
+                        repository.saveAndFlush(user);
+                    }
+                    return UserMapper.toResponse(user);
+                })
                 .orElseThrow(() -> new ResourceNotFoundException("Usuario no encontrado"));
     }
 

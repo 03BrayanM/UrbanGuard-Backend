@@ -153,4 +153,75 @@ class JoinRequestServiceTest {
                 .isInstanceOf(ApiException.class)
                 .satisfies(ex -> assertThat(((ApiException) ex).getStatus()).isEqualTo(HttpStatus.FORBIDDEN));
     }
+
+    @Test
+    void toResponseUsaSnapshotCuandoExiste() {
+        ResidentialComplex complex = new ResidentialComplex(
+                UUID.randomUUID(), "Conjunto Test", "Calle 1", "Popayán", 10, "org_test123");
+        Unit unit = new Unit(complex, "101");
+        JoinRequest request = new JoinRequest(APPLICANT_ID, complex, unit, "María López", "maria@example.com");
+
+        var response = service.toResponse(request);
+
+        assertThat(response.applicantName()).isEqualTo("María López");
+        assertThat(response.applicantEmail()).isEqualTo("maria@example.com");
+        verify(identity, never()).getUser(any());
+    }
+
+    @Test
+    void toResponseEnriqueceDesdeIdentityCuandoNoHaySnapshot() {
+        ResidentialComplex complex = new ResidentialComplex(
+                UUID.randomUUID(), "Conjunto Test", "Calle 1", "Popayán", 10, "org_test123");
+        Unit unit = new Unit(complex, "101");
+        JoinRequest request = new JoinRequest(APPLICANT_ID, complex, unit);
+        when(identity.getUser(APPLICANT_ID)).thenReturn(
+                new IdentityClient.UserDetails(AUTH0_SUB, "test@example.com", "Juan", "Pérez", "300", true, null, null));
+
+        var response = service.toResponse(request);
+
+        assertThat(response.applicantName()).isEqualTo("Juan Pérez");
+        assertThat(response.applicantEmail()).isEqualTo("test@example.com");
+    }
+
+    @Test
+    void toResponseNuncaDevuelveUuidComoNombre() {
+        ResidentialComplex complex = new ResidentialComplex(
+                UUID.randomUUID(), "Conjunto Test", "Calle 1", "Popayán", 10, "org_test123");
+        Unit unit = new Unit(complex, "101");
+        JoinRequest request = new JoinRequest(APPLICANT_ID, complex, unit);
+        when(identity.getUser(APPLICANT_ID)).thenThrow(
+                new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "Servicio de identidad no disponible"));
+
+        var response = service.toResponse(request);
+
+        assertThat(response.applicantName()).isEqualTo("Usuario");
+        assertThat(response.applicantEmail()).isEqualTo("");
+    }
+
+    @Test
+    void createCapturaNombreYEmailDeLosClaimsDelJwt() {
+        ResidentialComplex complex = new ResidentialComplex(
+                UUID.randomUUID(), "Conjunto Test", "Calle 1", "Popayán", 10, "org_test123");
+        Unit unit = new Unit(complex, "101");
+        org.springframework.security.oauth2.jwt.Jwt jwt = org.springframework.security.oauth2.jwt.Jwt
+                .withTokenValue("token")
+                .header("alg", "none")
+                .claim("https://urbanguard.com/name", "Ana Lucía")
+                .claim("email", "ana@example.com")
+                .build();
+
+        when(identity.currentUserId("token")).thenReturn(APPLICANT_ID);
+        when(complexes.findById(complex.getId())).thenReturn(Optional.of(complex));
+        when(units.findByIdAndComplex_Id(unit.getId(), complex.getId())).thenReturn(Optional.of(unit));
+        when(memberships.findByUserIdAndComplex_Id(APPLICANT_ID, complex.getId())).thenReturn(Optional.empty());
+        when(requests.existsByUserIdAndComplex_IdAndStatus(APPLICANT_ID, complex.getId(),
+                co.edu.unicauca.community_service.entity.JoinRequestStatus.PENDING)).thenReturn(false);
+        when(requests.saveAndFlush(any(JoinRequest.class))).thenAnswer(i -> i.getArgument(0));
+
+        JoinRequest saved = service.create(new co.edu.unicauca.community_service.dto.request.CreateJoinRequest(
+                complex.getId(), unit.getId()), jwt);
+
+        assertThat(saved.getApplicantName()).isEqualTo("Ana Lucía");
+        assertThat(saved.getApplicantEmail()).isEqualTo("ana@example.com");
+    }
 }

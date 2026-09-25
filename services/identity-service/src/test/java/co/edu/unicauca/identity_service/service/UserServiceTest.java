@@ -92,6 +92,32 @@ class UserServiceTest {
         verify(auth0Client, never()).assignUserRole(any(), any());
     }
 
+    @Test
+    void getByPublicIdCompletaPerfilDesdeAuth0SiNombreVacio() {
+        Usuario usuarioSinPerfil = Usuario.of(AUTH0_ID, null, null, null, null);
+        when(repository.findByPublicId(usuarioSinPerfil.getPublicId())).thenReturn(Optional.of(usuarioSinPerfil));
+        when(auth0Client.findUserBySubject(AUTH0_ID))
+                .thenReturn(Optional.of(new Auth0User(AUTH0_ID, EMAIL, NOMBRES)));
+
+        UserResponse response = service.getByPublicId(usuarioSinPerfil.getPublicId());
+
+        assertThat(response.nombres()).isEqualTo(NOMBRES);
+        assertThat(response.email()).isEqualTo(EMAIL);
+        verify(repository).saveAndFlush(usuarioSinPerfil);
+    }
+
+    @Test
+    void getByPublicIdNoLlamaAuth0SiPerfilLocalCompleto() {
+        Usuario completo = usuarioActivo();
+        when(repository.findByPublicId(completo.getPublicId())).thenReturn(Optional.of(completo));
+
+        UserResponse response = service.getByPublicId(completo.getPublicId());
+
+        assertThat(response.nombres()).isEqualTo(NOMBRES);
+        verify(auth0Client, never()).findUserBySubject(any());
+        verify(repository, never()).saveAndFlush(any());
+    }
+
     @Nested
     @DisplayName("JIT por subject autenticado")
     class Jit {
@@ -106,8 +132,9 @@ class UserServiceTest {
         }
 
         @Test
-        void usuarioNuevoNoRequiereEmailNiAuth0() {
+        void usuarioNuevoSinPerfilEnAuth0SeCreaSinEmailNiNombre() {
             when(repository.findByAuth0Subject(AUTH0_ID)).thenReturn(Optional.empty());
+            when(auth0Client.findUserBySubject(AUTH0_ID)).thenReturn(Optional.empty());
 
             UUID id = service.resolveAuthenticatedSubject(AUTH0_ID);
 
@@ -117,8 +144,39 @@ class UserServiceTest {
             verify(repository).saveAndFlush(saved.capture());
             assertThat(saved.getValue().getAuth0Subject()).isEqualTo(AUTH0_ID);
             assertThat(saved.getValue().getEmail()).isNull();
+            assertThat(saved.getValue().getNombres()).isNull();
             verify(auth0Client, never()).findUserByEmail(any());
             verify(auth0Client, never()).createUser(any());
+        }
+
+        @Test
+        void usuarioNuevoEspejaNombreYEmailDeAuth0() {
+            when(repository.findByAuth0Subject(AUTH0_ID)).thenReturn(Optional.empty());
+            when(auth0Client.findUserBySubject(AUTH0_ID))
+                    .thenReturn(Optional.of(new Auth0User(AUTH0_ID, EMAIL, NOMBRES)));
+
+            UUID id = service.resolveAuthenticatedSubject(AUTH0_ID);
+
+            assertThat(id).isNotNull();
+            org.mockito.ArgumentCaptor<Usuario> saved = org.mockito.ArgumentCaptor.forClass(Usuario.class);
+            verify(repository).saveAndFlush(saved.capture());
+            assertThat(saved.getValue().getEmail()).isEqualTo(EMAIL);
+            assertThat(saved.getValue().getNombres()).isEqualTo(NOMBRES);
+        }
+
+        @Test
+        void jitExistenteSinNombreSeCompletaDesdeAuth0() {
+            Usuario jitUser = Usuario.ofAuthenticatedSubject(AUTH0_ID);
+            when(repository.findByAuth0Subject(AUTH0_ID)).thenReturn(Optional.of(jitUser));
+            when(auth0Client.findUserBySubject(AUTH0_ID))
+                    .thenReturn(Optional.of(new Auth0User(AUTH0_ID, EMAIL, NOMBRES)));
+
+            UUID id = service.resolveAuthenticatedSubject(AUTH0_ID);
+
+            assertThat(id).isEqualTo(jitUser.getPublicId());
+            assertThat(jitUser.getNombres()).isEqualTo(NOMBRES);
+            assertThat(jitUser.getEmail()).isEqualTo(EMAIL);
+            verify(repository).saveAndFlush(jitUser);
         }
 
         @Test
