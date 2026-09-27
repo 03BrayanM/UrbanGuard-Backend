@@ -365,6 +365,66 @@ class UserServiceTest {
             UserResponse r = service.provision(request());
 
             assertThat(r.userId()).isEqualTo(AUTH0_ID);
+            assertThat(r.publicId()).isNotNull();
+        }
+    }
+
+    @Nested
+    @DisplayName("Staff (vigilante, createStaffUser)")
+    class Staff {
+
+        @Test
+        @DisplayName("reenvío: email existente no toca Auth0 ni fija contraseña")
+        void reenvioDevuelveExistenteSinTocarAuth0() {
+            Usuario existente = usuarioActivo();
+            when(repository.findByEmailIgnoreCase(EMAIL)).thenReturn(Optional.of(existente));
+
+            UserResponse r = service.createStaffUser(request());
+
+            assertThat(r.userId()).isEqualTo(AUTH0_ID);
+            assertThat(r.publicId()).isEqualTo(existente.getPublicId());
+            assertThat(r.created()).isFalse();
+            verify(auth0Client, never()).findUserByEmail(any());
+            verify(auth0Client, never()).createUser(any(), any(), any());
+        }
+
+        @Test
+        @DisplayName("crea en Auth0 con name=\"nombres apellidos\" y password=telefono")
+        void creaConNombreCompletoYPasswordExplicitos() {
+            when(repository.findByEmailIgnoreCase(EMAIL)).thenReturn(Optional.empty());
+            when(auth0Client.findUserByEmail(EMAIL)).thenReturn(Optional.empty());
+            when(auth0Client.createUser(EMAIL, NOMBRES + " " + APELLIDOS, TELEFONO)).thenReturn(auth0User());
+            when(repository.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
+
+            UserResponse r = service.createStaffUser(request());
+
+            assertThat(r.userId()).isEqualTo(AUTH0_ID);
+            assertThat(r.publicId()).isNotNull();
+            assertThat(r.created()).isTrue();
+            assertThat(r.nombres()).isEqualTo(NOMBRES);
+            verify(auth0Client).createUser(EMAIL, NOMBRES + " " + APELLIDOS, TELEFONO);
+        }
+
+        @Test
+        @DisplayName("apellidos vacíos → name solo con nombres")
+        void creaConNombreSinApellidos() {
+            when(repository.findByEmailIgnoreCase(EMAIL)).thenReturn(Optional.empty());
+            when(auth0Client.findUserByEmail(EMAIL)).thenReturn(Optional.empty());
+            when(auth0Client.createUser(EMAIL, NOMBRES, TELEFONO)).thenReturn(auth0User());
+            when(repository.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
+
+            service.createStaffUser(new CreateUserRequest(EMAIL, NOMBRES, "   ", TELEFONO));
+
+            verify(auth0Client).createUser(EMAIL, NOMBRES, TELEFONO);
+        }
+
+        @Test
+        @DisplayName("telefono vacío → IllegalArgumentException")
+        void rechazaTelefonoVacio() {
+            assertThatThrownBy(() -> service.createStaffUser(
+                    new CreateUserRequest(EMAIL, NOMBRES, APELLIDOS, "  ")))
+                    .isInstanceOf(IllegalArgumentException.class);
+            verify(auth0Client, never()).createUser(any(), any(), any());
         }
     }
 

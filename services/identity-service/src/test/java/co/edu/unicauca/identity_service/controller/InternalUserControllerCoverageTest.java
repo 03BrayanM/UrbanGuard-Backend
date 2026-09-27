@@ -24,8 +24,8 @@ class InternalUserControllerCoverageTest {
                 userService, new InternalAuthProperties("secret"));
         UUID id = UUID.randomUUID();
         UserResponse response = new UserResponse(
-                "auth0|user", "user@example.com", "Nombre", "Apellido", "123", true,
-                Instant.now(), Instant.now());
+                UUID.randomUUID(), "auth0|user", "user@example.com", "Nombre", "Apellido", "123", true,
+                Instant.now(), Instant.now(), null);
         when(userService.getByPublicId(id)).thenReturn(response);
 
         assertThat(controller.getByPublicId(id, "secret")).isSameAs(response);

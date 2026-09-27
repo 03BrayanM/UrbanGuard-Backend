@@ -62,10 +62,28 @@ class IdentityClientTests {
             byte[] bytes = BODY.get().getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().set("Content-Type", "application/json");
             try {
+                int length = STATUS.get() == 204 ? -1 : bytes.length;
+                exchange.sendResponseHeaders(STATUS.get(), length);
+                if (length > 0) {
+                    exchange.getResponseBody().write(bytes);
+                }
+            } catch (IOException ignored) {
+                // El cliente puede cerrar la conexión al agotar el timeout.
+            } finally {
+                exchange.close();
+            }
+        });
+        server.createContext("/api/users/staff", exchange -> {
+            AUTHORIZATION.set(exchange.getRequestHeaders().getFirst("Authorization"));
+            INTERNAL_KEY.set(exchange.getRequestHeaders().getFirst("X-Internal-Key"));
+            REQUEST_METHOD.set(exchange.getRequestMethod());
+            REQUEST_BODY.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            byte[] bytes = BODY.get().getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            try {
                 exchange.sendResponseHeaders(STATUS.get(), bytes.length);
                 exchange.getResponseBody().write(bytes);
             } catch (IOException ignored) {
-                // El cliente puede cerrar la conexión al agotar el timeout.
             } finally {
                 exchange.close();
             }
@@ -156,6 +174,33 @@ class IdentityClientTests {
                 .deleteAuth0Organization("org_1", "token"))
                 .isInstanceOfSatisfying(ApiException.class,
                         error -> assertThat(error.getStatus().value()).isEqualTo(502));
+    }
+
+    @Test
+    void createStaffUserForwardsInternalKeyAndParsesPublicId() {
+        UUID publicId = UUID.randomUUID();
+        reply(201, "{\"publicId\":\"" + publicId
+                + "\",\"userId\":\"auth0|g1\",\"email\":\"g@example.com\",\"nombres\":\"Carlos\","
+                + "\"apellidos\":\"Pérez\",\"telefono\":\"300\",\"activo\":true,\"created\":true}");
+
+        IdentityClient.StaffUser staff = client(Duration.ofSeconds(3), "secret")
+                .createStaffUser("g@example.com", "Carlos", "Pérez", "300");
+
+        assertThat(staff.publicId()).isEqualTo(publicId);
+        assertThat(staff.userId()).isEqualTo("auth0|g1");
+        assertThat(staff.created()).isTrue();
+        assertThat(INTERNAL_KEY.get()).isEqualTo("secret");
+        assertThat(REQUEST_METHOD.get()).isEqualTo("POST");
+        assertThat(REQUEST_BODY.get()).contains("\"email\":\"g@example.com\"");
+    }
+
+    @Test
+    void addOrganizationMemberIncludesRolWhenProvided() {
+        reply(204, "");
+        // HttpServer with empty body and 204 — need a context that accepts members path
+        client(Duration.ofSeconds(3), "secret").addOrganizationMember("org_1", "auth0|g1", "GUARD");
+        assertThat(REQUEST_BODY.get()).contains("\"userId\":\"auth0|g1\"").contains("\"rol\":\"GUARD\"");
+        assertThat(INTERNAL_KEY.get()).isEqualTo("secret");
     }
 
     private static void reply(int status, String body) {

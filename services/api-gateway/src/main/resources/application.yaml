@@ -147,6 +147,30 @@ spring:
                   factor: 2
                   basedOnPreviousValue: true
 
+        # ───────────────────────────────────────────────────────
+        # COMMUNITY SERVICE — alta de vigilante (HU-009)
+        # ───────────────────────────────────────────────────────
+        - id: community-service-guards
+          uri: ${COMMUNITY_SERVICE_URI:http://localhost:8082}
+          predicates:
+            - Path=/api/complexes/{complexId}/guards
+            - Method=POST
+          filters:
+            - AddRequestHeader=X-Gateway-Source, UrbanGuard-Gateway
+            - AddResponseHeader=X-Gateway-Version, 1.0.0
+
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: 10
+                redis-rate-limiter.burstCapacity: 20
+                redis-rate-limiter.requestedTokens: 1
+                key-resolver: "#{@userKeyResolver}"
+
+            - name: CircuitBreaker
+              args:
+                name: communityServiceCB
+                fallbackUri: forward:/fallback/community
+
         # Listado autenticado de conjuntos del usuario (ruta exacta, solo GET)
         - id: community-service-complex-listing
           uri: ${COMMUNITY_SERVICE_URI:http://localhost:8082}

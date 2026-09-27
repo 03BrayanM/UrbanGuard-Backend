@@ -123,6 +123,43 @@ class Auth0OrganizationServiceCoverageTest {
     }
 
     @Test
+    void agregaMiembroYAsignaRolGuard() {
+        when(auth0Client.isOrganizationMember("org_1", "auth0|usuario")).thenReturn(false);
+
+        service.addMember("org_1", "auth0|usuario", "GUARD");
+
+        verify(auth0Client).addOrganizationMember("org_1", "auth0|usuario");
+        verify(auth0Client).assignOrganizationRole("org_1", "auth0|usuario", "rol_guard");
+    }
+
+    @Test
+    void agregaMiembroYAsignaRolAdmin() {
+        when(auth0Client.isOrganizationMember("org_1", "auth0|usuario")).thenReturn(false);
+
+        service.addMember("org_1", "auth0|usuario", "ADMIN");
+
+        verify(auth0Client).assignOrganizationRole("org_1", "auth0|usuario", "rol_admin");
+    }
+
+    @Test
+    void rechazaRolDeOrganizacionInvalido() {
+        assertThatThrownBy(() -> service.addMember("org_1", "auth0|usuario", "USER"))
+                .isInstanceOf(IllegalArgumentException.class);
+        verifyNoInteractions(auth0Client);
+    }
+
+    @Test
+    void omiteElRolGuardSiNoEstaConfigurado() {
+        props = properties("rol_admin", "rol_resident", null);
+        service = new Auth0OrganizationService(auth0Client, props);
+        when(auth0Client.isOrganizationMember("org_1", "auth0|usuario")).thenReturn(true);
+
+        service.addMember("org_1", "auth0|usuario", "GUARD");
+
+        verify(auth0Client, never()).assignOrganizationRole("org_1", "auth0|usuario", null);
+    }
+
+    @Test
     void compensaSiElRolAdminNoEstaConfigurado() {
         props = properties(null, "rol_resident", "rol_guard");
         service = new Auth0OrganizationService(auth0Client, props);

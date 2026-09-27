@@ -73,13 +73,25 @@ public class Auth0OrganizationService {
         log.info("Organization {} eliminada por compensación", organizationId);
     }
 
-    /** Agrega idempotentemente un usuario a la organización del conjunto y le asigna rol si corresponde. */
+    /** Agrega idempotentemente un usuario a la organización con rol RESIDENT (compatibilidad). */
     public void addMember(String organizationId, String auth0Subject) {
+        addMember(organizationId, auth0Subject, "RESIDENT");
+    }
+
+    /**
+     * Agrega idempotentemente un usuario a la organización del conjunto y le
+     * asigna el rol de Organization indicado ({@code RESIDENT}/{@code GUARD}/{@code ADMIN}).
+     */
+    public void addMember(String organizationId, String auth0Subject, String rol) {
         if (organizationId == null || organizationId.isBlank()
                 || auth0Subject == null || auth0Subject.isBlank()) {
             throw new IllegalArgumentException("La organización y el usuario son obligatorios");
         }
-        log.info("[AUTH0-ORG] Intentando agregar miembro: auth0Subject={} a orgId={}", auth0Subject, organizationId);
+        String effectiveRole = (rol == null || rol.isBlank()) ? "RESIDENT" : rol.trim().toUpperCase();
+        // Valida el rol antes de mutar Auth0.
+        String roleId = organizationRoleId(effectiveRole);
+        log.info("[AUTH0-ORG] Intentando agregar miembro: auth0Subject={} a orgId={} con rol={}",
+                auth0Subject, organizationId, effectiveRole);
         if (!auth0Client.isOrganizationMember(organizationId, auth0Subject)) {
             try {
                 auth0Client.addOrganizationMember(organizationId, auth0Subject);
@@ -97,15 +109,27 @@ public class Auth0OrganizationService {
             log.info("[AUTH0-ORG] El usuario {} ya era miembro de la org {} (verificado previa consulta)", auth0Subject, organizationId);
         }
 
-        if (props.residentRoleId() != null && !props.residentRoleId().isBlank()) {
+        if (roleId != null && !roleId.isBlank()) {
             try {
-                log.info("[AUTH0-ORG] Asignando rol de org RESIDENT ({}) a usuario {} en org {}", props.residentRoleId(), auth0Subject, organizationId);
-                auth0Client.assignOrganizationRole(organizationId, auth0Subject, props.residentRoleId());
-                log.info("[AUTH0-ORG] Rol de org RESIDENT asignado exitosamente a {} en org {}", auth0Subject, organizationId);
+                log.info("[AUTH0-ORG] Asignando rol de org {} ({}) a usuario {} en org {}",
+                        effectiveRole, roleId, auth0Subject, organizationId);
+                auth0Client.assignOrganizationRole(organizationId, auth0Subject, roleId);
+                log.info("[AUTH0-ORG] Rol de org {} asignado exitosamente a {} en org {}",
+                        effectiveRole, auth0Subject, organizationId);
             } catch (Exception e) {
-                log.warn("[AUTH0-ORG] No se pudo asignar rol de org RESIDENT a {} en org {}: {}", auth0Subject, organizationId, e.getMessage());
+                log.warn("[AUTH0-ORG] No se pudo asignar rol de org {} a {} en org {}: {}",
+                        effectiveRole, auth0Subject, organizationId, e.getMessage());
             }
         }
+    }
+
+    private String organizationRoleId(String rol) {
+        return switch (rol) {
+            case "RESIDENT" -> props.residentRoleId();
+            case "GUARD" -> props.guardRoleId();
+            case "ADMIN" -> props.adminRoleId();
+            default -> throw new IllegalArgumentException("Rol de organización inválido: " + rol);
+        };
     }
 
     /** Crea la org; si el slug ya existe (reintento), la reutiliza. */

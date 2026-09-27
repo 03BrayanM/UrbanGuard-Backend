@@ -48,7 +48,7 @@ class Auth0OrganizationControllerCoverageIT {
                         .content(body))
                 .andExpect(status().isNoContent());
 
-        verify(service).addMember("org_1", "auth0|miembro");
+        verify(service).addMember("org_1", "auth0|miembro", null);
     }
 
     @Test

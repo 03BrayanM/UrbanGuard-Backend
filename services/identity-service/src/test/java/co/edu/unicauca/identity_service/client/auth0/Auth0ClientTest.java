@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.content;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withException;
@@ -89,6 +90,38 @@ class Auth0ClientTest {
         assertThat(user.userId()).isEqualTo("auth0|new");
         assertThat(user.email()).isEqualTo("new@example.com");
         assertThat(user.name()).isNull();
+    }
+
+    @Test
+    void creaUsuarioConNombreCompletoYPasswordExplicitos() {
+        expectToken();
+        server.expect(pathPartMatcher("/api/v2/users"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("\"name\":\"Carlos Andres Perez\"")))
+                .andExpect(content().string(org.hamcrest.Matchers.not(
+                        org.hamcrest.Matchers.containsString("\"username\""))))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("\"password\":\"3001234567\"")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("\"email\":\"guard@example.com\"")))
+                .andRespond(withSuccess(
+                        "{\"user_id\":\"auth0|guard\",\"email\":\"guard@example.com\"}", JSON));
+
+        Auth0Client.Auth0User user = client.createUser("guard@example.com", "Carlos Andres Perez", "3001234567");
+
+        assertThat(user.userId()).isEqualTo("auth0|guard");
+        assertThat(user.email()).isEqualTo("guard@example.com");
+    }
+
+    @Test
+    void recortaElNombreEnBlancoYNoLoEnvia() {
+        expectToken();
+        server.expect(pathPartMatcher("/api/v2/users"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(content().string(org.hamcrest.Matchers.not(
+                        org.hamcrest.Matchers.containsString("\"name\""))))
+                .andRespond(withSuccess(
+                        "{\"user_id\":\"auth0|guard\",\"email\":\"guard@example.com\"}", JSON));
+
+        client.createUser("guard@example.com", "   ", "3001234567");
     }
 
     @Test
