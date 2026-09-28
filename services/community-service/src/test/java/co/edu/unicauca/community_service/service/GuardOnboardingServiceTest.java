@@ -152,4 +152,54 @@ class GuardOnboardingServiceTest {
                 .isInstanceOf(ApiException.class);
         verify(identityClient, never()).deactivateUser(eq(AUTH0_SUB), eq(JWT));
     }
+
+    @Test
+    void conjuntoConOrganizacionAuth0EnBlancoRecibe502() {
+        when(identityClient.currentUserId(JWT)).thenReturn(ADMIN_ID);
+        when(complexes.findById(COMPLEX_ID)).thenReturn(Optional.of(
+                new ResidentialComplex(COMPLEX_ID, "Conjunto", "Calle 1", "Popayán", 10, "   ")));
+        when(memberships.existsByUserIdAndComplex_IdAndRole(ADMIN_ID, COMPLEX_ID, MembershipRole.ADMIN))
+                .thenReturn(true);
+
+        assertThatThrownBy(() -> service().create(COMPLEX_ID, REQUEST, JWT))
+                .isInstanceOfSatisfying(ApiException.class,
+                        ex -> assertThat(ex.getStatus()).isEqualTo(HttpStatus.BAD_GATEWAY));
+        verify(identityClient, never()).createStaffUser(any(), any(), any(), any());
+    }
+
+    @Test
+    void debeUsarLosDatosDelRequestCuandoIdentityNoDevuelveNombreNiCorreo() {
+        Membership membership = new Membership(GUARD_PUBLIC_ID, complexWithOrg(), MembershipRole.GUARD, null);
+        when(identityClient.currentUserId(JWT)).thenReturn(ADMIN_ID);
+        when(complexes.findById(COMPLEX_ID)).thenReturn(Optional.of(complexWithOrg()));
+        when(memberships.existsByUserIdAndComplex_IdAndRole(ADMIN_ID, COMPLEX_ID, MembershipRole.ADMIN))
+                .thenReturn(true);
+        when(identityClient.createStaffUser(any(), any(), any(), any())).thenReturn(
+                new IdentityClient.StaffUser(GUARD_PUBLIC_ID, AUTH0_SUB, null, null,
+                        REQUEST.apellidos(), REQUEST.telefono(), true, true));
+        when(creation.create(GUARD_PUBLIC_ID, COMPLEX_ID)).thenReturn(membership);
+
+        CreateGuardResponse response = service().create(COMPLEX_ID, REQUEST, JWT);
+
+        assertThat(response.email()).isEqualTo(REQUEST.email());
+        assertThat(response.nombres()).isEqualTo(REQUEST.nombres());
+    }
+
+    @Test
+    void laCompensacionIgnoraElFalloAlDesactivarLaCuenta() {
+        when(identityClient.currentUserId(JWT)).thenReturn(ADMIN_ID);
+        when(complexes.findById(COMPLEX_ID)).thenReturn(Optional.of(complexWithOrg()));
+        when(memberships.existsByUserIdAndComplex_IdAndRole(ADMIN_ID, COMPLEX_ID, MembershipRole.ADMIN))
+                .thenReturn(true);
+        when(identityClient.createStaffUser(any(), any(), any(), any())).thenReturn(staff(true));
+        doThrow(new ApiException(HttpStatus.CONFLICT, "El vigilante ya es personal de este conjunto"))
+                .when(creation).create(GUARD_PUBLIC_ID, COMPLEX_ID);
+        doThrow(new ApiException(HttpStatus.BAD_GATEWAY, "Auth0 no permite desactivar"))
+                .when(identityClient).deactivateUser(AUTH0_SUB, JWT);
+
+        assertThatThrownBy(() -> service().create(COMPLEX_ID, REQUEST, JWT))
+                .isInstanceOf(ApiException.class)
+                .hasMessageContaining("ya es personal");
+        verify(identityClient).deactivateUser(AUTH0_SUB, JWT);
+    }
 }

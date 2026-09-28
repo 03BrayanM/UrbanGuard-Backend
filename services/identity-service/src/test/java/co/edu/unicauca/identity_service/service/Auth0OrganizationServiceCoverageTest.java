@@ -200,6 +200,52 @@ class Auth0OrganizationServiceCoverageTest {
         verifyNoInteractions(auth0Client);
     }
 
+    @Test
+    void rechazaOrganizacionNula() {
+        assertThatThrownBy(() -> service.addMember(null, "auth0|usuario"))
+                .isInstanceOf(IllegalArgumentException.class);
+        verifyNoInteractions(auth0Client);
+    }
+
+    @Test
+    void normalizaElRolNuloAResident() {
+        when(auth0Client.isOrganizationMember("org_1", "auth0|usuario")).thenReturn(true);
+
+        service.addMember("org_1", "auth0|usuario", null);
+
+        verify(auth0Client).assignOrganizationRole("org_1", "auth0|usuario", "rol_resident");
+    }
+
+    @Test
+    void normalizaElRolEnBlancoAResident() {
+        when(auth0Client.isOrganizationMember("org_1", "auth0|usuario")).thenReturn(true);
+
+        service.addMember("org_1", "auth0|usuario", "   ");
+
+        verify(auth0Client).assignOrganizationRole("org_1", "auth0|usuario", "rol_resident");
+    }
+
+    @Test
+    void recortaYMayusculizaElRolIndicado() {
+        when(auth0Client.isOrganizationMember("org_1", "auth0|usuario")).thenReturn(true);
+
+        service.addMember("org_1", "auth0|usuario", "  guard  ");
+
+        verify(auth0Client).assignOrganizationRole("org_1", "auth0|usuario", "rol_guard");
+    }
+
+    @Test
+    void compensaSiElRolAdminEstaEnBlanco() {
+        props = properties("  ", "rol_resident", "rol_guard");
+        service = new Auth0OrganizationService(auth0Client, props);
+        when(auth0Client.createOrganization("c_org", "Conjunto")).thenReturn("org_1");
+
+        assertThatThrownBy(() -> service.createForUser("auth0|usuario", "c_org", "Conjunto"))
+                .isInstanceOf(IllegalStateException.class);
+
+        verify(auth0Client).deleteOrganization("org_1");
+    }
+
     private static Auth0Properties properties(String admin, String resident, String guard) {
         return new Auth0Properties("test.domain", "client", "secret", "aud", "conn",
                 Duration.ofSeconds(3), admin, resident, guard);

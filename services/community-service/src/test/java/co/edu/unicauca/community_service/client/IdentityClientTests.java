@@ -88,7 +88,36 @@ class IdentityClientTests {
                 exchange.close();
             }
         });
+        server.createContext("/api/users/", exchange -> {
+            AUTHORIZATION.set(exchange.getRequestHeaders().getFirst("Authorization"));
+            INTERNAL_KEY.set(exchange.getRequestHeaders().getFirst("X-Internal-Key"));
+            REQUEST_METHOD.set(exchange.getRequestMethod());
+            REQUEST_BODY.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            if (DELAY_MS.get() > 0) {
+                try {
+                    Thread.sleep(DELAY_MS.get());
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            respond(exchange);
+        });
         server.start();
+    }
+
+    private static void respond(com.sun.net.httpserver.HttpExchange exchange) {
+        byte[] bytes = BODY.get() == null ? new byte[0] : BODY.get().getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().set("Content-Type", "application/json");
+        try {
+            int length = STATUS.get() == 204 ? -1 : bytes.length;
+            exchange.sendResponseHeaders(STATUS.get(), length);
+            if (length > 0) {
+                exchange.getResponseBody().write(bytes);
+            }
+        } catch (IOException ignored) {
+        } finally {
+            exchange.close();
+        }
     }
 
     @AfterAll
@@ -203,6 +232,244 @@ class IdentityClientTests {
         assertThat(INTERNAL_KEY.get()).isEqualTo("secret");
     }
 
+    // ---- promoteRole ----
+
+    @Test
+    void promoteRoleShouldSendPutWithRoleBodyAndInternalKey() {
+        reply(204, "");
+
+        client(Duration.ofSeconds(3), "secret").promoteRole("auth0|g1", "RESIDENT");
+
+        assertThat(REQUEST_METHOD.get()).isEqualTo("PUT");
+        assertThat(REQUEST_BODY.get()).contains("\"rol\":\"RESIDENT\"");
+        assertThat(INTERNAL_KEY.get()).isEqualTo("secret");
+    }
+
+    @Test
+    void promoteRoleShouldMapRemoteStatuses() {
+        reply(401, "{}");
+        assertPromoteStatus(401);
+        reply(403, "{}");
+        assertPromoteStatus(403);
+        reply(500, "{}");
+        assertPromoteStatus(502);
+    }
+
+    @Test
+    void promoteRoleShouldMapReadTimeoutTo504() {
+        reply(204, "");
+        DELAY_MS.set(350);
+        try {
+            assertThatThrownBy(() -> client(Duration.ofMillis(100), "secret").promoteRole("auth0|g1", "RESIDENT"))
+                    .isInstanceOfSatisfying(ApiException.class,
+                            error -> assertThat(error.getStatus().value()).isEqualTo(504));
+        } finally {
+            DELAY_MS.set(0);
+        }
+    }
+
+    // ---- getUser ----
+
+    @Test
+    void getUserShouldParseUserDetailsAndSendInternalKey() {
+        reply(200, "{\"userId\":\"auth0|g1\",\"email\":\"g@example.com\",\"nombres\":\"Carlos\","
+                + "\"apellidos\":\"Pérez\",\"telefono\":\"300\",\"activo\":true}");
+
+        IdentityClient.UserDetails user = client(Duration.ofSeconds(3), "secret")
+                .getUser(UUID.randomUUID());
+
+        assertThat(user.userId()).isEqualTo("auth0|g1");
+        assertThat(user.email()).isEqualTo("g@example.com");
+        assertThat(user.nombres()).isEqualTo("Carlos");
+        assertThat(user.apellidos()).isEqualTo("Pérez");
+        assertThat(user.activo()).isTrue();
+        assertThat(INTERNAL_KEY.get()).isEqualTo("secret");
+    }
+
+    @Test
+    void getUserShouldReturn502WhenIdentityAnswersWithoutBody() {
+        reply(200, "");
+
+        assertThatThrownBy(() -> client(Duration.ofSeconds(3), "secret").getUser(UUID.randomUUID()))
+                .isInstanceOfSatisfying(ApiException.class,
+                        error -> assertThat(error.getStatus().value()).isEqualTo(502));
+    }
+
+    @Test
+    void getUserShouldMapRemoteStatuses() {
+        reply(401, "{}");
+        assertGetUserStatus(401);
+        reply(403, "{}");
+        assertGetUserStatus(403);
+        reply(500, "{}");
+        assertGetUserStatus(502);
+    }
+
+    @Test
+    void getUserShouldMapReadTimeoutTo504() {
+        reply(200, "{}");
+        DELAY_MS.set(350);
+        try {
+            assertThatThrownBy(() -> client(Duration.ofMillis(100), "secret").getUser(UUID.randomUUID()))
+                    .isInstanceOfSatisfying(ApiException.class,
+                            error -> assertThat(error.getStatus().value()).isEqualTo(504));
+        } finally {
+            DELAY_MS.set(0);
+        }
+    }
+
+    // ---- deactivateUser ----
+
+    @Test
+    void deactivateUserShouldSendDeleteWithOriginalBearer() {
+        reply(204, "");
+
+        client(Duration.ofSeconds(3)).deactivateUser("auth0|g1", "original.jwt");
+
+        assertThat(REQUEST_METHOD.get()).isEqualTo("DELETE");
+        assertThat(AUTHORIZATION.get()).isEqualTo("Bearer original.jwt");
+    }
+
+    @Test
+    void deactivateUserShouldTreat404AsSuccess() {
+        reply(404, "{}");
+
+        client(Duration.ofSeconds(3)).deactivateUser("auth0|g1", "original.jwt");
+
+        assertThat(REQUEST_METHOD.get()).isEqualTo("DELETE");
+    }
+
+    @Test
+    void deactivateUserShouldMapRemoteStatuses() {
+        reply(401, "{}");
+        assertDeactivateStatus(401);
+        reply(403, "{}");
+        assertDeactivateStatus(403);
+        reply(500, "{}");
+        assertDeactivateStatus(502);
+    }
+
+    // ---- addOrganizationMember ----
+
+    @Test
+    void addOrganizationMemberShouldOmitRolWhenNotProvided() {
+        reply(204, "");
+
+        client(Duration.ofSeconds(3), "secret").addOrganizationMember("org_1", "auth0|g1");
+
+        assertThat(REQUEST_METHOD.get()).isEqualTo("POST");
+        assertThat(REQUEST_BODY.get()).contains("\"userId\":\"auth0|g1\"").doesNotContain("\"rol\"");
+    }
+
+    @Test
+    void addOrganizationMemberShouldOmitBlankRol() {
+        reply(204, "");
+
+        client(Duration.ofSeconds(3), "secret").addOrganizationMember("org_1", "auth0|g1", "   ");
+
+        assertThat(REQUEST_BODY.get()).doesNotContain("\"rol\"");
+    }
+
+    @Test
+    void addOrganizationMemberShouldMapRemoteStatuses() {
+        reply(401, "{}");
+        assertAddMemberStatus(401);
+        reply(403, "{}");
+        assertAddMemberStatus(403);
+        reply(500, "{}");
+        assertAddMemberStatus(502);
+    }
+
+    // ---- createStaffUser ----
+
+    @Test
+    void createStaffUserShouldReturn502WhenIdentityOmitsPublicId() {
+        reply(200, "{\"userId\":\"auth0|g1\"}");
+
+        assertThatThrownBy(() -> client(Duration.ofSeconds(3), "secret")
+                .createStaffUser("g@example.com", "Carlos", "Pérez", "300"))
+                .isInstanceOfSatisfying(ApiException.class,
+                        error -> assertThat(error.getStatus().value()).isEqualTo(502));
+    }
+
+    @Test
+    void createStaffUserShouldReturn502WhenIdentityOmitsUserId() {
+        reply(200, "{\"publicId\":\"" + UUID.randomUUID() + "\"}");
+
+        assertThatThrownBy(() -> client(Duration.ofSeconds(3), "secret")
+                .createStaffUser("g@example.com", "Carlos", "Pérez", "300"))
+                .isInstanceOfSatisfying(ApiException.class,
+                        error -> assertThat(error.getStatus().value()).isEqualTo(502));
+    }
+
+    @Test
+    void createStaffUserShouldMapRemoteStatuses() {
+        reply(401, "{}");
+        assertCreateStaffStatus(401);
+        reply(403, "{}");
+        assertCreateStaffStatus(403);
+        reply(500, "{}");
+        assertCreateStaffStatus(502);
+    }
+
+    // ---- connection failures ----
+
+    @Test
+    void connectionRefusedShouldMapTo503() {
+        assertThatThrownBy(() -> unreachableClient().currentUserId("token"))
+                .isInstanceOfSatisfying(ApiException.class,
+                        error -> assertThat(error.getStatus().value()).isEqualTo(503));
+    }
+
+    @Test
+    void connectionRefusedShouldMapTo503WhenPromotingRole() {
+        assertThatThrownBy(() -> unreachableClient().promoteRole("auth0|g1", "RESIDENT"))
+                .isInstanceOfSatisfying(ApiException.class,
+                        error -> assertThat(error.getStatus().value()).isEqualTo(503));
+    }
+
+    @Test
+    void connectionRefusedShouldMapTo503WhenGettingUser() {
+        assertThatThrownBy(() -> unreachableClient().getUser(UUID.randomUUID()))
+                .isInstanceOfSatisfying(ApiException.class,
+                        error -> assertThat(error.getStatus().value()).isEqualTo(503));
+    }
+
+    @Test
+    void connectionRefusedShouldMapTo503WhenDeactivatingUser() {
+        assertThatThrownBy(() -> unreachableClient().deactivateUser("auth0|g1", "token"))
+                .isInstanceOfSatisfying(ApiException.class,
+                        error -> assertThat(error.getStatus().value()).isEqualTo(503));
+    }
+
+    @Test
+    void connectionRefusedShouldMapTo503WhenAddingOrganizationMember() {
+        assertThatThrownBy(() -> unreachableClient().addOrganizationMember("org_1", "auth0|g1"))
+                .isInstanceOfSatisfying(ApiException.class,
+                        error -> assertThat(error.getStatus().value()).isEqualTo(503));
+    }
+
+    @Test
+    void connectionRefusedShouldMapTo503WhenCreatingOrganization() {
+        assertThatThrownBy(() -> unreachableClient().createAuth0Organization(UUID.randomUUID(), "Conjunto", "token"))
+                .isInstanceOfSatisfying(ApiException.class,
+                        error -> assertThat(error.getStatus().value()).isEqualTo(503));
+    }
+
+    @Test
+    void connectionRefusedShouldMapTo503WhenDeletingOrganization() {
+        assertThatThrownBy(() -> unreachableClient().deleteAuth0Organization("org_1", "token"))
+                .isInstanceOfSatisfying(ApiException.class,
+                        error -> assertThat(error.getStatus().value()).isEqualTo(503));
+    }
+
+    @Test
+    void connectionRefusedShouldMapTo503WhenCreatingStaffUser() {
+        assertThatThrownBy(() -> unreachableClient().createStaffUser("g@example.com", "C", "P", "300"))
+                .isInstanceOfSatisfying(ApiException.class,
+                        error -> assertThat(error.getStatus().value()).isEqualTo(503));
+    }
+
     private static void reply(int status, String body) {
         STATUS.set(status);
         BODY.set(body);
@@ -213,6 +480,56 @@ class IdentityClientTests {
         assertThatThrownBy(() -> client(Duration.ofSeconds(3)).currentUserId("token"))
                 .isInstanceOfSatisfying(ApiException.class,
                         error -> assertThat(error.getStatus().value()).isEqualTo(expected));
+    }
+
+    private static void assertPromoteStatus(int expected) {
+        assertThatThrownBy(() -> client(Duration.ofSeconds(3), "secret").promoteRole("auth0|g1", "RESIDENT"))
+                .isInstanceOfSatisfying(ApiException.class,
+                        error -> assertThat(error.getStatus().value()).isEqualTo(expected));
+    }
+
+    private static void assertGetUserStatus(int expected) {
+        assertThatThrownBy(() -> client(Duration.ofSeconds(3), "secret").getUser(UUID.randomUUID()))
+                .isInstanceOfSatisfying(ApiException.class,
+                        error -> assertThat(error.getStatus().value()).isEqualTo(expected));
+    }
+
+    private static void assertDeactivateStatus(int expected) {
+        assertThatThrownBy(() -> client(Duration.ofSeconds(3)).deactivateUser("auth0|g1", "token"))
+                .isInstanceOfSatisfying(ApiException.class,
+                        error -> assertThat(error.getStatus().value()).isEqualTo(expected));
+    }
+
+    private static void assertAddMemberStatus(int expected) {
+        assertThatThrownBy(() -> client(Duration.ofSeconds(3), "secret").addOrganizationMember("org_1", "auth0|g1"))
+                .isInstanceOfSatisfying(ApiException.class,
+                        error -> assertThat(error.getStatus().value()).isEqualTo(expected));
+    }
+
+    private static void assertCreateStaffStatus(int expected) {
+        assertThatThrownBy(() -> client(Duration.ofSeconds(3), "secret")
+                .createStaffUser("g@example.com", "Carlos", "Pérez", "300"))
+                .isInstanceOfSatisfying(ApiException.class,
+                        error -> assertThat(error.getStatus().value()).isEqualTo(expected));
+    }
+
+    /**
+     * Cliente apuntando a un puerto cerrado: fuerza {@code ConnectException} para
+     * ejercitar la traducción a 503 de {@code IdentityClient.mapAccess}.
+     */
+    private static IdentityClient unreachableClient() {
+        int closedPort;
+        try (java.net.ServerSocket socket = new java.net.ServerSocket(0)) {
+            closedPort = socket.getLocalPort();
+        } catch (IOException ex) {
+            throw new IllegalStateException("No se pudo reservar un puerto libre", ex);
+        }
+        RestClient rest = RestClient.builder()
+                .requestFactory(new JdkClientHttpRequestFactory(
+                        HttpClient.newBuilder().connectTimeout(Duration.ofMillis(500)).build()))
+                .baseUrl("http://127.0.0.1:" + closedPort)
+                .build();
+        return new IdentityClient(rest, "secret");
     }
 
     private static IdentityClient client(Duration readTimeout) {
