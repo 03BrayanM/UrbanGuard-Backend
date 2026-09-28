@@ -246,6 +246,21 @@ class Auth0OrganizationServiceCoverageTest {
         verify(auth0Client).deleteOrganization("org_1");
     }
 
+    @Test
+    void sanitizaSaltosDeLineaParaLogSinMutarValoresDeNegocio() {
+        String orgMaliciosa = "org_1\nINFO forjado";
+        String subjectMalicioso = "auth0|usuario\r\nWARN forjado";
+        when(auth0Client.isOrganizationMember(orgMaliciosa, subjectMalicioso)).thenReturn(true);
+
+        service.addMember(orgMaliciosa, subjectMalicioso, "GUARD");
+
+        verify(auth0Client).assignOrganizationRole(orgMaliciosa, subjectMalicioso, "rol_guard");
+        assertThat(Auth0OrganizationService.sanitizeForLog(orgMaliciosa)).doesNotContain("\n", "\r");
+        assertThat(Auth0OrganizationService.sanitizeForLog(subjectMalicioso)).doesNotContain("\n", "\r");
+        assertThat(Auth0OrganizationService.sanitizeForLog("a\tb")).isEqualTo("a_b");
+        assertThat(Auth0OrganizationService.sanitizeForLog((String) null)).isEqualTo("null");
+    }
+
     private static Auth0Properties properties(String admin, String resident, String guard) {
         return new Auth0Properties("test.domain", "client", "secret", "aud", "conn",
                 Duration.ofSeconds(3), admin, resident, guard);
