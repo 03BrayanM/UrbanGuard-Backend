@@ -53,7 +53,7 @@ public class SecurityConfig {
                         .requestMatchers("/actuator/health", "/actuator/health/**",
                                 "/actuator/info", "/actuator/metrics", "/actuator/metrics/**",
                                 "/actuator/prometheus", "/actuator/prometheus/**", "/error",
-                                "/api/users/*/rol", "/api/users/internal/**",
+                                "/api/users/*/rol", "/api/users/internal/**", "/api/users/staff",
                                 "/api/auth0/organizations/*/members")
                         .permitAll()
                         .anyRequest().authenticated())

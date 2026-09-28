@@ -67,10 +67,11 @@ public class Auth0OrganizationController {
             @RequestBody AddOrganizationMemberRequest request,
             @RequestHeader(value = "X-Internal-Key", required = false) String internalKey) {
         requireInternalKey(internalKey);
-        service.addMember(organizationId, request.userId());
+        service.addMember(organizationId, request.userId(), request.rol());
     }
 
-    private record AddOrganizationMemberRequest(String userId) {
+    /** {@code rol} opcional: si falta, identity asigna RESIDENT (compatibilidad). */
+    private record AddOrganizationMemberRequest(String userId, String rol) {
     }
 
     private void requireInternalKey(String internalKey) {

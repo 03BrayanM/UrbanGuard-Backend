@@ -49,6 +49,7 @@ class ApiGatewayApplicationTests {
     private static final String ISSUER = "https://issuer.urbanguard.test/";
     private static final String AUDIENCE = "https://urbanguard.test/api";
     private static final String JOIN_CODES_PATH = "/api/complexes/8f08b636-b69b-40f9-8252-340049437e15/join-codes";
+    private static final String GUARDS_PATH = "/api/complexes/8f08b636-b69b-40f9-8252-340049437e15/guards";
     private static final RSAKey SIGNING_KEY = generateKey();
     private static final RSAKey OTHER_KEY = generateKey();
     private static final AtomicInteger communityCalls = new AtomicInteger();
@@ -124,6 +125,26 @@ class ApiGatewayApplicationTests {
         assertThat(communityCalls.get()).isEqualTo(communityBefore + 1);
         assertThat(identityCalls.get()).isEqualTo(identityBefore);
         assertThat(lastCommunityForwarded.get()).isEqualTo(new ForwardedRequest("POST", JOIN_CODES_PATH, bearer));
+    }
+
+    @Test
+    void guardsPostPreservesExactPathAndOriginalBearer() {
+        String bearer = "Bearer " + token(ISSUER, AUDIENCE, SIGNING_KEY, Instant.now().plusSeconds(300));
+        int communityBefore = communityCalls.get();
+        int identityBefore = identityCalls.get();
+        webTestClient.post().uri(GUARDS_PATH).header("Authorization", bearer)
+                .bodyValue("{}").exchange().expectStatus().isNoContent();
+        assertThat(communityCalls.get()).isEqualTo(communityBefore + 1);
+        assertThat(identityCalls.get()).isEqualTo(identityBefore);
+        assertThat(lastCommunityForwarded.get()).isEqualTo(new ForwardedRequest("POST", GUARDS_PATH, bearer));
+    }
+
+    @Test
+    void guardsPostWithoutBearerIsRejectedBeforeRouting() {
+        int communityBefore = communityCalls.get();
+        webTestClient.post().uri(GUARDS_PATH).bodyValue("{}")
+                .exchange().expectStatus().isUnauthorized();
+        assertThat(communityCalls.get()).isEqualTo(communityBefore);
     }
 
     @Test

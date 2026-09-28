@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.content;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withException;
@@ -89,6 +90,38 @@ class Auth0ClientTest {
         assertThat(user.userId()).isEqualTo("auth0|new");
         assertThat(user.email()).isEqualTo("new@example.com");
         assertThat(user.name()).isNull();
+    }
+
+    @Test
+    void creaUsuarioConNombreCompletoYPasswordExplicitos() {
+        expectToken();
+        server.expect(pathPartMatcher("/api/v2/users"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("\"name\":\"Carlos Andres Perez\"")))
+                .andExpect(content().string(org.hamcrest.Matchers.not(
+                        org.hamcrest.Matchers.containsString("\"username\""))))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("\"password\":\"3001234567\"")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("\"email\":\"guard@example.com\"")))
+                .andRespond(withSuccess(
+                        "{\"user_id\":\"auth0|guard\",\"email\":\"guard@example.com\"}", JSON));
+
+        Auth0Client.Auth0User user = client.createUser("guard@example.com", "Carlos Andres Perez", "3001234567");
+
+        assertThat(user.userId()).isEqualTo("auth0|guard");
+        assertThat(user.email()).isEqualTo("guard@example.com");
+    }
+
+    @Test
+    void recortaElNombreEnBlancoYNoLoEnvia() {
+        expectToken();
+        server.expect(pathPartMatcher("/api/v2/users"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(content().string(org.hamcrest.Matchers.not(
+                        org.hamcrest.Matchers.containsString("\"name\""))))
+                .andRespond(withSuccess(
+                        "{\"user_id\":\"auth0|guard\",\"email\":\"guard@example.com\"}", JSON));
+
+        client.createUser("guard@example.com", "   ", "3001234567");
     }
 
     @Test
@@ -305,6 +338,121 @@ class Auth0ClientTest {
                     assertThat(exception.getStatus()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
                     assertThat(exception.getCode()).isEqualTo("AUTH0_UNAVAILABLE");
                     assertThat(exception.getCause()).isNotNull();
+                });
+    }
+
+    @Test
+    void generaPasswordTemporalCuandoElIndicadoEstaEnBlanco() {
+        expectToken();
+        server.expect(pathPartMatcher("/api/v2/users"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(content().string(org.hamcrest.Matchers.not(
+                        org.hamcrest.Matchers.containsString("\"name\""))))
+                .andExpect(content().string(org.hamcrest.Matchers.not(
+                        org.hamcrest.Matchers.containsString("\"password\":\"\""))))
+                .andRespond(withSuccess("{\"user_id\":\"auth0|guard\"}", JSON));
+
+        Auth0Client.Auth0User user = client.createUser("guard@example.com", null, "   ");
+
+        assertThat(user.userId()).isEqualTo("auth0|guard");
+    }
+
+    @Test
+    void rechazaIdentificadorDeOrganizacionNoTextual() {
+        expectToken();
+        expectPath(HttpMethod.POST, "/api/v2/organizations", "{\"id\":42}");
+
+        assertThatThrownBy(() -> client.createOrganization("c_org", "Conjunto"))
+                .isInstanceOf(Auth0Exception.class)
+                .satisfies(error -> assertThat(((Auth0Exception) error).getCode())
+                        .isEqualTo("MISSING_ORGANIZATION_ID"));
+    }
+
+    @Test
+    void descartaOrganizacionesCuyoIdNoSirve() {
+        expectToken();
+        expectPath(HttpMethod.GET, "/api/v2/organizations",
+                "[{\"name\":\"c_org\",\"id\":null},{\"name\":\"c_org\",\"id\":\"  \"}]");
+
+        assertThat(client.findOrganizationIdByName("c_org")).isEmpty();
+    }
+
+    @Test
+    void agotaElNumeroMaximoDePaginas() throws Exception {
+        expectToken();
+        List<Map<String, Object>> page = new ArrayList<>();
+        for (int i = 0; i < 100; i++) {
+            page.add(Map.of("name", "otra-" + i, "id", "id-" + i));
+        }
+        String body = objectMapper.writeValueAsString(page);
+        for (int p = 0; p < 10; p++) {
+            expectPage(HttpMethod.GET, p, body);
+        }
+
+        assertThat(client.findOrganizationIdByName("c_org")).isEmpty();
+    }
+
+    @Test
+    void rechazaRolConIdentificadorEnBlanco() {
+        Auth0Client noAdmin = new Auth0Client(
+                properties("   ", "rol_resident", "rol_guard"), objectMapper, RestClient.builder());
+
+        assertThatThrownBy(() -> noAdmin.assignUserRole("auth0|1", "ADMIN"))
+                .isInstanceOf(Auth0Exception.class)
+                .satisfies(error -> assertThat(((Auth0Exception) error).getCode())
+                        .isEqualTo("MISSING_ROLE_ID"));
+    }
+
+    @Test
+    void usaElNombreDelPerfilCuandoLaMetadataNoLoTrae() {
+        expectToken();
+        expectPath(HttpMethod.GET, "/api/v2/users/",
+                "{\"user_id\":\"auth0|1\",\"email\":\"user@example.com\",\"user_metadata\":{},\"name\":\"Perfil\"}");
+
+        assertThat(client.findUserBySubject("auth0|1").orElseThrow().name()).isEqualTo("Perfil");
+    }
+
+    @Test
+    void omiteElNombreCuandoNoApareceEnMetadataNiPerfil() {
+        expectToken();
+        expectPath(HttpMethod.GET, "/api/v2/users/",
+                "{\"user_id\":\"auth0|1\",\"email\":\"user@example.com\",\"user_metadata\":{}}");
+
+        assertThat(client.findUserBySubject("auth0|1").orElseThrow().name()).isNull();
+    }
+
+    @Test
+    void devuelveVacioCuandoElListadoPorEmailVieneEnBlanco() {
+        expectToken();
+        expectPath(HttpMethod.GET, "/users-by-email", "");
+
+        assertThat(client.findUserByEmail("user@example.com")).isEmpty();
+    }
+
+    @Test
+    void renuevaElTokenDeGestionCuandoYaExpiro() {
+        expectToken("{\"access_token\":\"primero\",\"expires_in\":0}");
+        expectPath(HttpMethod.GET, "/users-by-email", "[]");
+        expectToken("{\"access_token\":\"segundo\",\"expires_in\":3600}");
+        expectPath(HttpMethod.GET, "/users-by-email", "[]");
+
+        assertThat(client.findUserByEmail("one@example.com")).isEmpty();
+        assertThat(client.findUserByEmail("two@example.com")).isEmpty();
+    }
+
+    @Test
+    void conservaMensajeGenericoCuandoElErrorNoTraeMessageNiCode() {
+        expectToken();
+        expectError(HttpMethod.GET, "/users-by-email", HttpStatus.UNAUTHORIZED,
+                "{\"statusCode\":401,\"error\":\"invalid_token\"}");
+
+        assertThatThrownBy(() -> client.findUserByEmail("user@example.com"))
+                .isInstanceOf(Auth0Exception.class)
+                .satisfies(error -> {
+                    Auth0Exception exception = (Auth0Exception) error;
+                    assertThat(exception.getStatus()).isEqualTo(HttpStatus.BAD_GATEWAY);
+                    assertThat(exception.getMessage()).contains("status 401");
+                    assertThat(exception.getCode()).isNull();
                 });
     }
 

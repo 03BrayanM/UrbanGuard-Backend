@@ -17,7 +17,12 @@ public final class UserMapper {
     }
 
     public static UserResponse toResponse(Usuario u) {
+        return toResponse(u, null);
+    }
+
+    public static UserResponse toResponse(Usuario u, Boolean created) {
         return new UserResponse(
+                u.getPublicId(),
                 u.getAuth0Subject(),
                 u.getEmail(),
                 u.getNombres(),
@@ -25,6 +30,7 @@ public final class UserMapper {
                 u.getTelefono(),
                 u.isActivo(),
                 u.getCreatedAt(),
-                u.getUpdatedAt());
+                u.getUpdatedAt(),
+                created);
     }
 }

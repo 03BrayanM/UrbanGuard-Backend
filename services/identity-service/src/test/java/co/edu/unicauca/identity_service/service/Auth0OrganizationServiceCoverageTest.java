@@ -123,6 +123,43 @@ class Auth0OrganizationServiceCoverageTest {
     }
 
     @Test
+    void agregaMiembroYAsignaRolGuard() {
+        when(auth0Client.isOrganizationMember("org_1", "auth0|usuario")).thenReturn(false);
+
+        service.addMember("org_1", "auth0|usuario", "GUARD");
+
+        verify(auth0Client).addOrganizationMember("org_1", "auth0|usuario");
+        verify(auth0Client).assignOrganizationRole("org_1", "auth0|usuario", "rol_guard");
+    }
+
+    @Test
+    void agregaMiembroYAsignaRolAdmin() {
+        when(auth0Client.isOrganizationMember("org_1", "auth0|usuario")).thenReturn(false);
+
+        service.addMember("org_1", "auth0|usuario", "ADMIN");
+
+        verify(auth0Client).assignOrganizationRole("org_1", "auth0|usuario", "rol_admin");
+    }
+
+    @Test
+    void rechazaRolDeOrganizacionInvalido() {
+        assertThatThrownBy(() -> service.addMember("org_1", "auth0|usuario", "USER"))
+                .isInstanceOf(IllegalArgumentException.class);
+        verifyNoInteractions(auth0Client);
+    }
+
+    @Test
+    void omiteElRolGuardSiNoEstaConfigurado() {
+        props = properties("rol_admin", "rol_resident", null);
+        service = new Auth0OrganizationService(auth0Client, props);
+        when(auth0Client.isOrganizationMember("org_1", "auth0|usuario")).thenReturn(true);
+
+        service.addMember("org_1", "auth0|usuario", "GUARD");
+
+        verify(auth0Client, never()).assignOrganizationRole("org_1", "auth0|usuario", null);
+    }
+
+    @Test
     void compensaSiElRolAdminNoEstaConfigurado() {
         props = properties(null, "rol_resident", "rol_guard");
         service = new Auth0OrganizationService(auth0Client, props);
@@ -161,6 +198,67 @@ class Auth0OrganizationServiceCoverageTest {
                 .isInstanceOf(InvalidAuthenticatedSubjectException.class);
 
         verifyNoInteractions(auth0Client);
+    }
+
+    @Test
+    void rechazaOrganizacionNula() {
+        assertThatThrownBy(() -> service.addMember(null, "auth0|usuario"))
+                .isInstanceOf(IllegalArgumentException.class);
+        verifyNoInteractions(auth0Client);
+    }
+
+    @Test
+    void normalizaElRolNuloAResident() {
+        when(auth0Client.isOrganizationMember("org_1", "auth0|usuario")).thenReturn(true);
+
+        service.addMember("org_1", "auth0|usuario", null);
+
+        verify(auth0Client).assignOrganizationRole("org_1", "auth0|usuario", "rol_resident");
+    }
+
+    @Test
+    void normalizaElRolEnBlancoAResident() {
+        when(auth0Client.isOrganizationMember("org_1", "auth0|usuario")).thenReturn(true);
+
+        service.addMember("org_1", "auth0|usuario", "   ");
+
+        verify(auth0Client).assignOrganizationRole("org_1", "auth0|usuario", "rol_resident");
+    }
+
+    @Test
+    void recortaYMayusculizaElRolIndicado() {
+        when(auth0Client.isOrganizationMember("org_1", "auth0|usuario")).thenReturn(true);
+
+        service.addMember("org_1", "auth0|usuario", "  guard  ");
+
+        verify(auth0Client).assignOrganizationRole("org_1", "auth0|usuario", "rol_guard");
+    }
+
+    @Test
+    void compensaSiElRolAdminEstaEnBlanco() {
+        props = properties("  ", "rol_resident", "rol_guard");
+        service = new Auth0OrganizationService(auth0Client, props);
+        when(auth0Client.createOrganization("c_org", "Conjunto")).thenReturn("org_1");
+
+        assertThatThrownBy(() -> service.createForUser("auth0|usuario", "c_org", "Conjunto"))
+                .isInstanceOf(IllegalStateException.class);
+
+        verify(auth0Client).deleteOrganization("org_1");
+    }
+
+    @Test
+    void sanitizaSaltosDeLineaParaLogSinMutarValoresDeNegocio() {
+        String orgMaliciosa = "org_1\nINFO forjado";
+        String subjectMalicioso = "auth0|usuario\r\nWARN forjado";
+        when(auth0Client.isOrganizationMember(orgMaliciosa, subjectMalicioso)).thenReturn(true);
+
+        service.addMember(orgMaliciosa, subjectMalicioso, "GUARD");
+
+        verify(auth0Client).assignOrganizationRole(orgMaliciosa, subjectMalicioso, "rol_guard");
+        assertThat(Auth0OrganizationService.sanitizeForLog(orgMaliciosa)).doesNotContain("\n", "\r");
+        assertThat(Auth0OrganizationService.sanitizeForLog(subjectMalicioso)).doesNotContain("\n", "\r");
+        assertThat(Auth0OrganizationService.sanitizeForLog("a\tb")).isEqualTo("a_b");
+        assertThat(Auth0OrganizationService.sanitizeForLog((String) null)).isEqualTo("null");
     }
 
     private static Auth0Properties properties(String admin, String resident, String guard) {

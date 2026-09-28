@@ -1,6 +1,9 @@
 package co.edu.unicauca.community_service.validation;
 
+import java.util.stream.Collectors;
+
 import co.edu.unicauca.community_service.exception.ApiException;
+import jakarta.validation.ConstraintViolation;
 import jakarta.validation.Validator;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
@@ -25,8 +28,15 @@ public class StrictRequestParser {
                     .with(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
                     .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
                     .readValue(json);
-            if (result == null || !validator.validate(result).isEmpty()) {
+            if (result == null) {
                 throw new ApiException(HttpStatus.BAD_REQUEST, "Solicitud inválida");
+            }
+            var violations = validator.validate(result);
+            if (!violations.isEmpty()) {
+                String details = violations.stream()
+                        .map(this::formatViolation)
+                        .collect(Collectors.joining("; "));
+                throw new ApiException(HttpStatus.BAD_REQUEST, "Validación fallida. " + details);
             }
             return result;
         } catch (ApiException ex) {
@@ -34,5 +44,12 @@ public class StrictRequestParser {
         } catch (Exception ex) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "Cuerpo de la petición inválido");
         }
+    }
+
+    private String formatViolation(ConstraintViolation<?> violation) {
+        String path = violation.getPropertyPath() == null
+                ? ""
+                : violation.getPropertyPath().toString();
+        return path + ": " + violation.getMessage();
     }
 }

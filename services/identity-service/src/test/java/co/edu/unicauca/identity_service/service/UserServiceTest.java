@@ -3,12 +3,16 @@ package co.edu.unicauca.identity_service.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.sql.SQLException;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
@@ -19,6 +23,7 @@ import co.edu.unicauca.identity_service.dto.CreateUserRequest;
 import co.edu.unicauca.identity_service.dto.UserResponse;
 import co.edu.unicauca.identity_service.entity.Usuario;
 import co.edu.unicauca.identity_service.exception.Auth0Exception;
+import co.edu.unicauca.identity_service.exception.ExternalServiceException;
 import co.edu.unicauca.identity_service.exception.InvalidAuthenticatedSubjectException;
 import co.edu.unicauca.identity_service.exception.ResourceNotFoundException;
 import co.edu.unicauca.identity_service.repository.UserRepository;
@@ -29,6 +34,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.AccessDeniedException;
@@ -257,6 +263,112 @@ class UserServiceTest {
 
             assertThatThrownBy(() -> service.resolveAuthenticatedSubject(AUTH0_ID)).isSameAs(error);
         }
+
+        @Test
+        void shouldContinueJitWhenAuth0ProfileLookupFails() {
+            when(repository.findByAuth0Subject(AUTH0_ID)).thenReturn(Optional.empty());
+            when(auth0Client.findUserBySubject(AUTH0_ID))
+                    .thenThrow(new Auth0Exception(HttpStatus.SERVICE_UNAVAILABLE, "Auth0 no disponible", "AUTH0_UNAVAILABLE"));
+
+            UUID id = service.resolveAuthenticatedSubject(AUTH0_ID);
+
+            assertThat(id).isNotNull();
+            org.mockito.ArgumentCaptor<Usuario> saved = org.mockito.ArgumentCaptor.forClass(Usuario.class);
+            verify(repository).saveAndFlush(saved.capture());
+            assertThat(saved.getValue().getAuth0Subject()).isEqualTo(AUTH0_ID);
+            assertThat(saved.getValue().getEmail()).isNull();
+            assertThat(saved.getValue().getNombres()).isNull();
+        }
+
+        @Test
+        void shouldMirrorOnlyEmailWhenAuth0NameIsBlank() {
+            when(repository.findByAuth0Subject(AUTH0_ID)).thenReturn(Optional.empty());
+            when(auth0Client.findUserBySubject(AUTH0_ID))
+                    .thenReturn(Optional.of(new Auth0User(AUTH0_ID, EMAIL, "   ")));
+
+            service.resolveAuthenticatedSubject(AUTH0_ID);
+
+            org.mockito.ArgumentCaptor<Usuario> saved = org.mockito.ArgumentCaptor.forClass(Usuario.class);
+            verify(repository).saveAndFlush(saved.capture());
+            assertThat(saved.getValue().getEmail()).isEqualTo(EMAIL);
+            assertThat(saved.getValue().getNombres()).isNull();
+        }
+
+        @Test
+        void shouldMirrorOnlyNameWhenAuth0EmailIsBlank() {
+            when(repository.findByAuth0Subject(AUTH0_ID)).thenReturn(Optional.empty());
+            when(auth0Client.findUserBySubject(AUTH0_ID))
+                    .thenReturn(Optional.of(new Auth0User(AUTH0_ID, "  ", NOMBRES)));
+
+            service.resolveAuthenticatedSubject(AUTH0_ID);
+
+            org.mockito.ArgumentCaptor<Usuario> saved = org.mockito.ArgumentCaptor.forClass(Usuario.class);
+            verify(repository).saveAndFlush(saved.capture());
+            assertThat(saved.getValue().getNombres()).isEqualTo(NOMBRES);
+            assertThat(saved.getValue().getEmail()).isNull();
+        }
+
+        @Test
+        void shouldNotPersistWhenAuth0ProfileIsCompletelyBlank() {
+            Usuario jitUser = Usuario.ofAuthenticatedSubject(AUTH0_ID);
+            when(repository.findByAuth0Subject(AUTH0_ID)).thenReturn(Optional.of(jitUser));
+            when(auth0Client.findUserBySubject(AUTH0_ID))
+                    .thenReturn(Optional.of(new Auth0User(AUTH0_ID, "  ", "  ")));
+
+            UUID id = service.resolveAuthenticatedSubject(AUTH0_ID);
+
+            assertThat(id).isEqualTo(jitUser.getPublicId());
+            assertThat(jitUser.getEmail()).isNull();
+            assertThat(jitUser.getNombres()).isNull();
+            verify(repository, never()).saveAndFlush(any());
+        }
+
+        @Test
+        void shouldRethrowSubjectConflictWhenWinnerDisappeared() {
+            DataIntegrityViolationException error = new DataIntegrityViolationException(
+                    "subject duplicado", new ConstraintViolationException(
+                    "unique", new SQLException("duplicate", "23505"), "users_user_id_key"));
+            when(repository.findByAuth0Subject(AUTH0_ID)).thenReturn(Optional.empty(), Optional.empty());
+            when(repository.saveAndFlush(any())).thenThrow(error);
+
+            assertThatThrownBy(() -> service.resolveAuthenticatedSubject(AUTH0_ID)).isSameAs(error);
+        }
+
+        @Test
+        void shouldDetectSubjectConflictNestedInNonHibernateCause() {
+            DataIntegrityViolationException error = new DataIntegrityViolationException(
+                    "subject duplicado", new IllegalStateException("envuelto",
+                    new ConstraintViolationException(
+                            "unique", new SQLException("duplicate", "23505"), "USERS_USER_ID_KEY")));
+            Usuario winner = usuarioActivo();
+            when(repository.findByAuth0Subject(AUTH0_ID)).thenReturn(Optional.empty(), Optional.of(winner));
+            when(repository.saveAndFlush(any())).thenThrow(error);
+
+            assertThat(service.resolveAuthenticatedSubject(AUTH0_ID)).isEqualTo(winner.getPublicId());
+        }
+
+        @Test
+        void shouldMirrorEmailWhenAuth0NameIsNull() {
+            when(repository.findByAuth0Subject(AUTH0_ID)).thenReturn(Optional.empty());
+            when(auth0Client.findUserBySubject(AUTH0_ID)).thenReturn(Optional.of(auth0User()));
+
+            service.resolveAuthenticatedSubject(AUTH0_ID);
+
+            org.mockito.ArgumentCaptor<Usuario> saved = org.mockito.ArgumentCaptor.forClass(Usuario.class);
+            verify(repository).saveAndFlush(saved.capture());
+            assertThat(saved.getValue().getEmail()).isEqualTo(EMAIL);
+            assertThat(saved.getValue().getNombres()).isNull();
+        }
+
+        @Test
+        void shouldRethrowWhenConflictChainHasNoConstraintViolation() {
+            DataIntegrityViolationException error = new DataIntegrityViolationException(
+                    "otro fallo", new IllegalStateException("sin constraint declarada"));
+            when(repository.findByAuth0Subject(AUTH0_ID)).thenReturn(Optional.empty());
+            when(repository.saveAndFlush(any())).thenThrow(error);
+
+            assertThatThrownBy(() -> service.resolveAuthenticatedSubject(AUTH0_ID)).isSameAs(error);
+        }
     }
 
     @Nested
@@ -365,6 +477,306 @@ class UserServiceTest {
             UserResponse r = service.provision(request());
 
             assertThat(r.userId()).isEqualTo(AUTH0_ID);
+            assertThat(r.publicId()).isNotNull();
+        }
+
+        @Test
+        void shouldReturnExistingBySubjectWithoutRewritingProfile() {
+            Usuario yaRegistrado = usuarioActivo();
+            when(repository.findByEmailIgnoreCase(EMAIL)).thenReturn(Optional.empty());
+            when(auth0Client.findUserByEmail(EMAIL)).thenReturn(Optional.of(auth0User()));
+            when(repository.findByAuth0Subject(AUTH0_ID)).thenReturn(Optional.of(yaRegistrado));
+
+            UserResponse r = service.provision(request());
+
+            assertThat(r.publicId()).isEqualTo(yaRegistrado.getPublicId());
+            assertThat(r.nombres()).isEqualTo(NOMBRES);
+            verify(repository, never()).saveAndFlush(any());
+        }
+
+        @Test
+        void shouldReturnWinnerFoundBySubjectAfterLocalConflict() {
+            Usuario winner = Usuario.ofAuthenticatedSubject(AUTH0_ID);
+            when(repository.findByEmailIgnoreCase(EMAIL)).thenReturn(Optional.empty());
+            when(auth0Client.findUserByEmail(EMAIL)).thenReturn(Optional.empty());
+            when(auth0Client.createUser(EMAIL)).thenReturn(auth0User());
+            when(repository.findByAuth0Subject(AUTH0_ID)).thenReturn(Optional.empty(), Optional.of(winner));
+            when(repository.saveAndFlush(any()))
+                    .thenThrow(new DataIntegrityViolationException("duplicado"))
+                    .thenAnswer(inv -> inv.getArgument(0));
+
+            UserResponse r = service.provision(request());
+
+            assertThat(r.userId()).isEqualTo(AUTH0_ID);
+            assertThat(r.email()).isEqualTo(EMAIL);
+            assertThat(r.nombres()).isEqualTo(NOMBRES);
+        }
+
+        @Test
+        void shouldFailWhenEmailWinnerBelongsToAnotherSubject() {
+            Usuario otro = Usuario.of("auth0|otro", "otro@example.com", NOMBRES, APELLIDOS, TELEFONO);
+            when(repository.findByEmailIgnoreCase(EMAIL)).thenReturn(Optional.empty(), Optional.of(otro));
+            when(auth0Client.findUserByEmail(EMAIL)).thenReturn(Optional.empty());
+            when(auth0Client.createUser(EMAIL)).thenReturn(auth0User());
+            when(repository.findByAuth0Subject(AUTH0_ID)).thenReturn(Optional.empty(), Optional.empty());
+            when(repository.saveAndFlush(any())).thenThrow(new DataIntegrityViolationException("duplicado"));
+
+            assertThatThrownBy(() -> service.provision(request()))
+                    .isInstanceOf(ExternalServiceException.class)
+                    .satisfies(e -> assertThat(((ExternalServiceException) e).getStatus())
+                            .isEqualTo(HttpStatus.BAD_GATEWAY));
+        }
+
+        @Test
+        void shouldFailWhenNoWinnerExistsAfterLocalConflict() {
+            when(repository.findByEmailIgnoreCase(EMAIL)).thenReturn(Optional.empty(), Optional.empty());
+            when(auth0Client.findUserByEmail(EMAIL)).thenReturn(Optional.empty());
+            when(auth0Client.createUser(EMAIL)).thenReturn(auth0User());
+            when(repository.findByAuth0Subject(AUTH0_ID)).thenReturn(Optional.empty(), Optional.empty());
+            when(repository.saveAndFlush(any())).thenThrow(new DataIntegrityViolationException("duplicado"));
+
+            assertThatThrownBy(() -> service.provision(request()))
+                    .isInstanceOf(ExternalServiceException.class)
+                    .satisfies(e -> assertThat(((ExternalServiceException) e).getStatus())
+                            .isEqualTo(HttpStatus.BAD_GATEWAY));
+        }
+
+        @Test
+        void shouldRethrowAuth0DuplicateWhenStillNotFound() {
+            Auth0Exception duplicate = new Auth0Exception(HttpStatus.CONFLICT, "duplicado", "B0001");
+            when(repository.findByEmailIgnoreCase(EMAIL)).thenReturn(Optional.empty());
+            when(auth0Client.findUserByEmail(EMAIL)).thenReturn(Optional.empty(), Optional.empty());
+            when(auth0Client.createUser(EMAIL)).thenThrow(duplicate);
+
+            assertThatThrownBy(() -> service.provision(request())).isSameAs(duplicate);
+        }
+
+        @Test
+        void shouldRethrowNonDuplicateAuth0Failure() {
+            Auth0Exception error = new Auth0Exception(HttpStatus.BAD_GATEWAY, "fallo", "AUTH0_ERROR");
+            when(repository.findByEmailIgnoreCase(EMAIL)).thenReturn(Optional.empty());
+            when(auth0Client.findUserByEmail(EMAIL)).thenReturn(Optional.empty());
+            when(auth0Client.createUser(EMAIL)).thenThrow(error);
+
+            assertThatThrownBy(() -> service.provision(request())).isSameAs(error);
+            verify(repository, never()).saveAndFlush(any());
+        }
+
+        @Test
+        void shouldAcceptRequestWithoutEmail() {
+            when(repository.findByEmailIgnoreCase(isNull())).thenReturn(Optional.empty());
+            when(auth0Client.findUserByEmail(isNull())).thenReturn(Optional.empty());
+            when(auth0Client.createUser(isNull())).thenReturn(new Auth0User(AUTH0_ID, null));
+            when(repository.findByAuth0Subject(AUTH0_ID)).thenReturn(Optional.empty());
+
+            UserResponse r = service.provision(new CreateUserRequest(null, NOMBRES, APELLIDOS, TELEFONO));
+
+            assertThat(r.userId()).isEqualTo(AUTH0_ID);
+            assertThat(r.email()).isNull();
+            assertThat(r.nombres()).isEqualTo(NOMBRES);
+        }
+    }
+
+    @Nested
+    @DisplayName("Staff (vigilante, createStaffUser)")
+    class Staff {
+
+        @Test
+        @DisplayName("reenvío: email existente no toca Auth0 ni fija contraseña")
+        void reenvioDevuelveExistenteSinTocarAuth0() {
+            Usuario existente = usuarioActivo();
+            when(repository.findByEmailIgnoreCase(EMAIL)).thenReturn(Optional.of(existente));
+
+            UserResponse r = service.createStaffUser(request());
+
+            assertThat(r.userId()).isEqualTo(AUTH0_ID);
+            assertThat(r.publicId()).isEqualTo(existente.getPublicId());
+            assertThat(r.created()).isFalse();
+            verify(auth0Client, never()).findUserByEmail(any());
+            verify(auth0Client, never()).createUser(any(), any(), any());
+        }
+
+        @Test
+        @DisplayName("crea en Auth0 con name=\"nombres apellidos\" y password=telefono")
+        void creaConNombreCompletoYPasswordExplicitos() {
+            when(repository.findByEmailIgnoreCase(EMAIL)).thenReturn(Optional.empty());
+            when(auth0Client.findUserByEmail(EMAIL)).thenReturn(Optional.empty());
+            when(auth0Client.createUser(EMAIL, NOMBRES + " " + APELLIDOS, TELEFONO)).thenReturn(auth0User());
+            when(repository.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
+
+            UserResponse r = service.createStaffUser(request());
+
+            assertThat(r.userId()).isEqualTo(AUTH0_ID);
+            assertThat(r.publicId()).isNotNull();
+            assertThat(r.created()).isTrue();
+            assertThat(r.nombres()).isEqualTo(NOMBRES);
+            verify(auth0Client).createUser(EMAIL, NOMBRES + " " + APELLIDOS, TELEFONO);
+        }
+
+        @Test
+        @DisplayName("apellidos vacíos → name solo con nombres")
+        void creaConNombreSinApellidos() {
+            when(repository.findByEmailIgnoreCase(EMAIL)).thenReturn(Optional.empty());
+            when(auth0Client.findUserByEmail(EMAIL)).thenReturn(Optional.empty());
+            when(auth0Client.createUser(EMAIL, NOMBRES, TELEFONO)).thenReturn(auth0User());
+            when(repository.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
+
+            service.createStaffUser(new CreateUserRequest(EMAIL, NOMBRES, "   ", TELEFONO));
+
+            verify(auth0Client).createUser(EMAIL, NOMBRES, TELEFONO);
+        }
+
+        @Test
+        @DisplayName("telefono vacío → IllegalArgumentException")
+        void rechazaTelefonoVacio() {
+            assertThatThrownBy(() -> service.createStaffUser(
+                    new CreateUserRequest(EMAIL, NOMBRES, APELLIDOS, "  ")))
+                    .isInstanceOf(IllegalArgumentException.class);
+            verify(auth0Client, never()).createUser(any(), any(), any());
+        }
+
+        @Test
+        void shouldRejectNullPhone() {
+            assertThatThrownBy(() -> service.createStaffUser(
+                    new CreateUserRequest(EMAIL, NOMBRES, APELLIDOS, null)))
+                    .isInstanceOf(IllegalArgumentException.class);
+            verify(auth0Client, never()).createUser(any(), any(), any());
+        }
+
+        @Test
+        void shouldCompleteJitUserAndReportCreated() {
+            Usuario jitUser = Usuario.ofAuthenticatedSubject(AUTH0_ID);
+            when(repository.findByEmailIgnoreCase(EMAIL)).thenReturn(Optional.empty());
+            when(auth0Client.findUserByEmail(EMAIL)).thenReturn(Optional.of(auth0User()));
+            when(repository.findByAuth0Subject(AUTH0_ID)).thenReturn(Optional.of(jitUser));
+
+            UserResponse r = service.createStaffUser(request());
+
+            assertThat(r.created()).isTrue();
+            assertThat(r.email()).isEqualTo(EMAIL);
+            assertThat(r.nombres()).isEqualTo(NOMBRES);
+            assertThat(r.apellidos()).isEqualTo(APELLIDOS);
+        }
+
+        @Test
+        void shouldReturnExistingBySubjectWithoutRewritingProfile() {
+            Usuario yaRegistrado = usuarioActivo();
+            when(repository.findByEmailIgnoreCase(EMAIL)).thenReturn(Optional.empty());
+            when(auth0Client.findUserByEmail(EMAIL)).thenReturn(Optional.of(auth0User()));
+            when(repository.findByAuth0Subject(AUTH0_ID)).thenReturn(Optional.of(yaRegistrado));
+
+            UserResponse r = service.createStaffUser(request());
+
+            assertThat(r.publicId()).isEqualTo(yaRegistrado.getPublicId());
+            assertThat(r.created()).isTrue();
+            verify(repository, never()).saveAndFlush(any());
+        }
+
+        @Test
+        void shouldUseApellidosWhenNombresIsNull() {
+            when(repository.findByEmailIgnoreCase(EMAIL)).thenReturn(Optional.empty());
+            when(auth0Client.findUserByEmail(EMAIL)).thenReturn(Optional.empty());
+            when(auth0Client.createUser(EMAIL, APELLIDOS, TELEFONO)).thenReturn(auth0User());
+            when(repository.findByAuth0Subject(AUTH0_ID)).thenReturn(Optional.empty());
+
+            service.createStaffUser(new CreateUserRequest(EMAIL, null, APELLIDOS, TELEFONO));
+
+            verify(auth0Client).createUser(EMAIL, APELLIDOS, TELEFONO);
+        }
+
+        @Test
+        void shouldUseApellidosWhenNombresIsBlank() {
+            when(repository.findByEmailIgnoreCase(EMAIL)).thenReturn(Optional.empty());
+            when(auth0Client.findUserByEmail(EMAIL)).thenReturn(Optional.empty());
+            when(auth0Client.createUser(EMAIL, APELLIDOS, TELEFONO)).thenReturn(auth0User());
+            when(repository.findByAuth0Subject(AUTH0_ID)).thenReturn(Optional.empty());
+
+            service.createStaffUser(new CreateUserRequest(EMAIL, "   ", APELLIDOS, TELEFONO));
+
+            verify(auth0Client).createUser(EMAIL, APELLIDOS, TELEFONO);
+        }
+
+        @Test
+        void shouldUseNombresWhenApellidosIsNull() {
+            when(repository.findByEmailIgnoreCase(EMAIL)).thenReturn(Optional.empty());
+            when(auth0Client.findUserByEmail(EMAIL)).thenReturn(Optional.empty());
+            when(auth0Client.createUser(EMAIL, NOMBRES, TELEFONO)).thenReturn(auth0User());
+            when(repository.findByAuth0Subject(AUTH0_ID)).thenReturn(Optional.empty());
+
+            service.createStaffUser(new CreateUserRequest(EMAIL, NOMBRES, null, TELEFONO));
+
+            verify(auth0Client).createUser(EMAIL, NOMBRES, TELEFONO);
+        }
+
+        @Test
+        void shouldReturnWinnerFoundBySubjectAfterStaffConflict() {
+            Usuario winner = usuarioActivo();
+            when(repository.findByEmailIgnoreCase(EMAIL)).thenReturn(Optional.empty());
+            when(auth0Client.findUserByEmail(EMAIL)).thenReturn(Optional.empty());
+            when(auth0Client.createUser(EMAIL, NOMBRES + " " + APELLIDOS, TELEFONO)).thenReturn(auth0User());
+            when(repository.findByAuth0Subject(AUTH0_ID)).thenReturn(Optional.empty(), Optional.of(winner));
+            when(repository.saveAndFlush(any())).thenThrow(new DataIntegrityViolationException("duplicado"));
+
+            UserResponse r = service.createStaffUser(request());
+
+            assertThat(r.userId()).isEqualTo(AUTH0_ID);
+            assertThat(r.publicId()).isEqualTo(winner.getPublicId());
+            assertThat(r.created()).isFalse();
+        }
+
+        @Test
+        void shouldReturnWinnerFoundByEmailAfterStaffConflict() {
+            Usuario winner = usuarioActivo();
+            when(repository.findByEmailIgnoreCase(EMAIL)).thenReturn(Optional.empty(), Optional.of(winner));
+            when(auth0Client.findUserByEmail(EMAIL)).thenReturn(Optional.empty());
+            when(auth0Client.createUser(EMAIL, NOMBRES + " " + APELLIDOS, TELEFONO)).thenReturn(auth0User());
+            when(repository.findByAuth0Subject(AUTH0_ID)).thenReturn(Optional.empty(), Optional.empty());
+            when(repository.saveAndFlush(any())).thenThrow(new DataIntegrityViolationException("duplicado"));
+
+            UserResponse r = service.createStaffUser(request());
+
+            assertThat(r.publicId()).isEqualTo(winner.getPublicId());
+            assertThat(r.created()).isFalse();
+        }
+
+        @Test
+        void shouldRecoverFromAuth0DuplicateWhenCreatingStaff() {
+            when(repository.findByEmailIgnoreCase(EMAIL)).thenReturn(Optional.empty());
+            when(auth0Client.findUserByEmail(EMAIL)).thenReturn(Optional.empty(), Optional.of(auth0User()));
+            when(auth0Client.createUser(EMAIL, NOMBRES + " " + APELLIDOS, TELEFONO))
+                    .thenThrow(new Auth0Exception(HttpStatus.CONFLICT, "duplicado", "B0001"));
+            when(repository.findByAuth0Subject(AUTH0_ID)).thenReturn(Optional.empty());
+
+            UserResponse r = service.createStaffUser(request());
+
+            assertThat(r.userId()).isEqualTo(AUTH0_ID);
+            verify(repository).saveAndFlush(any());
+        }
+
+        @Test
+        void shouldRethrowNonDuplicateAuth0FailureWhenCreatingStaff() {
+            Auth0Exception error = new Auth0Exception(
+                    HttpStatus.SERVICE_UNAVAILABLE, "Auth0 no disponible", "AUTH0_UNAVAILABLE");
+            when(repository.findByEmailIgnoreCase(EMAIL)).thenReturn(Optional.empty());
+            when(auth0Client.findUserByEmail(EMAIL)).thenReturn(Optional.empty());
+            when(auth0Client.createUser(EMAIL, NOMBRES + " " + APELLIDOS, TELEFONO)).thenThrow(error);
+
+            assertThatThrownBy(() -> service.createStaffUser(request())).isSameAs(error);
+            verify(repository, never()).saveAndFlush(any());
+        }
+
+        @Test
+        void shouldFailWhenNoWinnerExistsAfterStaffConflict() {
+            when(repository.findByEmailIgnoreCase(EMAIL)).thenReturn(Optional.empty(), Optional.empty());
+            when(auth0Client.findUserByEmail(EMAIL)).thenReturn(Optional.empty());
+            when(auth0Client.createUser(EMAIL, NOMBRES + " " + APELLIDOS, TELEFONO)).thenReturn(auth0User());
+            when(repository.findByAuth0Subject(AUTH0_ID)).thenReturn(Optional.empty(), Optional.empty());
+            when(repository.saveAndFlush(any())).thenThrow(new DataIntegrityViolationException("duplicado"));
+
+            assertThatThrownBy(() -> service.createStaffUser(request()))
+                    .isInstanceOf(ExternalServiceException.class)
+                    .satisfies(e -> assertThat(((ExternalServiceException) e).getStatus())
+                            .isEqualTo(HttpStatus.BAD_GATEWAY));
         }
     }
 
@@ -392,6 +804,149 @@ class UserServiceTest {
 
             assertThatThrownBy(() -> service.get(AUTH0_ID))
                     .isInstanceOf(ResourceNotFoundException.class);
+        }
+
+        @Test
+        void shouldNotDeactivateInactiveUser() {
+            Usuario inactive = usuarioActivo();
+            inactive.setActivo(false);
+            when(repository.findByAuth0Subject(AUTH0_ID)).thenReturn(Optional.of(inactive));
+
+            assertThatThrownBy(() -> service.deactivate(AUTH0_ID))
+                    .isInstanceOf(ResourceNotFoundException.class);
+            verify(auth0Client, never()).setBlocked(any(), anyBoolean());
+        }
+
+        @Test
+        void shouldReportBadGatewayWhenLocalDeactivationFails() {
+            Usuario target = usuarioActivo();
+            when(repository.findByAuth0Subject(AUTH0_ID)).thenReturn(Optional.of(target));
+            when(repository.saveAndFlush(any())).thenThrow(new DataAccessResourceFailureException("db caída"));
+
+            assertThatThrownBy(() -> service.deactivate(AUTH0_ID))
+                    .isInstanceOf(ExternalServiceException.class)
+                    .satisfies(e -> assertThat(((ExternalServiceException) e).getStatus())
+                            .isEqualTo(HttpStatus.BAD_GATEWAY));
+            verify(auth0Client).setBlocked(AUTH0_ID, true);
+        }
+
+        @Test
+        void shouldNotReturnInactiveUser() {
+            Usuario inactive = usuarioActivo();
+            inactive.setActivo(false);
+            when(repository.findByAuth0Subject(AUTH0_ID)).thenReturn(Optional.of(inactive));
+
+            assertThatThrownBy(() -> service.get(AUTH0_ID))
+                    .isInstanceOf(ResourceNotFoundException.class);
+        }
+
+        @Test
+        void shouldListOnlyActiveUsers() {
+            Usuario segundo = Usuario.of("auth0|def456", "segundo@example.com", NOMBRES, APELLIDOS, TELEFONO);
+            when(repository.findAllByActivoTrue()).thenReturn(List.of(usuarioActivo(), segundo));
+
+            List<UserResponse> result = service.list();
+
+            assertThat(result).hasSize(2);
+            assertThat(result).extracting(UserResponse::userId).containsExactly(AUTH0_ID, "auth0|def456");
+            verify(repository).findAllByActivoTrue();
+        }
+
+        @Test
+        void shouldNotMirrorProfileWhenOnlyEmailIsPresent() {
+            Usuario soloEmail = Usuario.of(AUTH0_ID, EMAIL, null, null, null);
+            when(repository.findByPublicId(soloEmail.getPublicId())).thenReturn(Optional.of(soloEmail));
+
+            UserResponse r = service.getByPublicId(soloEmail.getPublicId());
+
+            assertThat(r.email()).isEqualTo(EMAIL);
+            assertThat(r.nombres()).isNull();
+            verify(auth0Client, never()).findUserBySubject(any());
+            verify(repository, never()).saveAndFlush(any());
+        }
+
+        @Test
+        void shouldIgnoreProfileMirrorFailureOnGetByPublicId() {
+            Usuario sinPerfil = Usuario.of(AUTH0_ID, null, null, null, null);
+            when(repository.findByPublicId(sinPerfil.getPublicId())).thenReturn(Optional.of(sinPerfil));
+            when(auth0Client.findUserBySubject(AUTH0_ID))
+                    .thenThrow(new Auth0Exception(HttpStatus.SERVICE_UNAVAILABLE, "boom", "AUTH0_UNAVAILABLE"));
+
+            UserResponse r = service.getByPublicId(sinPerfil.getPublicId());
+
+            assertThat(r.nombres()).isNull();
+            assertThat(r.email()).isNull();
+            verify(repository, never()).saveAndFlush(any());
+        }
+
+        @Test
+        void shouldReturnNotFoundForMissingPublicId() {
+            UUID random = UUID.randomUUID();
+            when(repository.findByPublicId(random)).thenReturn(Optional.empty());
+
+            assertThatThrownBy(() -> service.getByPublicId(random))
+                    .isInstanceOf(ResourceNotFoundException.class);
+        }
+
+        @Test
+        void shouldReturnNotFoundForInactivePublicId() {
+            Usuario inactive = usuarioActivo();
+            inactive.setActivo(false);
+            when(repository.findByPublicId(inactive.getPublicId())).thenReturn(Optional.of(inactive));
+
+            assertThatThrownBy(() -> service.getByPublicId(inactive.getPublicId()))
+                    .isInstanceOf(ResourceNotFoundException.class);
+        }
+    }
+
+    @Nested
+    @DisplayName("Promoción de rol global")
+    class PromoteRole {
+
+        @Test
+        void shouldRejectBlankUserId() {
+            assertThatThrownBy(() -> service.promoteRole("   ", "RESIDENT"))
+                    .isInstanceOf(ResourceNotFoundException.class);
+            assertThatThrownBy(() -> service.promoteRole(null, "ADMIN"))
+                    .isInstanceOf(ResourceNotFoundException.class);
+            verify(auth0Client, never()).assignUserRole(any(), any());
+        }
+
+        @Test
+        void shouldRejectNullRole() {
+            assertThatThrownBy(() -> service.promoteRole(AUTH0_ID, null))
+                    .isInstanceOf(IllegalArgumentException.class);
+            verify(auth0Client, never()).assignUserRole(any(), any());
+        }
+
+        @Test
+        void shouldRejectUnknownUser() {
+            when(repository.findByAuth0Subject(AUTH0_ID)).thenReturn(Optional.empty());
+
+            assertThatThrownBy(() -> service.promoteRole(AUTH0_ID, "RESIDENT"))
+                    .isInstanceOf(ResourceNotFoundException.class);
+            verify(auth0Client, never()).assignUserRole(any(), any());
+        }
+
+        @Test
+        void shouldRejectInactiveUser() {
+            Usuario inactive = usuarioActivo();
+            inactive.setActivo(false);
+            when(repository.findByAuth0Subject(AUTH0_ID)).thenReturn(Optional.of(inactive));
+
+            assertThatThrownBy(() -> service.promoteRole(AUTH0_ID, "GUARD"))
+                    .isInstanceOf(ResourceNotFoundException.class);
+            verify(auth0Client, never()).assignUserRole(any(), any());
+        }
+
+        @Test
+        void shouldRethrowAuth0Failure() {
+            Usuario active = usuarioActivo();
+            Auth0Exception error = new Auth0Exception(HttpStatus.BAD_GATEWAY, "boom", "AUTH0_ERROR");
+            when(repository.findByAuth0Subject(AUTH0_ID)).thenReturn(Optional.of(active));
+            doThrow(error).when(auth0Client).assignUserRole(AUTH0_ID, "ADMIN");
+
+            assertThatThrownBy(() -> service.promoteRole(AUTH0_ID, "ADMIN")).isSameAs(error);
         }
     }
 }
