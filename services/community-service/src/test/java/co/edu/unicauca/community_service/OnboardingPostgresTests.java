@@ -347,7 +347,7 @@ class OnboardingPostgresTests {
                 .isInstanceOf(DataIntegrityViolationException.class);
         assertThat(jdbc.queryForObject("SELECT to_regclass('membership_roles') IS NULL", Boolean.class)).isTrue();
         assertThat(jdbc.queryForObject(
-                "SELECT count(*) FROM flyway_schema_history WHERE success = true", Integer.class)).isEqualTo(8);
+                "SELECT count(*) FROM flyway_schema_history WHERE success = true", Integer.class)).isEqualTo(9);
     }
 
     @Test

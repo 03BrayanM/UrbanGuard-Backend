@@ -101,6 +101,8 @@ services:
       AUTH0_AUDIENCE: ${AUTH0_AUDIENCE:-https://urbanguard.com}
       JWT_AUDIENCE: ${JWT_AUDIENCE:-https://urbanguard.com}
       IDENTITY_SERVICE_BASE_URL: http://identity-service:8081
+      VISITOR_INVITATION_ZONE_ID: ${VISITOR_INVITATION_ZONE_ID:-America/Bogota}
+      VISITOR_TOKEN_ENCRYPTION_KEY_VERSION: ${VISITOR_TOKEN_ENCRYPTION_KEY_VERSION:-1}
     secrets:
       - source: community_db_password
         target: spring.datasource.password
@@ -110,6 +112,8 @@ services:
         target: app.join-code.hmac-secret
       - source: activation_fixed_code
         target: app.activation.fixed-code
+      - source: visitor_token_encryption_key
+        target: app.visitor-token.encryption-key
     depends_on:
       postgres:
         condition: service_healthy
@@ -172,3 +176,5 @@ secrets:
     file: .secrets/join_code_hmac_secret
   activation_fixed_code:
     file: .secrets/activation_fixed_code
+  visitor_token_encryption_key:
+    file: .secrets/visitor_token_encryption_key

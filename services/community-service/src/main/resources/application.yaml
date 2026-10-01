@@ -46,6 +46,11 @@ app:
     internal-key: ${INTERNAL_SHARED_SECRET:}
   join-code:
     hmac-secret: ${JOIN_CODE_HMAC_SECRET}
+  visitor-invitation:
+    zone-id: ${VISITOR_INVITATION_ZONE_ID:America/Bogota}
+  visitor-token:
+    encryption-key: ${VISITOR_TOKEN_ENCRYPTION_KEY}
+    encryption-key-version: ${VISITOR_TOKEN_ENCRYPTION_KEY_VERSION:1}
 
 server:
   port: ${SERVER_PORT:8082}
