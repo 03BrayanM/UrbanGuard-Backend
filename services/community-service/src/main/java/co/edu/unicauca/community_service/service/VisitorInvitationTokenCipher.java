@@ -105,5 +105,31 @@ public class VisitorInvitationTokenCipher {
         public byte[] iv() {
             return Arrays.copyOf(iv, iv.length);
         }
+
+        @Override
+        public boolean equals(Object other) {
+            if (this == other) {
+                return true;
+            }
+            if (!(other instanceof EncryptedToken that)) {
+                return false;
+            }
+            return keyVersion == that.keyVersion
+                    && Arrays.equals(ciphertext, that.ciphertext)
+                    && Arrays.equals(iv, that.iv);
+        }
+
+        @Override
+        public int hashCode() {
+            int result = Arrays.hashCode(ciphertext);
+            result = 31 * result + Arrays.hashCode(iv);
+            return 31 * result + Integer.hashCode(keyVersion);
+        }
+
+        @Override
+        public String toString() {
+            return "EncryptedToken[keyVersion=" + keyVersion
+                    + ", ciphertext=<redacted>, iv=<redacted>]";
+        }
     }
 }

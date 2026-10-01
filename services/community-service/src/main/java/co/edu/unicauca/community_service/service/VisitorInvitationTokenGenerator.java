@@ -3,6 +3,7 @@ package co.edu.unicauca.community_service.service;
 import java.security.SecureRandom;
 import java.util.Base64;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -12,6 +13,7 @@ public class VisitorInvitationTokenGenerator {
 
     private final SecureRandom random;
 
+    @Autowired
     public VisitorInvitationTokenGenerator() {
         this(new SecureRandom());
     }

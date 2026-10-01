@@ -74,6 +74,26 @@ class VisitorInvitationCryptoTests {
     }
 
     @Test
+    void encryptedTokenUsesArrayContentForEqualityAndRedactsSensitiveMaterial() {
+        byte[] ciphertext = {1, 2, 3};
+        byte[] iv = {4, 5, 6};
+        var token = new VisitorInvitationTokenCipher.EncryptedToken(ciphertext, iv, 1);
+        var sameContent = new VisitorInvitationTokenCipher.EncryptedToken(
+                Arrays.copyOf(ciphertext, ciphertext.length), Arrays.copyOf(iv, iv.length), 1);
+        var differentCiphertext = new VisitorInvitationTokenCipher.EncryptedToken(
+                new byte[] {1, 2, 4}, iv, 1);
+        var differentIv = new VisitorInvitationTokenCipher.EncryptedToken(
+                ciphertext, new byte[] {4, 5, 7}, 1);
+
+        assertThat(token).isEqualTo(sameContent);
+        assertThat(token.hashCode()).isEqualTo(sameContent.hashCode());
+        assertThat(token).isNotEqualTo(differentCiphertext).isNotEqualTo(differentIv);
+        assertThat(token.toString())
+                .isEqualTo("EncryptedToken[keyVersion=1, ciphertext=<redacted>, iv=<redacted>]")
+                .doesNotContain(Arrays.toString(ciphertext), Arrays.toString(iv), TOKEN);
+    }
+
+    @Test
     void rejectsMissingNonCanonicalAndNonAes256Keys() {
         for (String invalid : Arrays.asList("", "not-base64", Base64.getEncoder().encodeToString(new byte[31]),
                 Base64.getEncoder().encodeToString(new byte[33]), KEY.replace("=", ""))) {
