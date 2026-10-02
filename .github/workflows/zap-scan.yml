@@ -44,7 +44,7 @@ jobs:
 
       - name: Scan identity-service (admin)
         id: zap-identity
-        continue-on-error: true
+        continue-on-error: false
         run: |
           TOKEN=$(bash scripts/ci/get-token.sh admin)
           docker run --rm --network urbanguard-backend_default \
