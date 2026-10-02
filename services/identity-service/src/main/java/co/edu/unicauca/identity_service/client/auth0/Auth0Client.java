@@ -108,11 +108,30 @@ public class Auth0Client {
      * (rol/conjunto no se administran desde este servicio).
      */
     public Auth0User createUser(String email) {
+        return createUser(email, null, null);
+    }
+
+    /**
+     * Variante para personal del conjunto (vigilantes): nombre visible y password
+     * explícitos. Si {@code password} es nulo/blanco se genera uno temporal
+     * descartable (mismo comportamiento que {@link #createUser(String)}).
+     * El nombre va al atributo raíz {@code name}: la conexión tiene
+     * {@code requires_username=false}, así que Auth0 ignora el campo
+     * {@code username} y el email queda como identificador de inicio de sesión.
+     */
+    public Auth0User createUser(String email, String nombreCompleto, String password) {
+        String effectivePassword = (password != null && !password.isBlank())
+                ? password
+                : generateTemporaryPassword();
+
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("email", email);
-        body.put("password", generateTemporaryPassword());
+        body.put("password", effectivePassword);
         body.put("connection", props.connection());
         body.put("email_verified", true);
+        if (nombreCompleto != null && !nombreCompleto.isBlank()) {
+            body.put("name", nombreCompleto.trim());
+        }
 
         Map<String, Object> created = execute(() -> managementClient.post()
                 .uri(uri("/api/v2/users"))
@@ -331,6 +350,7 @@ public class Auth0Client {
     private String getAccessToken() {
         CachedToken cached = cachedToken;
         if (cached != null && cached.expiresAt().isAfter(Instant.now().plus(TOKEN_REFRESH_MARGIN))) {
+            log.debug("Se reusa el token de gestion cacheado");
             return cached.accessToken();
         }
         synchronized (this) {
@@ -338,6 +358,10 @@ public class Auth0Client {
             if (cached != null && cached.expiresAt().isAfter(Instant.now().plus(TOKEN_REFRESH_MARGIN))) {
                 return cached.accessToken();
             }
+            // INFO y no DEBUG a proposito: ocurre una vez por hora y es la unica
+            // prueba de que el credencial M2M sigue siendo valido. Si un fallo viene
+            // de aqui, la ausencia de esta linea significa que el token funcionaba.
+            log.info("[AUTH0] Solicitando token de gestion (client_credentials)");
             MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
             form.add("grant_type", "client_credentials");
             form.add("client_id", props.clientId());

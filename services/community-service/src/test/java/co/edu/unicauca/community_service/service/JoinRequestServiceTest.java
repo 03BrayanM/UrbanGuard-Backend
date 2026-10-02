@@ -3,15 +3,28 @@ package co.edu.unicauca.community_service.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
 import co.edu.unicauca.community_service.client.IdentityClient;
+import co.edu.unicauca.community_service.dto.request.CreateJoinRequest;
+import co.edu.unicauca.community_service.dto.response.ComplexLookupResponse;
+import co.edu.unicauca.community_service.dto.response.CommunityMeResponse;
+import co.edu.unicauca.community_service.dto.response.UnitLookupResponse;
+import co.edu.unicauca.community_service.entity.JoinCode;
 import co.edu.unicauca.community_service.entity.JoinRequest;
+import co.edu.unicauca.community_service.entity.JoinRequestStatus;
+import co.edu.unicauca.community_service.entity.Membership;
 import co.edu.unicauca.community_service.entity.MembershipRole;
 import co.edu.unicauca.community_service.entity.ResidentialComplex;
 import co.edu.unicauca.community_service.entity.Unit;
@@ -26,7 +39,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.oauth2.jwt.Jwt;
 
 @ExtendWith(MockitoExtension.class)
 class JoinRequestServiceTest {
@@ -223,5 +238,538 @@ class JoinRequestServiceTest {
 
         assertThat(saved.getApplicantName()).isEqualTo("Ana Lucía");
         assertThat(saved.getApplicantEmail()).isEqualTo("ana@example.com");
+    }
+
+    // ---- lookup ----
+
+    @Test
+    void lookupShouldReturnComplexWithItsUnitsWhenCodeIsActiveAndHashMatches() {
+        ResidentialComplex complex = complexWithOrg("Conjunto Test", "org_test123");
+        JoinCode code = new JoinCode(complex, "hash-abc", Instant.now());
+
+        when(hasher.hash("XYZ123")).thenReturn("hash-abc");
+        when(joinCodes.findAll()).thenReturn(List.of(code));
+        when(units.findAllByComplex_IdOrderByIdentifier(complex.getId()))
+                .thenReturn(List.of(new Unit(complex, "101"), new Unit(complex, "102")));
+
+        ComplexLookupResponse response = service.lookup("  xyz123  ");
+
+        assertThat(response.id()).isEqualTo(complex.getId());
+        assertThat(response.name()).isEqualTo("Conjunto Test");
+        assertThat(response.units()).extracting(UnitLookupResponse::identifier)
+                .containsExactly("101", "102");
+        verify(hasher).hash("XYZ123");
+    }
+
+    @Test
+    void lookupShouldMatchPersistedHashIgnoringSurroundingWhitespace() {
+        ResidentialComplex complex = complexWithOrg("Conjunto Test", "org_test123");
+        JoinCode code = new JoinCode(complex, "  hash-abc  ", Instant.now());
+
+        when(hasher.hash("CODE")).thenReturn("hash-abc");
+        when(joinCodes.findAll()).thenReturn(List.of(code));
+        when(units.findAllByComplex_IdOrderByIdentifier(complex.getId())).thenReturn(List.of());
+
+        assertThat(service.lookup("code").units()).isEmpty();
+    }
+
+    @Test
+    void lookupShouldThrowNotFoundWhenThereAreNoJoinCodes() {
+        when(joinCodes.findAll()).thenReturn(List.of());
+
+        assertThatThrownBy(() -> service.lookup("ANY"))
+                .isInstanceOf(ApiException.class)
+                .hasMessageContaining("Código de conjunto inválido")
+                .satisfies(ex -> assertThat(((ApiException) ex).getStatus()).isEqualTo(HttpStatus.NOT_FOUND));
+        verify(units, never()).findAllByComplex_IdOrderByIdentifier(any());
+    }
+
+    @Test
+    void lookupShouldThrowNotFoundWhenCodeIsRevoked() {
+        ResidentialComplex complex = complexWithOrg("Conjunto Test", "org_test123");
+        JoinCode code = new JoinCode(complex, "hash-abc", Instant.now());
+        code.revoke(Instant.now());
+
+        when(joinCodes.findAll()).thenReturn(List.of(code));
+
+        assertThatThrownBy(() -> service.lookup("ANY"))
+                .isInstanceOf(ApiException.class)
+                .satisfies(ex -> assertThat(((ApiException) ex).getStatus()).isEqualTo(HttpStatus.NOT_FOUND));
+    }
+
+    @Test
+    void lookupShouldThrowNotFoundWhenCodeIsExpired() {
+        ResidentialComplex complex = complexWithOrg("Conjunto Test", "org_test123");
+        JoinCode code = new JoinCode(complex, "hash-abc", Instant.now().minus(2, ChronoUnit.HOURS));
+
+        when(joinCodes.findAll()).thenReturn(List.of(code));
+
+        assertThatThrownBy(() -> service.lookup("ANY"))
+                .isInstanceOf(ApiException.class)
+                .satisfies(ex -> assertThat(((ApiException) ex).getStatus()).isEqualTo(HttpStatus.NOT_FOUND));
+    }
+
+    @Test
+    void lookupShouldThrowNotFoundWhenHashDoesNotMatch() {
+        ResidentialComplex complex = complexWithOrg("Conjunto Test", "org_test123");
+        JoinCode code = new JoinCode(complex, "hash-abc", Instant.now());
+
+        when(hasher.hash("OTHER")).thenReturn("hash-xyz");
+        when(joinCodes.findAll()).thenReturn(List.of(code));
+
+        assertThatThrownBy(() -> service.lookup("OTHER"))
+                .isInstanceOf(ApiException.class)
+                .satisfies(ex -> assertThat(((ApiException) ex).getStatus()).isEqualTo(HttpStatus.NOT_FOUND));
+    }
+
+    // ---- create ----
+
+    @Test
+    void createShouldThrowNotFoundWhenComplexDoesNotExist() {
+        UUID complexId = UUID.randomUUID();
+        Jwt jwt = jwtWithClaims("Ana", "ana@example.com");
+
+        when(identity.currentUserId("token")).thenReturn(APPLICANT_ID);
+        when(complexes.findById(complexId)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.create(new CreateJoinRequest(complexId, UUID.randomUUID()), jwt))
+                .isInstanceOf(ApiException.class)
+                .hasMessageContaining("Conjunto no encontrado")
+                .satisfies(ex -> assertThat(((ApiException) ex).getStatus()).isEqualTo(HttpStatus.NOT_FOUND));
+    }
+
+    @Test
+    void createShouldThrowNotFoundWhenUnitDoesNotBelongToComplex() {
+        ResidentialComplex complex = complexWithOrg("Conjunto Test", "org_test123");
+        UUID unitId = UUID.randomUUID();
+        Jwt jwt = jwtWithClaims("Ana", "ana@example.com");
+
+        when(identity.currentUserId("token")).thenReturn(APPLICANT_ID);
+        when(complexes.findById(complex.getId())).thenReturn(Optional.of(complex));
+        when(units.findByIdAndComplex_Id(unitId, complex.getId())).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.create(new CreateJoinRequest(complex.getId(), unitId), jwt))
+                .isInstanceOf(ApiException.class)
+                .hasMessageContaining("Unidad no pertenece al conjunto")
+                .satisfies(ex -> assertThat(((ApiException) ex).getStatus()).isEqualTo(HttpStatus.NOT_FOUND));
+    }
+
+    @Test
+    void createShouldThrowConflictWhenUserAlreadyHasMembershipInThatComplex() {
+        ResidentialComplex complex = complexWithOrg("Conjunto Test", "org_test123");
+        Unit unit = new Unit(complex, "101");
+        Jwt jwt = jwtWithClaims("Ana", "ana@example.com");
+
+        when(identity.currentUserId("token")).thenReturn(APPLICANT_ID);
+        when(complexes.findById(complex.getId())).thenReturn(Optional.of(complex));
+        when(units.findByIdAndComplex_Id(unit.getId(), complex.getId())).thenReturn(Optional.of(unit));
+        when(memberships.findByUserIdAndComplex_Id(APPLICANT_ID, complex.getId()))
+                .thenReturn(Optional.of(new Membership(APPLICANT_ID, complex, MembershipRole.ADMIN, "Torre A")));
+
+        assertThatThrownBy(() -> service.create(new CreateJoinRequest(complex.getId(), unit.getId()), jwt))
+                .isInstanceOf(ApiException.class)
+                .hasMessageContaining("ya tiene una vinculación")
+                .satisfies(ex -> assertThat(((ApiException) ex).getStatus()).isEqualTo(HttpStatus.CONFLICT));
+        verify(requests, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void createShouldThrowConflictWhenPendingRequestAlreadyExists() {
+        ResidentialComplex complex = complexWithOrg("Conjunto Test", "org_test123");
+        Unit unit = new Unit(complex, "101");
+        Jwt jwt = jwtWithClaims("Ana", "ana@example.com");
+
+        when(identity.currentUserId("token")).thenReturn(APPLICANT_ID);
+        when(complexes.findById(complex.getId())).thenReturn(Optional.of(complex));
+        when(units.findByIdAndComplex_Id(unit.getId(), complex.getId())).thenReturn(Optional.of(unit));
+        when(memberships.findByUserIdAndComplex_Id(APPLICANT_ID, complex.getId())).thenReturn(Optional.empty());
+        when(requests.existsByUserIdAndComplex_IdAndStatus(APPLICANT_ID, complex.getId(), JoinRequestStatus.PENDING))
+                .thenReturn(true);
+
+        assertThatThrownBy(() -> service.create(new CreateJoinRequest(complex.getId(), unit.getId()), jwt))
+                .isInstanceOf(ApiException.class)
+                .hasMessageContaining("ya tiene una vinculación")
+                .satisfies(ex -> assertThat(((ApiException) ex).getStatus()).isEqualTo(HttpStatus.CONFLICT));
+        verify(requests, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void createShouldTranslateUniqueConstraintViolationIntoConflict() {
+        ResidentialComplex complex = complexWithOrg("Conjunto Test", "org_test123");
+        Unit unit = new Unit(complex, "101");
+        Jwt jwt = jwtWithClaims("Ana", "ana@example.com");
+
+        when(identity.currentUserId("token")).thenReturn(APPLICANT_ID);
+        when(complexes.findById(complex.getId())).thenReturn(Optional.of(complex));
+        when(units.findByIdAndComplex_Id(unit.getId(), complex.getId())).thenReturn(Optional.of(unit));
+        when(memberships.findByUserIdAndComplex_Id(APPLICANT_ID, complex.getId())).thenReturn(Optional.empty());
+        when(requests.existsByUserIdAndComplex_IdAndStatus(APPLICANT_ID, complex.getId(), JoinRequestStatus.PENDING))
+                .thenReturn(false);
+        when(requests.saveAndFlush(any(JoinRequest.class)))
+                .thenThrow(new DataIntegrityViolationException("uq_join_requests_pending_user_complex"));
+
+        assertThatThrownBy(() -> service.create(new CreateJoinRequest(complex.getId(), unit.getId()), jwt))
+                .isInstanceOf(ApiException.class)
+                .hasMessageContaining("La solicitud ya existe")
+                .satisfies(ex -> assertThat(((ApiException) ex).getStatus()).isEqualTo(HttpStatus.CONFLICT));
+    }
+
+    @Test
+    void createShouldFallBackToStandardNameClaimWhenUrbanGuardClaimIsBlank() {
+        ResidentialComplex complex = complexWithOrg("Conjunto Test", "org_test123");
+        Unit unit = new Unit(complex, "101");
+        Jwt jwt = Jwt.withTokenValue("token").header("alg", "none")
+                .claim("https://urbanguard.com/name", "   ")
+                .claim("name", "Ana Fallback")
+                .claim("email", "ana@example.com")
+                .build();
+
+        when(identity.currentUserId("token")).thenReturn(APPLICANT_ID);
+        when(complexes.findById(complex.getId())).thenReturn(Optional.of(complex));
+        when(units.findByIdAndComplex_Id(unit.getId(), complex.getId())).thenReturn(Optional.of(unit));
+        when(memberships.findByUserIdAndComplex_Id(APPLICANT_ID, complex.getId())).thenReturn(Optional.empty());
+        when(requests.existsByUserIdAndComplex_IdAndStatus(APPLICANT_ID, complex.getId(), JoinRequestStatus.PENDING))
+                .thenReturn(false);
+        when(requests.saveAndFlush(any(JoinRequest.class))).thenAnswer(i -> i.getArgument(0));
+
+        JoinRequest saved = service.create(new CreateJoinRequest(complex.getId(), unit.getId()), jwt);
+
+        assertThat(saved.getApplicantName()).isEqualTo("Ana Fallback");
+    }
+
+    @Test
+    void createShouldPersistRequestWithNullSnapshotWhenNoNameClaimExists() {
+        ResidentialComplex complex = complexWithOrg("Conjunto Test", "org_test123");
+        Unit unit = new Unit(complex, "101");
+        Jwt jwt = Jwt.withTokenValue("token").header("alg", "none")
+                .claim("email", "ana@example.com")
+                .build();
+
+        when(identity.currentUserId("token")).thenReturn(APPLICANT_ID);
+        when(complexes.findById(complex.getId())).thenReturn(Optional.of(complex));
+        when(units.findByIdAndComplex_Id(unit.getId(), complex.getId())).thenReturn(Optional.of(unit));
+        when(memberships.findByUserIdAndComplex_Id(APPLICANT_ID, complex.getId())).thenReturn(Optional.empty());
+        when(requests.existsByUserIdAndComplex_IdAndStatus(APPLICANT_ID, complex.getId(), JoinRequestStatus.PENDING))
+                .thenReturn(false);
+        when(requests.saveAndFlush(any(JoinRequest.class))).thenAnswer(i -> i.getArgument(0));
+
+        JoinRequest saved = service.create(new CreateJoinRequest(complex.getId(), unit.getId()), jwt);
+
+        assertThat(saved.getApplicantName()).isNull();
+        assertThat(saved.getApplicantEmail()).isEqualTo("ana@example.com");
+        assertThat(saved.getStatus()).isEqualTo(JoinRequestStatus.PENDING);
+    }
+
+    // ---- listForAdmin ----
+
+    @Test
+    void listForAdminShouldNormalizeStatusAndMapScopedRequests() {
+        ResidentialComplex complex = complexWithOrg("Conjunto Test", "org_test123");
+        JoinRequest request = new JoinRequest(APPLICANT_ID, complex, new Unit(complex, "101"),
+                "Ana Snapshot", "ana@example.com");
+
+        when(identity.currentUserId(JWT)).thenReturn(ADMIN_ID);
+        when(requests.findForAdmin(JoinRequestStatus.PENDING, ADMIN_ID)).thenReturn(List.of(request));
+
+        var result = service.listForAdmin("pending", JWT);
+
+        assertThat(result).hasSize(1);
+        assertThat(result.get(0).id()).isEqualTo(request.getId());
+        assertThat(result.get(0).applicantName()).isEqualTo("Ana Snapshot");
+        assertThat(result.get(0).status()).isEqualTo(JoinRequestStatus.PENDING);
+    }
+
+    @Test
+    void listForAdminShouldReturnEmptyListWhenAdminHasNoScopedRequests() {
+        when(identity.currentUserId(JWT)).thenReturn(ADMIN_ID);
+        when(requests.findForAdmin(JoinRequestStatus.APPROVED, ADMIN_ID)).thenReturn(List.of());
+
+        assertThat(service.listForAdmin("APPROVED", JWT)).isEmpty();
+    }
+
+    @Test
+    void listForAdminShouldThrowBadRequestWhenStatusIsNotSupported() {
+        when(identity.currentUserId(JWT)).thenReturn(ADMIN_ID);
+
+        assertThatThrownBy(() -> service.listForAdmin("CANCELLED", JWT))
+                .isInstanceOf(ApiException.class)
+                .hasMessageContaining("Estado no soportado")
+                .satisfies(ex -> assertThat(((ApiException) ex).getStatus()).isEqualTo(HttpStatus.BAD_REQUEST));
+        verify(requests, never()).findForAdmin(any(), any());
+    }
+
+    // ---- reject ----
+
+    @Test
+    void rejectShouldThrowNotFoundWhenRequestDoesNotExist() {
+        when(identity.currentUserId(JWT)).thenReturn(ADMIN_ID);
+        when(requests.findById(REQUEST_ID)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.reject(REQUEST_ID, JWT, "Fuera de cobertura"))
+                .isInstanceOf(ApiException.class)
+                .hasMessageContaining("Solicitud no encontrada")
+                .satisfies(ex -> assertThat(((ApiException) ex).getStatus()).isEqualTo(HttpStatus.NOT_FOUND));
+    }
+
+    @Test
+    void rejectShouldThrowForbiddenWhenAdminHasNoScopeOnTheComplex() {
+        ResidentialComplex complex = complexWithOrg("Conjunto Test", "org_test123");
+        JoinRequest pending = new JoinRequest(APPLICANT_ID, complex, new Unit(complex, "101"));
+
+        when(identity.currentUserId(JWT)).thenReturn(ADMIN_ID);
+        when(requests.findById(REQUEST_ID)).thenReturn(Optional.of(pending));
+        when(memberships.existsByUserIdAndComplex_IdAndRole(ADMIN_ID, complex.getId(), MembershipRole.ADMIN))
+                .thenReturn(false);
+
+        assertThatThrownBy(() -> service.reject(REQUEST_ID, JWT, "No soy admin"))
+                .isInstanceOf(ApiException.class)
+                .hasMessageContaining("no tiene alcance")
+                .satisfies(ex -> assertThat(((ApiException) ex).getStatus()).isEqualTo(HttpStatus.FORBIDDEN));
+        verify(transaction, never()).reject(any(), any(), any());
+    }
+
+    @Test
+    void rejectShouldDelegateToTransactionAndReturnRejectedRequest() {
+        ResidentialComplex complex = complexWithOrg("Conjunto Test", "org_test123");
+        JoinRequest pending = new JoinRequest(APPLICANT_ID, complex, new Unit(complex, "101"));
+        JoinRequest rejected = new JoinRequest(APPLICANT_ID, complex, new Unit(complex, "101"));
+        rejected.reject(ADMIN_ID, "Documentación incompleta");
+
+        when(identity.currentUserId(JWT)).thenReturn(ADMIN_ID);
+        when(requests.findById(REQUEST_ID)).thenReturn(Optional.of(pending));
+        when(memberships.existsByUserIdAndComplex_IdAndRole(ADMIN_ID, complex.getId(), MembershipRole.ADMIN))
+                .thenReturn(true);
+        when(transaction.reject(REQUEST_ID, ADMIN_ID, "Documentación incompleta")).thenReturn(rejected);
+
+        JoinRequest result = service.reject(REQUEST_ID, JWT, "Documentación incompleta");
+
+        assertThat(result.getStatus()).isEqualTo(JoinRequestStatus.REJECTED);
+        verify(transaction).reject(REQUEST_ID, ADMIN_ID, "Documentación incompleta");
+    }
+
+    @Test
+    void rejectShouldAcceptNullReason() {
+        ResidentialComplex complex = complexWithOrg("Conjunto Test", "org_test123");
+        JoinRequest pending = new JoinRequest(APPLICANT_ID, complex, new Unit(complex, "101"));
+        JoinRequest rejected = new JoinRequest(APPLICANT_ID, complex, new Unit(complex, "101"));
+        rejected.reject(ADMIN_ID, null);
+
+        when(identity.currentUserId(JWT)).thenReturn(ADMIN_ID);
+        when(requests.findById(REQUEST_ID)).thenReturn(Optional.of(pending));
+        when(memberships.existsByUserIdAndComplex_IdAndRole(ADMIN_ID, complex.getId(), MembershipRole.ADMIN))
+                .thenReturn(true);
+        when(transaction.reject(REQUEST_ID, ADMIN_ID, null)).thenReturn(rejected);
+
+        assertThat(service.reject(REQUEST_ID, JWT, null).getStatus()).isEqualTo(JoinRequestStatus.REJECTED);
+    }
+
+    // ---- approve: applicant's previous memberships ----
+
+    @Test
+    void approveShouldStillApproveWhenApplicantAlreadyHasAResidentOrAdminMembership() {
+        ResidentialComplex complex = complexWithOrg("Conjunto Test", "org_test123");
+        JoinRequest pending = new JoinRequest(APPLICANT_ID, complex, new Unit(complex, "101"));
+        JoinRequest approved = new JoinRequest(APPLICANT_ID, complex, new Unit(complex, "101"));
+        approved.approve(ADMIN_ID);
+
+        when(identity.currentUserId(JWT)).thenReturn(ADMIN_ID);
+        when(requests.findById(REQUEST_ID)).thenReturn(Optional.of(pending));
+        when(memberships.existsByUserIdAndComplex_IdAndRole(ADMIN_ID, complex.getId(), MembershipRole.ADMIN))
+                .thenReturn(true);
+        when(memberships.existsByUserIdAndRole(APPLICANT_ID, MembershipRole.RESIDENT)).thenReturn(true);
+        when(transaction.approve(REQUEST_ID, ADMIN_ID)).thenReturn(approved);
+        when(identity.getUser(APPLICANT_ID)).thenReturn(userDetails());
+        when(requests.save(any(JoinRequest.class))).thenAnswer(i -> i.getArgument(0));
+
+        assertThat(service.approve(REQUEST_ID, JWT, "admin_sub").getStatus())
+                .isEqualTo(JoinRequestStatus.APPROVED);
+        verify(identity).addOrganizationMember("org_test123", AUTH0_SUB);
+    }
+
+    // ---- me ----
+
+    @Test
+    void meShouldSyncPendingRoleAndOrganizationOnFirstRead() {
+        ResidentialComplex complex = complexWithOrg("Conjunto Test", "org_test123");
+        JoinRequest request = new JoinRequest(APPLICANT_ID, complex, new Unit(complex, "101"));
+        request.approve(ADMIN_ID);
+
+        when(identity.currentUserId(JWT)).thenReturn(APPLICANT_ID);
+        when(requests.findForUser(APPLICANT_ID)).thenReturn(List.of(request));
+        when(memberships.findAllWithComplexByUserId(APPLICANT_ID)).thenReturn(List.of());
+        when(identity.getUser(APPLICANT_ID)).thenReturn(userDetails());
+
+        CommunityMeResponse response = service.me(JWT, AUTH0_SUB);
+
+        verify(identity).promoteRole(AUTH0_SUB, "RESIDENT");
+        verify(identity).addOrganizationMember("org_test123", AUTH0_SUB);
+        assertThat(request.isRoleSyncPending()).isFalse();
+        assertThat(request.isOrganizationSyncPending()).isFalse();
+        assertThat(request.getRoleSyncError()).isNull();
+        assertThat(response.memberships()).isEmpty();
+        assertThat(response.pendingRequests()).isEmpty();
+        assertThat(response.tokenRefreshRequired()).isTrue();
+    }
+
+    @Test
+    void meShouldMarkRoleSyncFailureWhenPromotionFails() {
+        ResidentialComplex complex = complexWithOrg("Conjunto Test", "org_test123");
+        JoinRequest request = new JoinRequest(APPLICANT_ID, complex, new Unit(complex, "101"));
+        request.approve(ADMIN_ID);
+        request.markOrganizationSynchronized();
+
+        when(identity.currentUserId(JWT)).thenReturn(APPLICANT_ID);
+        when(requests.findForUser(APPLICANT_ID)).thenReturn(List.of(request));
+        when(memberships.findAllWithComplexByUserId(APPLICANT_ID)).thenReturn(List.of());
+        doThrow(new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "Identity caído"))
+                .when(identity).promoteRole(AUTH0_SUB, "RESIDENT");
+
+        CommunityMeResponse response = service.me(JWT, AUTH0_SUB);
+
+        assertThat(request.isRoleSyncPending()).isTrue();
+        assertThat(request.getRoleSyncError()).isEqualTo("Identity caído");
+        assertThat(response.tokenRefreshRequired()).isFalse();
+    }
+
+    @Test
+    void meShouldMarkOrganizationSyncFailureWhenComplexHasNoAuth0Organization() {
+        ResidentialComplex complex = complexWithOrg("Conjunto Sin Org", null);
+        JoinRequest request = new JoinRequest(APPLICANT_ID, complex, new Unit(complex, "101"));
+        request.approve(ADMIN_ID);
+        request.markRoleSynchronized();
+
+        when(identity.currentUserId(JWT)).thenReturn(APPLICANT_ID);
+        when(requests.findForUser(APPLICANT_ID)).thenReturn(List.of(request));
+        when(memberships.findAllWithComplexByUserId(APPLICANT_ID)).thenReturn(List.of());
+        when(identity.getUser(APPLICANT_ID)).thenReturn(userDetails());
+
+        service.me(JWT, AUTH0_SUB);
+
+        assertThat(request.isOrganizationSyncPending()).isTrue();
+        assertThat(request.isRoleSyncPending()).isFalse();
+        verify(identity, never()).addOrganizationMember(anyString(), anyString());
+    }
+
+    @Test
+    void meShouldMarkOrganizationSyncFailureWhenIdentityLookupFails() {
+        ResidentialComplex complex = complexWithOrg("Conjunto Test", "org_test123");
+        JoinRequest request = new JoinRequest(APPLICANT_ID, complex, new Unit(complex, "101"));
+        request.approve(ADMIN_ID);
+        request.markRoleSynchronized();
+
+        when(identity.currentUserId(JWT)).thenReturn(APPLICANT_ID);
+        when(requests.findForUser(APPLICANT_ID)).thenReturn(List.of(request));
+        when(memberships.findAllWithComplexByUserId(APPLICANT_ID)).thenReturn(List.of());
+        when(identity.getUser(APPLICANT_ID))
+                .thenThrow(new ApiException(HttpStatus.BAD_GATEWAY, "Identity caído"));
+
+        service.me(JWT, AUTH0_SUB);
+
+        assertThat(request.isOrganizationSyncPending()).isTrue();
+        assertThat(request.isRoleSyncPending()).isFalse();
+        verify(identity, never()).addOrganizationMember(anyString(), anyString());
+    }
+
+    @Test
+    void meShouldReturnOnlyPendingRequestsAndResolveSummaryUnitLabels() {
+        ResidentialComplex complex = complexWithOrg("Conjunto Test", "org_test123");
+        Unit unit = new Unit(complex, "101");
+        JoinRequest pending = new JoinRequest(APPLICANT_ID, complex, unit, "Ana Snapshot", "ana@example.com");
+        JoinRequest approved = new JoinRequest(APPLICANT_ID, complex, unit);
+        approved.approve(ADMIN_ID);
+        approved.markRoleSynchronized();
+        approved.markOrganizationSynchronized();
+
+        Membership withUnitReference = new Membership(APPLICANT_ID, complex, MembershipRole.RESIDENT, "101");
+        withUnitReference.setUnitReference(unit);
+        Membership withoutUnitReference = new Membership(ADMIN_ID, complex, MembershipRole.ADMIN, "Torre A");
+
+        when(identity.currentUserId(JWT)).thenReturn(APPLICANT_ID);
+        when(requests.findForUser(APPLICANT_ID)).thenReturn(List.of(pending, approved));
+        when(memberships.findAllWithComplexByUserId(APPLICANT_ID))
+                .thenReturn(List.of(withUnitReference, withoutUnitReference));
+
+        CommunityMeResponse response = service.me(JWT, AUTH0_SUB);
+
+        assertThat(response.pendingRequests()).hasSize(1);
+        assertThat(response.pendingRequests().get(0).id()).isEqualTo(pending.getId());
+        assertThat(response.memberships()).extracting(m -> m.role())
+                .containsExactly(MembershipRole.RESIDENT, MembershipRole.ADMIN);
+        assertThat(response.memberships()).extracting(m -> m.unit())
+                .containsExactly("101", "Torre A");
+        assertThat(response.tokenRefreshRequired()).isTrue();
+    }
+
+    @Test
+    void meShouldReturnEmptyStateWhenUserHasNoMembershipsNorRequests() {
+        when(identity.currentUserId(JWT)).thenReturn(APPLICANT_ID);
+        when(requests.findForUser(APPLICANT_ID)).thenReturn(List.of());
+        when(memberships.findAllWithComplexByUserId(APPLICANT_ID)).thenReturn(List.of());
+
+        CommunityMeResponse response = service.me(JWT, AUTH0_SUB);
+
+        assertThat(response.memberships()).isEmpty();
+        assertThat(response.pendingRequests()).isEmpty();
+        assertThat(response.tokenRefreshRequired()).isFalse();
+        verify(identity, never()).promoteRole(anyString(), anyString());
+        verify(identity, never()).getUser(any());
+    }
+
+    // ---- toResponse fallbacks ----
+
+    @Test
+    void toResponseShouldUseGenericNameWhenIdentityHasNoNameParts() {
+        ResidentialComplex complex = complexWithOrg("Conjunto Test", "org_test123");
+        JoinRequest request = new JoinRequest(APPLICANT_ID, complex, new Unit(complex, "101"));
+        when(identity.getUser(APPLICANT_ID)).thenReturn(
+                new IdentityClient.UserDetails(AUTH0_SUB, null, null, null, null, true, null, null));
+
+        var response = service.toResponse(request);
+
+        assertThat(response.applicantName()).isEqualTo("Usuario");
+        assertThat(response.applicantEmail()).isEmpty();
+    }
+
+    @Test
+    void toResponseShouldEnrichOnlyTheEmailWhenSnapshotNameIsPresent() {
+        ResidentialComplex complex = complexWithOrg("Conjunto Test", "org_test123");
+        JoinRequest request = new JoinRequest(APPLICANT_ID, complex, new Unit(complex, "101"),
+                "Ana Snapshot", null);
+        when(identity.getUser(APPLICANT_ID)).thenReturn(
+                new IdentityClient.UserDetails(AUTH0_SUB, "ana@example.com", "Otro", "Nombre", "300", true, null, null));
+
+        var response = service.toResponse(request);
+
+        assertThat(response.applicantName()).isEqualTo("Ana Snapshot");
+        assertThat(response.applicantEmail()).isEqualTo("ana@example.com");
+    }
+
+    @Test
+    void toResponseShouldIgnoreBlankEmailReturnedByIdentity() {
+        ResidentialComplex complex = complexWithOrg("Conjunto Test", "org_test123");
+        JoinRequest request = new JoinRequest(APPLICANT_ID, complex, new Unit(complex, "101"),
+                "Ana Snapshot", null);
+        when(identity.getUser(APPLICANT_ID)).thenReturn(
+                new IdentityClient.UserDetails(AUTH0_SUB, "   ", "Otro", "Nombre", "300", true, null, null));
+
+        var response = service.toResponse(request);
+
+        assertThat(response.applicantEmail()).isEmpty();
+    }
+
+    private static ResidentialComplex complexWithOrg(String name, String auth0OrganizationId) {
+        return new ResidentialComplex(UUID.randomUUID(), name, "Calle 1 # 2-3", "Popayán", 10, auth0OrganizationId);
+    }
+
+    private static IdentityClient.UserDetails userDetails() {
+        return new IdentityClient.UserDetails(
+                AUTH0_SUB, "test@example.com", "Juan", "Pérez", "300", true, null, null);
+    }
+
+    private static Jwt jwtWithClaims(String name, String email) {
+        return Jwt.withTokenValue("token").header("alg", "none")
+                .claim("https://urbanguard.com/name", name)
+                .claim("email", email)
+                .build();
     }
 }

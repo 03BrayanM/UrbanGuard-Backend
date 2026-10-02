@@ -22,8 +22,12 @@
 *.iml
 
 .secrets/
+# Ignore all Markdown files
+*.md
 
 
 
 # OWASP ZAP reports
 zap-reports/
+# Allow README.md
+!README.md

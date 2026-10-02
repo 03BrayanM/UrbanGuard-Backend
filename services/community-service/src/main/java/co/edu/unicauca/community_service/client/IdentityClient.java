@@ -79,18 +79,79 @@ public class IdentityClient {
     }
 
     public void addOrganizationMember(String organizationId, String auth0Subject) {
+        addOrganizationMember(organizationId, auth0Subject, null);
+    }
+
+    public void addOrganizationMember(String organizationId, String auth0Subject, String rol) {
         try {
+            java.util.Map<String, String> body = new java.util.LinkedHashMap<>();
+            body.put("userId", auth0Subject);
+            if (rol != null && !rol.isBlank()) {
+                body.put("rol", rol);
+            }
             client.post()
                     .uri("/api/auth0/organizations/{organizationId}/members", organizationId)
                     .header(INTERNAL_KEY_HEADER, internalKey)
                     .contentType(MediaType.APPLICATION_JSON)
-                    .body(Map.of("userId", auth0Subject))
+                    .body(body)
                     .retrieve()
                     .toBodilessEntity();
         } catch (RestClientResponseException ex) {
             throw mapStatus(ex, "organización");
         } catch (ResourceAccessException ex) {
             throw mapAccess(ex, "organización");
+        } catch (RestClientException ex) {
+            throw new ApiException(HttpStatus.BAD_GATEWAY, "Respuesta inválida del servicio de identidad");
+        }
+    }
+
+    /**
+     * Provisión de personal del conjunto (vigilante) vía identity-service.
+     * Idempotente por email; {@code created=true} si la cuenta se acaba de crear.
+     */
+    public StaffUser createStaffUser(String email, String nombres, String apellidos, String telefono) {
+        try {
+            StaffUser response = client.post()
+                    .uri("/api/users/staff")
+                    .header(INTERNAL_KEY_HEADER, internalKey)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(Map.of(
+                            "email", email,
+                            "nombres", nombres,
+                            "apellidos", apellidos,
+                            "telefono", telefono))
+                    .retrieve()
+                    .body(StaffUser.class);
+            if (response == null || response.publicId() == null || response.userId() == null) {
+                throw new ApiException(HttpStatus.BAD_GATEWAY, "Respuesta inválida del servicio de identidad");
+            }
+            return response;
+        } catch (RestClientResponseException ex) {
+            throw mapStatus(ex, "staff");
+        } catch (ResourceAccessException ex) {
+            throw mapAccess(ex, "staff");
+        } catch (RestClientException ex) {
+            throw new ApiException(HttpStatus.BAD_GATEWAY, "Respuesta inválida del servicio de identidad");
+        }
+    }
+
+    /**
+     * Compensación: desactiva la cuenta recién creada. Un 404 se trata como éxito.
+     */
+    public void deactivateUser(String auth0Subject, String originalJwt) {
+        try {
+            client.delete()
+                    .uri("/api/users/{userId}", auth0Subject)
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + originalJwt)
+                    .retrieve()
+                    .toBodilessEntity();
+        } catch (RestClientResponseException ex) {
+            if (ex.getStatusCode().value() == 404) {
+                return;
+            }
+            throw mapStatus(ex, "desactivación");
+        } catch (ResourceAccessException ex) {
+            throw mapAccess(ex, "desactivación");
         } catch (RestClientException ex) {
             throw new ApiException(HttpStatus.BAD_GATEWAY, "Respuesta inválida del servicio de identidad");
         }
@@ -203,6 +264,14 @@ public class IdentityClient {
 
     public record UserDetails(String userId, String email, String nombres, String apellidos,
             String telefono, boolean activo, java.time.Instant createdAt, java.time.Instant updatedAt) {
+    }
+
+    /**
+     * Respuesta de {@code POST /api/users/staff}. {@code userId} es el subject de
+     * Auth0; {@code publicId} es el UUID que se persiste en memberships.
+     */
+    public record StaffUser(UUID publicId, String userId, String email, String nombres,
+            String apellidos, String telefono, boolean activo, Boolean created) {
     }
 
     private record CreateOrganizationResponse(String auth0OrganizationId) {
