@@ -21,6 +21,7 @@ import co.edu.unicauca.community_service.service.ComplexListingService;
 import co.edu.unicauca.community_service.service.ComplexOnboardingService;
 import co.edu.unicauca.community_service.service.JoinCodeService;
 import co.edu.unicauca.community_service.service.JoinCodeRotationTransaction;
+import co.edu.unicauca.community_service.service.VisitorInvitationQueryService;
 import co.edu.unicauca.community_service.service.VisitorInvitationService;
 import co.edu.unicauca.community_service.service.VisitorInvitationTransaction;
 
@@ -76,6 +77,9 @@ class ActuatorHealthTests {
 
 	@MockitoBean
 	private VisitorInvitationService visitorInvitationService;
+
+	@MockitoBean
+	private VisitorInvitationQueryService visitorInvitationQueryService;
 
 	@MockitoBean
 	private VisitorInvitationTransaction visitorInvitationTransaction;

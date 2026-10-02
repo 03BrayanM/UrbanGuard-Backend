@@ -1,9 +1,89 @@
 package co.edu.unicauca.community_service.repository;
 
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import co.edu.unicauca.community_service.entity.VisitorInvitation;
+import co.edu.unicauca.community_service.entity.VisitorInvitationStatus;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 public interface VisitorInvitationRepository extends JpaRepository<VisitorInvitation, UUID> {
+
+    @Query("""
+            select v.id as id,
+                   v.visitorName as visitorName,
+                   v.guestCount as guestCount,
+                   v.visitDate as visitDate,
+                   v.status as status,
+                   v.createdAt as createdAt,
+                   v.usedAt as usedAt
+            from VisitorInvitation v
+            where v.complex.id = :complexId
+              and v.creatorUserId = :creatorUserId
+            order by v.visitDate desc, v.createdAt desc, v.id desc
+            """)
+    List<MetadataProjection> findAllMetadataByComplexAndCreator(
+            @Param("complexId") UUID complexId,
+            @Param("creatorUserId") UUID creatorUserId);
+
+    @Query("""
+            select v.id as id,
+                   v.visitorName as visitorName,
+                   v.guestCount as guestCount,
+                   v.visitDate as visitDate,
+                   v.status as status,
+                   v.createdAt as createdAt,
+                   v.usedAt as usedAt
+            from VisitorInvitation v
+            where v.id = :invitationId
+              and v.complex.id = :complexId
+              and v.creatorUserId = :creatorUserId
+            """)
+    Optional<MetadataProjection> findMetadataByIdAndComplexAndCreator(
+            @Param("invitationId") UUID invitationId,
+            @Param("complexId") UUID complexId,
+            @Param("creatorUserId") UUID creatorUserId);
+
+    @Query("""
+            select v.id as id,
+                   v.visitDate as visitDate,
+                   v.status as status,
+                   v.tokenHash as tokenHash,
+                   v.encryptedToken as encryptedToken,
+                   v.encryptionIv as encryptionIv,
+                   v.encryptionKeyVersion as encryptionKeyVersion
+            from VisitorInvitation v
+            where v.id = :invitationId
+              and v.complex.id = :complexId
+              and v.creatorUserId = :creatorUserId
+            """)
+    Optional<CodeMaterialProjection> findCodeMaterialByIdAndComplexAndCreator(
+            @Param("invitationId") UUID invitationId,
+            @Param("complexId") UUID complexId,
+            @Param("creatorUserId") UUID creatorUserId);
+
+    interface MetadataProjection {
+        UUID getId();
+        String getVisitorName();
+        Integer getGuestCount();
+        LocalDate getVisitDate();
+        VisitorInvitationStatus getStatus();
+        Instant getCreatedAt();
+        Instant getUsedAt();
+    }
+
+    interface CodeMaterialProjection {
+        UUID getId();
+        LocalDate getVisitDate();
+        VisitorInvitationStatus getStatus();
+        String getTokenHash();
+        byte[] getEncryptedToken();
+        byte[] getEncryptionIv();
+        Integer getEncryptionKeyVersion();
+    }
 }

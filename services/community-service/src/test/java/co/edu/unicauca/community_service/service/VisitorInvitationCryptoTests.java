@@ -35,11 +35,16 @@ class VisitorInvitationCryptoTests {
     @Test
     void hashesExactTokenBytesAsLowercaseSha256() {
         VisitorInvitationTokenHasher hasher = new VisitorInvitationTokenHasher();
-        assertThat(hasher.hash(TOKEN))
-                .isEqualTo("8a5bdb4cc15164126c6ef2668de9dd240d299ce6397a42c95a9411b93d080ed8")
-                .matches("[0-9a-f]{64}");
+        String hash = "8a5bdb4cc15164126c6ef2668de9dd240d299ce6397a42c95a9411b93d080ed8";
+        assertThat(hasher.hash(TOKEN)).isEqualTo(hash).matches("[0-9a-f]{64}");
+        assertThat(hasher.matches(TOKEN, hash)).isTrue();
+        assertThat(hasher.matches(TOKEN, "a".repeat(64))).isFalse();
         assertThatThrownBy(() -> hasher.hash("short"))
                 .isInstanceOf(IllegalArgumentException.class);
+        for (String invalidHash : new String[] {null, "a".repeat(63), "A".repeat(64)}) {
+            assertThatThrownBy(() -> hasher.matches(TOKEN, invalidHash))
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
     }
 
     @Test

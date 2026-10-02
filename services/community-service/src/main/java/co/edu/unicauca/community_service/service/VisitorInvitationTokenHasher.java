@@ -12,9 +12,20 @@ public class VisitorInvitationTokenHasher {
 
     public String hash(String token) {
         validateToken(token);
+        return HexFormat.of().formatHex(digest(token));
+    }
+
+    public boolean matches(String token, String expectedHash) {
+        validateToken(token);
+        if (expectedHash == null || !expectedHash.matches("[0-9a-f]{64}")) {
+            throw new IllegalArgumentException("Formato de hash de visitante inválido");
+        }
+        return MessageDigest.isEqual(digest(token), HexFormat.of().parseHex(expectedHash));
+    }
+
+    private byte[] digest(String token) {
         try {
-            return HexFormat.of().formatHex(
-                    MessageDigest.getInstance("SHA-256").digest(token.getBytes(StandardCharsets.US_ASCII)));
+            return MessageDigest.getInstance("SHA-256").digest(token.getBytes(StandardCharsets.US_ASCII));
         } catch (NoSuchAlgorithmException ex) {
             throw new IllegalStateException("SHA-256 no está disponible", ex);
         }

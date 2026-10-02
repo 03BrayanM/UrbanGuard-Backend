@@ -1,10 +1,14 @@
 package co.edu.unicauca.community_service.controller;
 
+import java.util.List;
 import java.util.UUID;
 
 import co.edu.unicauca.community_service.dto.request.CreateVisitorInvitationRequest;
 import co.edu.unicauca.community_service.dto.response.CreateVisitorInvitationResponse;
+import co.edu.unicauca.community_service.dto.response.VisitorInvitationCodeResponse;
+import co.edu.unicauca.community_service.dto.response.VisitorInvitationResponse;
 import co.edu.unicauca.community_service.exception.ApiException;
+import co.edu.unicauca.community_service.service.VisitorInvitationQueryService;
 import co.edu.unicauca.community_service.service.VisitorInvitationService;
 import co.edu.unicauca.community_service.validation.StrictRequestParser;
 import org.springframework.http.HttpStatus;
@@ -12,6 +16,7 @@ import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -23,13 +28,16 @@ import tools.jackson.databind.ObjectMapper;
 @RestController
 @RequestMapping("/api/complexes/{complexId}/visitor-invitations")
 public class VisitorInvitationController {
-    private final VisitorInvitationService service;
+    private final VisitorInvitationService creationService;
+    private final VisitorInvitationQueryService queryService;
     private final StrictRequestParser parser;
     private final ObjectMapper objectMapper;
 
-    public VisitorInvitationController(VisitorInvitationService service, StrictRequestParser parser,
-            ObjectMapper objectMapper) {
-        this.service = service;
+    public VisitorInvitationController(VisitorInvitationService creationService,
+            VisitorInvitationQueryService queryService,
+            StrictRequestParser parser, ObjectMapper objectMapper) {
+        this.creationService = creationService;
+        this.queryService = queryService;
         this.parser = parser;
         this.objectMapper = objectMapper;
     }
@@ -41,7 +49,31 @@ public class VisitorInvitationController {
         CreateVisitorInvitationRequest request = parser.parse(body, CreateVisitorInvitationRequest.class);
         return ResponseEntity.status(HttpStatus.CREATED)
                 .cacheControl(CacheControl.noStore())
-                .body(service.create(complexId, request, jwt.getTokenValue()));
+                .body(creationService.create(complexId, request, jwt.getTokenValue()));
+    }
+
+    @GetMapping
+    public ResponseEntity<List<VisitorInvitationResponse>> list(@PathVariable UUID complexId,
+            @AuthenticationPrincipal Jwt jwt) {
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .body(queryService.list(complexId, jwt.getTokenValue()));
+    }
+
+    @GetMapping("/{invitationId}")
+    public ResponseEntity<VisitorInvitationResponse> detail(@PathVariable UUID complexId,
+            @PathVariable UUID invitationId, @AuthenticationPrincipal Jwt jwt) {
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .body(queryService.detail(complexId, invitationId, jwt.getTokenValue()));
+    }
+
+    @GetMapping("/{invitationId}/code")
+    public ResponseEntity<VisitorInvitationCodeResponse> code(@PathVariable UUID complexId,
+            @PathVariable UUID invitationId, @AuthenticationPrincipal Jwt jwt) {
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .body(queryService.code(complexId, invitationId, jwt.getTokenValue()));
     }
 
     private void requireExactJsonTypes(String body) {

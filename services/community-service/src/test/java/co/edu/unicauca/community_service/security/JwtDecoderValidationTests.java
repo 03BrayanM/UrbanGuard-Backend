@@ -29,6 +29,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import co.edu.unicauca.community_service.service.VisitorInvitationService;
+import co.edu.unicauca.community_service.service.VisitorInvitationQueryService;
 import co.edu.unicauca.community_service.service.VisitorInvitationTransaction;
 import co.edu.unicauca.community_service.repository.JoinCodeRepository;
 import co.edu.unicauca.community_service.repository.JoinRequestRepository;
@@ -65,6 +66,9 @@ class JwtDecoderValidationTests {
 
 	@MockitoBean
 	private VisitorInvitationService visitorInvitationService;
+
+	@MockitoBean
+	private VisitorInvitationQueryService visitorInvitationQueryService;
 
 	@MockitoBean
 	private VisitorInvitationTransaction visitorInvitationTransaction;
