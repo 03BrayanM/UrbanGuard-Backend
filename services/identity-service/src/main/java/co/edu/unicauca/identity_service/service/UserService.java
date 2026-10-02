@@ -228,12 +228,85 @@ public class UserService {
             return auth0Client.createUser(email);
         } catch (Auth0Exception e) {
             if (AUTH0_DUPLICATE_CODE.equals(e.getCode())) {
-                // Carrera en Auth0: otra instancia creó justo antes.
                 return auth0Client.findUserByEmail(email)
                         .orElseThrow(() -> e);
             }
             throw e;
         }
+    }
+
+    private Auth0User provisionStaffInAuth0(String email, String nombreCompleto, String password) {
+        Optional<Auth0User> found = auth0Client.findUserByEmail(email);
+        if (found.isPresent()) {
+            return found.get();
+        }
+        try {
+            return auth0Client.createUser(email, nombreCompleto, password);
+        } catch (Auth0Exception e) {
+            if (AUTH0_DUPLICATE_CODE.equals(e.getCode())) {
+                return auth0Client.findUserByEmail(email)
+                        .orElseThrow(() -> e);
+            }
+            throw e;
+        }
+    }
+
+    /**
+     * Provisión de personal del conjunto (vigilante). Idempotente por email: si
+     * la cuenta ya existe no toca Auth0 ni fija contraseña (multi-conjunto). Si
+     * es nueva, crea en Auth0 con {@code name="nombres apellidos"} y
+     * {@code password=telefono}. No se envía {@code username}: la conexión
+     * funciona con {@code requires_username=false} y el email queda como
+     * identificador de inicio de sesión.
+     * {@code UserResponse.created} indica si se acaba de provisionar.
+     */
+    public UserResponse createStaffUser(CreateUserRequest request) {
+        if (request.telefono() == null || request.telefono().isBlank()) {
+            throw new IllegalArgumentException("telefono es obligatorio para personal del conjunto");
+        }
+        String email = normalize(request.email());
+
+        Optional<Usuario> existingLocal = repository.findByEmailIgnoreCase(email);
+        if (existingLocal.isPresent()) {
+            return UserMapper.toResponse(existingLocal.get(), false);
+        }
+
+        Auth0User auth0User = provisionStaffInAuth0(email,
+                nombreCompleto(request.nombres(), request.apellidos()), request.telefono());
+
+        Optional<Usuario> existingBySubject = repository.findByAuth0Subject(auth0User.userId());
+        if (existingBySubject.isPresent()) {
+            UserResponse completed = completeProfileIfMissing(existingBySubject.get(), request, email);
+            return new UserResponse(completed.publicId(), completed.userId(), completed.email(),
+                    completed.nombres(), completed.apellidos(), completed.telefono(),
+                    completed.activo(), completed.createdAt(), completed.updatedAt(), true);
+        }
+
+        try {
+            Usuario saved = repository.saveAndFlush(
+                    Usuario.of(auth0User.userId(), email, request.nombres(), request.apellidos(), request.telefono()));
+            return UserMapper.toResponse(saved, true);
+        } catch (DataIntegrityViolationException e) {
+            Usuario winner = repository.findByAuth0Subject(auth0User.userId())
+                    .orElseGet(() -> repository.findByEmailIgnoreCase(email)
+                            .filter(u -> auth0User.userId().equals(u.getAuth0Subject()))
+                            .orElseThrow(() -> new ExternalServiceException(HttpStatus.BAD_GATEWAY,
+                                    "Usuario creado pero persistencia local incompleta; reintenta la misma petición", e)));
+            return UserMapper.toResponse(winner, false);
+        }
+    }
+
+    /**
+     * Nombre visible de la persona, tal como lo muestra Auth0. Une lo que haya:
+     * si {@code apellidos} falta o queda en blanco, devuelve solo {@code nombres}.
+     */
+    private static String nombreCompleto(String nombres, String apellidos) {
+        String primero = nombres == null ? "" : nombres.trim();
+        String segundo = apellidos == null ? "" : apellidos.trim();
+        if (primero.isEmpty()) {
+            return segundo;
+        }
+        return segundo.isEmpty() ? primero : primero + " " + segundo;
     }
 
     /** GET — consulta de usuario por userId (solo activos). */

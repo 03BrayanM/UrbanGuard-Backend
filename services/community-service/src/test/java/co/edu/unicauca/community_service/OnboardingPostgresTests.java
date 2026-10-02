@@ -59,7 +59,9 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
-@SpringBootTest
+@SpringBootTest(properties = {
+    "ACTIVATION_FIXED_CODE=0000"
+})
 @AutoConfigureMockMvc
 @Testcontainers
 @ActiveProfiles("prototype")
