@@ -69,6 +69,12 @@ server:
     include-message: never
     include-stacktrace: never
 
+springdoc:
+  api-docs:
+    enabled: ${SPRINGDOC_ENABLED:false}
+  swagger-ui:
+    enabled: ${SPRINGDOC_ENABLED:false}
+
 management:
   endpoints:
     web:

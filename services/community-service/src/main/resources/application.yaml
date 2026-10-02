@@ -26,6 +26,12 @@ spring:
           audiences:
             - ${AUTH0_AUDIENCE}
 
+springdoc:
+  api-docs:
+    enabled: ${SPRINGDOC_ENABLED:false}
+  swagger-ui:
+    enabled: ${SPRINGDOC_ENABLED:false}
+
 management:
   endpoints:
     web:

@@ -1,0 +1,104 @@
+services:
+  mock-oauth:
+    image: ghcr.io/navikt/mock-oauth2-server:2.1.9
+    restart: unless-stopped
+    environment:
+      - SERVER_PORT=8080
+      - LOG_LEVEL=INFO
+      - JSON_CONFIG_PATH=/config/mock-oauth-config.json
+    volumes:
+      - ./infra/ci/mock-oauth-config.json:/config/mock-oauth-config.json:ro
+    ports:
+      - "8090:8080"
+
+
+  postgres:
+    environment:
+      POSTGRES_ADMIN_USER: postgres
+      POSTGRES_DB: postgres
+      IDENTITY_DB_NAME: urbanguard_identity
+      IDENTITY_DB_USER: identity
+      COMMUNITY_DB_NAME: urbanguard_community
+      COMMUNITY_DB_USER: community
+
+  identity-service:
+    ports:
+      - "8081:8081"
+    environment:
+      SPRINGDOC_ENABLED: "true"
+      # Auth0/JWT pointing to mock
+      AUTH0_DOMAIN: "mock-oauth:8080"
+      AUTH0_ISSUER_URI: "http://mock-oauth:8080/default"
+      JWT_ISSUER_URI: "http://mock-oauth:8080/default"
+      JWT_AUDIENCE: "https://urbanguard.com"
+      AUTH0_AUDIENCE: "https://urbanguard.com"
+      AUTH0_MANAGEMENT_AUDIENCE: "http://mock-oauth:8080/default"
+      AUTH0_CLIENT_ID: "test-client"
+      AUTH0_CONNECTION: "Username-Password-Authentication"
+      AUTH0_ADMIN_ROLE_ID: "role-admin"
+      AUTH0_RESIDENT_ROLE_ID: "role-resident"
+      AUTH0_GUARD_ROLE_ID: "role-guard"
+      # DB
+      IDENTITY_DB_URL: "jdbc:postgresql://postgres:5432/urbanguard_identity"
+      IDENTITY_DB_USER: "identity"
+      SERVER_PORT: "8081"
+      # Internal
+      INTERNAL_SHARED_SECRET: "${INTERNAL_SHARED_SECRET:-ci-internal-secret}"
+      AUTH0_CLIENT_SECRET: "${AUTH0_CLIENT_SECRET:-ci-auth0-secret}"
+      # Disable external calls where not needed? but Auth0Client may be called on operations; for basic readiness ok with dummy values if not invoked
+    depends_on:
+      mock-oauth:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+
+  community-service:
+    ports:
+      - "8082:8082"
+    environment:
+      SPRINGDOC_ENABLED: "true"
+      # JWT/Auth0
+      AUTH0_DOMAIN: "mock-oauth:8080"
+      AUTH0_ISSUER_URI: "http://mock-oauth:8080/default"
+      JWT_ISSUER_URI: "http://mock-oauth:8080/default"
+      AUTH0_AUDIENCE: "https://urbanguard.com"
+      JWT_AUDIENCE: "https://urbanguard.com"
+      AUTH0_MANAGEMENT_AUDIENCE: "http://mock-oauth:8080/default"
+      AUTH0_CLIENT_ID: "test-client"
+      AUTH0_CONNECTION: "Username-Password-Authentication"
+      AUTH0_ADMIN_ROLE_ID: "role-admin"
+      AUTH0_RESIDENT_ROLE_ID: "role-resident"
+      AUTH0_GUARD_ROLE_ID: "role-guard"
+      # DB
+      COMMUNITY_DB_URL: "jdbc:postgresql://postgres:5432/urbanguard_community"
+      COMMUNITY_DB_USER: "community"
+      SERVER_PORT: "8082"
+      # Internal/service deps
+      IDENTITY_SERVICE_BASE_URL: "http://identity-service:8081"
+      IDENTITY_CONNECT_TIMEOUT: "2s"
+      IDENTITY_READ_TIMEOUT: "3s"
+      INTERNAL_SHARED_SECRET: "${INTERNAL_SHARED_SECRET:-ci-internal-secret}"
+      JOIN_CODE_HMAC_SECRET: "${JOIN_CODE_HMAC_SECRET:-ci-join-code-secret}"
+      ACTIVATION_FIXED_CODE: "${ACTIVATION_FIXED_CODE:-9999}"
+      # No profile forced - use base; vars above satisfy defaults? base needs these
+    depends_on:
+      mock-oauth:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+      identity-service:
+        condition: service_healthy
+
+  api-gateway:
+    environment:
+      SPRINGDOC_ENABLED: "true"
+      REDIS_HOST: "redis"
+      REDIS_PORT: "6379"
+      IDENTITY_SERVICE_URI: "http://identity-service:8081"
+      COMMUNITY_SERVICE_URI: "http://community-service:8082"
+      JWT_ISSUER_URI: "http://mock-oauth:8080/default"
+      JWT_AUDIENCE: "https://urbanguard.com"
+      CORS_ORIGINS: "http://localhost:3000"
+    depends_on:
+      mock-oauth:
+        condition: service_started

@@ -1,0 +1,4 @@
+90004	IGNORE	Cross-Origin-Resource-Policy (CORS)
+10023	WARN	Information Disclosure - Error Messages
+90022	WARN	Information Disclosure - Error Messages (90022)
+100000	WARN	Server Error Response Code

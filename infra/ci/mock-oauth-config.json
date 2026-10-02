@@ -1,0 +1,55 @@
+{
+  "interactiveLogin": false,
+  "httpServer": "NettyWrapper",
+  "tokenCallbacks": [
+    {
+      "issuerId": "default",
+      "tokenExpiry": 3600,
+      "requestMappings": [
+        {
+          "requestParam": "client_id",
+          "match": "zap-admin",
+          "claims": {
+            "sub": "zap-admin",
+            "https://urbanguard.com/rol": "ADMIN",
+            "aud": [
+              "https://urbanguard.com"
+            ]
+          }
+        },
+        {
+          "requestParam": "client_id",
+          "match": "zap-resident",
+          "claims": {
+            "sub": "zap-resident",
+            "https://urbanguard.com/rol": "RESIDENT",
+            "aud": [
+              "https://urbanguard.com"
+            ]
+          }
+        },
+        {
+          "requestParam": "client_id",
+          "match": "zap-guard",
+          "claims": {
+            "sub": "zap-guard",
+            "https://urbanguard.com/rol": "GUARD",
+            "aud": [
+              "https://urbanguard.com"
+            ]
+          }
+        },
+        {
+          "requestParam": "client_id",
+          "match": "zap-norole",
+          "claims": {
+            "sub": "zap-norole",
+            "aud": [
+              "https://urbanguard.com"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

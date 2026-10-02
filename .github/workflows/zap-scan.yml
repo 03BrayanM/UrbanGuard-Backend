@@ -1,0 +1,98 @@
+name: OWASP ZAP API Scan
+
+permissions:
+  contents: read
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'services/**'
+      - 'docker-compose*.yml'
+      - 'infra/**'
+      - 'scripts/ci/**'
+  workflow_dispatch:
+
+jobs:
+  zap-scan:
+    runs-on: ubuntu-latest
+    env:
+      COMPOSE_PROJECT_NAME: urbanguard-backend
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Generate dummy secrets
+        run: bash scripts/ci/generate-dummy-secrets.sh
+        # Note: generate-dummy-secrets.sh currently does chmod 600; adjust if needed (see question)
+        # The script as written: chmod 600 "$SECRETS_DIR"/* - that meets general needs; no change requested
+
+      - name: Set up Docker Compose
+        run: docker compose version
+
+      - name: Create ZAP reports directory
+        run: mkdir -p zap-reports && chmod 777 zap-reports
+
+      - name: Start services with CI override
+        run: |
+          docker compose -f docker-compose.yml -f docker-compose.ci.yml up -d --build --wait --wait-timeout 300
+
+      - name: Show service status on failure (prep)
+        if: failure()
+        run: docker compose -f docker-compose.yml -f docker-compose.ci.yml ps -a
+
+      - name: Scan identity-service (admin)
+        id: zap-identity
+        continue-on-error: true
+        run: |
+          TOKEN=$(bash scripts/ci/get-token.sh admin)
+          docker run --rm --network urbanguard-backend_default \
+            -e ZAP_AUTH_HEADER="Authorization" \
+            -e ZAP_AUTH_HEADER_VALUE="Bearer $TOKEN" \
+            -v "$(pwd)/zap-reports:/zap/wrk" \
+            -v "$(pwd)/infra/ci/zap-rules.tsv:/zap/wrk/zap-rules.tsv:ro" \
+            ghcr.io/zaproxy/zaproxy:stable \
+            zap-api-scan.py \
+            -t http://identity-service:8081/v3/api-docs \
+            -f openapi \
+            -O identity-service \
+            -c /zap/wrk/zap-rules.tsv \
+            -I \
+            -r identity-admin.html
+
+      - name: Scan community-service (norole)
+        id: zap-community
+        continue-on-error: true
+        run: |
+          TOKEN=$(bash scripts/ci/get-token.sh norole)
+          docker run --rm --network urbanguard-backend_default \
+            -e ZAP_AUTH_HEADER="Authorization" \
+            -e ZAP_AUTH_HEADER_VALUE="Bearer $TOKEN" \
+            -v "$(pwd)/zap-reports:/zap/wrk" \
+            -v "$(pwd)/infra/ci/zap-rules.tsv:/zap/wrk/zap-rules.tsv:ro" \
+            ghcr.io/zaproxy/zaproxy:stable \
+            zap-api-scan.py \
+            -t http://community-service:8082/v3/api-docs \
+            -f openapi \
+            -O community-service \
+            -c /zap/wrk/zap-rules.tsv \
+            -I \
+            -r community-norole.html
+
+      - name: Upload ZAP reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zap-reports
+          path: zap-reports/
+
+      - name: Show logs on failure
+        if: failure()
+        run: |
+          echo "=== docker compose logs ==="
+          docker compose -f docker-compose.yml -f docker-compose.ci.yml logs --no-color 2>&1 | tail -200
+
+      - name: Stop and clean up
+        if: always()
+        run: docker compose -f docker-compose.yml -f docker-compose.ci.yml down -v

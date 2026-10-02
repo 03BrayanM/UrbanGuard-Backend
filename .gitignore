@@ -24,3 +24,6 @@
 .secrets/
 
 
+
+# OWASP ZAP reports
+zap-reports/
