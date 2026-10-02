@@ -45,14 +45,19 @@ fi
 
 ISSUER_URL="http://mock-oauth:8080/default/token"
 
+docker pull -q curlimages/curl:8.10.0 >/dev/null 2>&1 || true
+ERR_TMP=$(mktemp)
 RESPONSE=$(docker run --rm --network "$NETWORK" curlimages/curl:8.10.0 -s \
   -d "grant_type=client_credentials" \
   -d "client_id=${CLIENT_ID}" \
   -d "client_secret=x" \
-  "${ISSUER_URL}" 2>&1) || {
-  echo "curl failed: $RESPONSE" >&2
+  "${ISSUER_URL}" 2>"$ERR_TMP") || {
+  echo "curl failed" >&2
+  rm -f "$ERR_TMP"
   exit 1
 }
+rm -f "$ERR_TMP"
+
 
 ACCESS_TOKEN=$(printf '%s' "$RESPONSE" | python3 -c "
 import sys, json
@@ -72,7 +77,7 @@ except Exception as e:
 " 2>/dev/null || true)
 
 if [ -z "$ACCESS_TOKEN" ]; then
-  echo "Failed to extract access_token from response: $RESPONSE" >&2
+  echo "Failed to extract access_token" >&2
   exit 1
 fi
 
