@@ -57,11 +57,15 @@ app:
     admin-role-id: ${AUTH0_ADMIN_ROLE_ID:}
     resident-role-id: ${AUTH0_RESIDENT_ROLE_ID:}
     guard-role-id: ${AUTH0_GUARD_ROLE_ID:}
+    db-connection-id: ${AUTH0_DB_CONNECTION_ID:}
+    password-change-result-url: ${AUTH0_PASSWORD_CHANGE_RESULT_URL:https://app.urbanguard.com/password-changed}
+    password-change-ttl: 300s
   claims:
     # Custom claim definido por UrbanGuard (ARCHITECTURE.md §22). El conjunto_id
     # lo consumen otros servicios; aquí el usuario es puro (sin rol/conjunto).
     rol: https://urbanguard.com/rol
     staff: https://urbanguard.com/staff
+    auth-time: https://urbanguard.com/auth_time
 
 server:
   port: ${SERVER_PORT:8081}

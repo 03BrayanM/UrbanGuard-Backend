@@ -206,21 +206,22 @@ Todos requieren JWT salvo `/actuator/health` y sus subrutas (`SecurityConfig.jav
 
 | Método | Ruta | Origen | Respuesta |
 |---|---|---|---|
-| `GET` | `/fallback/identity` | `forward:` del `CircuitBreaker` `identityServiceCB` | `503` `{timestamp, status, error, message}` |
+| `GET`,`POST` | `/fallback/identity` | `forward:` del `CircuitBreaker` `identityServiceCB` | `503` `{timestamp, status, error, message}` |
 | `GET`,`POST` | `/fallback/community` | `forward:` del `CircuitBreaker` `communityServiceCB` | `503` idem |
 
 Fuente: `FallbackController.java:20-42`. No exponen stack traces ni nombres de clase; el `message`
 es texto fijo en español. Los 403/401 los produce Spring Security, **no** este controller.
 
-### 5.2 Rutas reenviadas (las 5 reales, verificadas por binding del YAML)
+### 5.2 Rutas reenviadas (las 6 reales, verificadas por binding del YAML)
 
 | # | Route ID | Predicados | Destino | Filtros |
 |---|---|---|---|---|
-| 0 | `identity-service` | `Path=/api/users`, `/api/users/me`, `/api/users/{userId}` (sin restricción de método) | `${IDENTITY_SERVICE_URI:http://localhost:8081}` | `AddRequestHeader`, `AddResponseHeader`, `RequestRateLimiter`, `CircuitBreaker identityServiceCB`, `Retry(GET)` |
-| 1 | `community-service` | `Path=/api/activations/verification-requests`, `/api/activations/verifications`, `/api/complexes`, `/api/complexes/{complexId}/join-codes` + `Method=POST` | `${COMMUNITY_SERVICE_URI:http://localhost:8082}` | ídem con `communityServiceCB` |
-| 2 | `community-service-complex-listing` | `Path=/api/complexes` (exacto) + `Method=GET` | idem | ídem con `Retry` |
-| 3 | `community-service-link-code` | `Path=/api/community/conjuntos/codigo/{codigo}` + `Method=GET` | idem | `AddRequestHeader`, `AddResponseHeader`, `RequestRateLimiter`, `CircuitBreaker` — **sin `Retry`** |
-| 4 | `community-service-linking` | `Path=/api/community/solicitudes-vinculacion/**`, `/api/community/me` (sin restricción de método) | idem | ídem que #3, **sin `Retry`** |
+| 0 | `identity-service-password-change` | `Path=/api/users/me/password-change` + `Method=POST` | `${IDENTITY_SERVICE_URI:http://localhost:8081}` | `AddRequestHeader`, `AddResponseHeader`, `RequestRateLimiter(1/min, burst 180, requested 60)`, `CircuitBreaker identityServiceCB` — **sin `Retry`** |
+| 1 | `identity-service` | `Path=/api/users`, `/api/users/me`, `/api/users/{userId}` (sin restricción de método) | `${IDENTITY_SERVICE_URI:http://localhost:8081}` | `AddRequestHeader`, `AddResponseHeader`, `RequestRateLimiter`, `CircuitBreaker identityServiceCB`, `Retry(GET)` |
+| 2 | `community-service` | `Path=/api/activations/verification-requests`, `/api/activations/verifications`, `/api/complexes`, `/api/complexes/{complexId}/join-codes` + `Method=POST` | `${COMMUNITY_SERVICE_URI:http://localhost:8082}` | ídem con `communityServiceCB` |
+| 3 | `community-service-complex-listing` | `Path=/api/complexes` (exacto) + `Method=GET` | idem | ídem con `Retry` |
+| 4 | `community-service-link-code` | `Path=/api/community/conjuntos/codigo/{codigo}` + `Method=GET` | idem | `AddRequestHeader`, `AddResponseHeader`, `RequestRateLimiter`, `CircuitBreaker` — **sin `Retry`** |
+| 5 | `community-service-linking` | `Path=/api/community/solicitudes-vinculacion/**`, `/api/community/me` (sin restricción de método) | idem | ídem que #4, **sin `Retry`** |
 
 Fuente: `application.yaml:76-218` (verificado además por binding real del YAML con
 `GlobalCorsProperties` y `spring.cloud.gateway.routes`).

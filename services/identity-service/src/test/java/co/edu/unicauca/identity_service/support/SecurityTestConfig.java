@@ -35,6 +35,7 @@ public class SecurityTestConfig {
     public static final String AUDIENCE = "https://urbanguard.com";
     public static final String ROL_CLAIM = "https://urbanguard.com/rol";
     public static final String STAFF_CLAIM = "https://urbanguard.com/staff";
+    public static final String AUTH_TIME_CLAIM = "https://urbanguard.com/auth_time";
 
     private static final KeyPair KEY_PAIR = generateKeyPair();
 
@@ -57,13 +58,26 @@ public class SecurityTestConfig {
         return tokenWithIssuerAndAudience(subject, rol, scopes, staff, ISSUER, AUDIENCE);
     }
 
+    public static String tokenWithAuthTime(String subject, Instant authTime) {
+        return tokenWithAuthTime(subject, null, null, authTime);
+    }
+
+    public static String tokenWithAuthTime(String subject, String rol, String scopes, Instant authTime) {
+        return tokenWithIssuerAndAudience(subject, rol, scopes, null, authTime, ISSUER, AUDIENCE);
+    }
+
     public static String tokenWithIssuerAndAudience(
             String subject, String rol, String scopes, String issuer, String audience) {
-        return tokenWithIssuerAndAudience(subject, rol, scopes, null, issuer, audience);
+        return tokenWithIssuerAndAudience(subject, rol, scopes, null, null, issuer, audience);
     }
 
     public static String tokenWithIssuerAndAudience(
             String subject, String rol, String scopes, Boolean staff, String issuer, String audience) {
+        return tokenWithIssuerAndAudience(subject, rol, scopes, staff, null, issuer, audience);
+    }
+
+    public static String tokenWithIssuerAndAudience(
+            String subject, String rol, String scopes, Boolean staff, Instant authTime, String issuer, String audience) {
         RSAKey rsaKey = new RSAKey.Builder((RSAPublicKey) KEY_PAIR.getPublic())
                 .privateKey((RSAPrivateKey) KEY_PAIR.getPrivate())
                 .keyID("test-key")
@@ -84,6 +98,9 @@ public class SecurityTestConfig {
         }
         if (staff != null) {
             claims.claim(STAFF_CLAIM, staff);
+        }
+        if (authTime != null) {
+            claims.claim(AUTH_TIME_CLAIM, authTime.getEpochSecond());
         }
         if (scopes != null && !scopes.isBlank()) {
             claims.claim("scope", scopes);
