@@ -30,10 +30,11 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 import reactor.core.publisher.Mono;
 
@@ -48,14 +49,24 @@ class ApiGatewayApplicationTests {
 
     private static final String ISSUER = "https://issuer.urbanguard.test/";
     private static final String AUDIENCE = "https://urbanguard.test/api";
-    private static final String JOIN_CODES_PATH = "/api/complexes/8f08b636-b69b-40f9-8252-340049437e15/join-codes";
-    private static final String GUARDS_PATH = "/api/complexes/8f08b636-b69b-40f9-8252-340049437e15/guards";
+    private static final String COMPLEX_ID = "8f08b636-b69b-40f9-8252-340049437e15";
+    private static final String INVITATION_ID = "e2718ec7-73aa-48cd-90d8-70b5d8e58c09";
+    private static final String JOIN_CODES_PATH = "/api/complexes/" + COMPLEX_ID + "/join-codes";
+    private static final String GUARDS_PATH = "/api/complexes/" + COMPLEX_ID + "/guards";
+    private static final String VISITOR_INVITATIONS_PATH =
+            "/api/complexes/" + COMPLEX_ID + "/visitor-invitations";
+    private static final String VISITOR_INVITATION_PATH =
+            VISITOR_INVITATIONS_PATH + "/" + INVITATION_ID;
+    private static final String VISITOR_INVITATION_CODE_PATH = VISITOR_INVITATION_PATH + "/code";
     private static final RSAKey SIGNING_KEY = generateKey();
     private static final RSAKey OTHER_KEY = generateKey();
     private static final AtomicInteger communityCalls = new AtomicInteger();
     private static final AtomicInteger identityCalls = new AtomicInteger();
     private static final AtomicReference<ForwardedRequest> lastCommunityForwarded = new AtomicReference<>();
     private static final AtomicReference<ForwardedRequest> lastIdentityForwarded = new AtomicReference<>();
+    private static final AtomicReference<String> lastCommunityBody = new AtomicReference<>();
+    private static final AtomicReference<Map<String, String>> lastCommunityHeaders = new AtomicReference<>();
+    private static final AtomicReference<DownstreamResponse> communityResponse = new AtomicReference<>();
     private static final AtomicBoolean failCommunity = new AtomicBoolean();
     private static final HttpServer communityDownstream = startCommunityDownstream();
     private static final HttpServer identityDownstream = startIdentityDownstream();
@@ -74,6 +85,8 @@ class ApiGatewayApplicationTests {
 
     @BeforeEach
     void allowExistingRateLimiterWithoutRedis() {
+        failCommunity.set(false);
+        communityResponse.set(null);
         when(redisRateLimiter.isAllowed(anyString(), anyString()))
                 .thenReturn(Mono.just(new RateLimiter.Response(true, Map.of())));
     }
@@ -166,6 +179,132 @@ class ApiGatewayApplicationTests {
     }
 
     @Test
+    void visitorInvitationPostPreservesBearerBodyPathCreatedAndNoStore() {
+        String bearer = "Bearer " + token(ISSUER, AUDIENCE, SIGNING_KEY, Instant.now().plusSeconds(300));
+        String requestBody = "{\"visitorName\":\"Ana\",\"guestCount\":2,\"visitDate\":\"2026-10-02\"}";
+        String responseBody = "{\"invitationId\":\"" + INVITATION_ID
+                + "\",\"code\":\"visitor-code\",\"visitDate\":\"2026-10-02\"}";
+        communityResponse.set(new DownstreamResponse(201, responseBody,
+                Map.of("Content-Type", "application/json", "Cache-Control", "no-store")));
+
+        int before = communityCalls.get();
+        webTestClient.post().uri(VISITOR_INVITATIONS_PATH)
+                .header("Authorization", bearer)
+                .header("Content-Type", "application/json")
+                .bodyValue(requestBody)
+                .exchange().expectStatus().isCreated()
+                .expectHeader().valueEquals("Cache-Control", "no-store")
+                .expectBody().json(responseBody);
+
+        assertThat(communityCalls.get()).isEqualTo(before + 1);
+        assertThat(lastCommunityForwarded.get())
+                .isEqualTo(new ForwardedRequest("POST", VISITOR_INVITATIONS_PATH, bearer));
+        assertThat(lastCommunityBody.get()).isEqualTo(requestBody);
+        assertThat(lastCommunityHeaders.get())
+                .containsEntry("Content-Type", "application/json")
+                .containsEntry("X-Gateway-Source", "UrbanGuard-Gateway")
+                .doesNotContainKeys("X-User-Id", "X-User-Roles");
+    }
+
+    @Test
+    void visitorInvitationListPreservesBearerResponseAndNoStore() {
+        String bearer = "Bearer " + token(ISSUER, AUDIENCE, SIGNING_KEY, Instant.now().plusSeconds(300));
+        String responseBody = "[{\"invitationId\":\"" + INVITATION_ID + "\",\"status\":\"ACTIVE\"}]";
+        communityResponse.set(new DownstreamResponse(200, responseBody,
+                Map.of("Content-Type", "application/json", "Cache-Control", "no-store")));
+
+        int before = communityCalls.get();
+        webTestClient.get().uri(VISITOR_INVITATIONS_PATH).header("Authorization", bearer)
+                .exchange().expectStatus().isOk()
+                .expectHeader().valueEquals("Cache-Control", "no-store")
+                .expectBody().json(responseBody);
+
+        assertThat(communityCalls.get()).isEqualTo(before + 1);
+        assertThat(lastCommunityForwarded.get())
+                .isEqualTo(new ForwardedRequest("GET", VISITOR_INVITATIONS_PATH, bearer));
+    }
+
+    @Test
+    void visitorInvitationDetailPreservesPathVariablesAndResponse() {
+        String bearer = "Bearer " + token(ISSUER, AUDIENCE, SIGNING_KEY, Instant.now().plusSeconds(300));
+        String responseBody = "{\"invitationId\":\"" + INVITATION_ID + "\",\"status\":\"PROGRAMMED\"}";
+        communityResponse.set(new DownstreamResponse(200, responseBody,
+                Map.of("Content-Type", "application/json", "Cache-Control", "no-store")));
+
+        int before = communityCalls.get();
+        webTestClient.get().uri(VISITOR_INVITATION_PATH).header("Authorization", bearer)
+                .exchange().expectStatus().isOk()
+                .expectHeader().valueEquals("Cache-Control", "no-store")
+                .expectBody().json(responseBody);
+
+        assertThat(communityCalls.get()).isEqualTo(before + 1);
+        assertThat(lastCommunityForwarded.get())
+                .isEqualTo(new ForwardedRequest("GET", VISITOR_INVITATION_PATH, bearer));
+    }
+
+    @Test
+    void visitorInvitationCodePreservesSuccessGoneAndNoStore() {
+        String bearer = "Bearer " + token(ISSUER, AUDIENCE, SIGNING_KEY, Instant.now().plusSeconds(300));
+        communityResponse.set(new DownstreamResponse(200, "{\"code\":\"visitor-code\"}",
+                Map.of("Content-Type", "application/json", "Cache-Control", "no-store")));
+
+        webTestClient.get().uri(VISITOR_INVITATION_CODE_PATH).header("Authorization", bearer)
+                .exchange().expectStatus().isOk()
+                .expectHeader().valueEquals("Cache-Control", "no-store")
+                .expectBody().jsonPath("$.code").isEqualTo("visitor-code");
+        assertThat(lastCommunityForwarded.get())
+                .isEqualTo(new ForwardedRequest("GET", VISITOR_INVITATION_CODE_PATH, bearer));
+
+        communityResponse.set(new DownstreamResponse(410,
+                "{\"message\":\"El código de la invitación ya no está disponible.\"}",
+                Map.of("Content-Type", "application/json", "Cache-Control", "no-store")));
+        webTestClient.get().uri(VISITOR_INVITATION_CODE_PATH).header("Authorization", bearer)
+                .exchange().expectStatus().isEqualTo(410)
+                .expectHeader().valueEquals("Cache-Control", "no-store")
+                .expectBody().jsonPath("$.message")
+                .isEqualTo("El código de la invitación ya no está disponible.");
+    }
+
+    @Test
+    void visitorInvitationDownstreamFunctionalErrorsArePreserved() {
+        String token = token(ISSUER, AUDIENCE, SIGNING_KEY, Instant.now().plusSeconds(300));
+        for (int status : new int[] {400, 401, 403, 404, 410, 500, 502, 503, 504}) {
+            communityResponse.set(new DownstreamResponse(status, "{\"status\":" + status + "}",
+                    Map.of("Content-Type", "application/json", "Cache-Control", "no-store")));
+            int before = communityCalls.get();
+            webTestClient.get().uri(VISITOR_INVITATION_CODE_PATH)
+                    .headers(headers -> headers.setBearerAuth(token))
+                    .exchange().expectStatus().isEqualTo(status)
+                    .expectHeader().valueEquals("Cache-Control", "no-store")
+                    .expectBody().jsonPath("$.status").isEqualTo(status);
+            int expectedAttempts = status >= 500 ? 4 : 1;
+            assertThat(communityCalls.get()).isEqualTo(before + expectedAttempts);
+        }
+    }
+
+    @Test
+    void visitorInvitationRoutesRejectMissingInvalidJwtAndUnsupportedMethods() {
+        int before = communityCalls.get();
+        webTestClient.get().uri(VISITOR_INVITATIONS_PATH).exchange().expectStatus().isUnauthorized();
+        webTestClient.get().uri(VISITOR_INVITATIONS_PATH)
+                .header("Authorization", "Bearer malformed")
+                .exchange().expectStatus().isUnauthorized();
+
+        String token = token(ISSUER, AUDIENCE, SIGNING_KEY, Instant.now().plusSeconds(300));
+        webTestClient.post().uri(VISITOR_INVITATION_PATH)
+                .headers(headers -> headers.setBearerAuth(token))
+                .bodyValue("{}").exchange().expectStatus().isNotFound();
+        webTestClient.put().uri(VISITOR_INVITATIONS_PATH)
+                .headers(headers -> headers.setBearerAuth(token))
+                .bodyValue("{}").exchange().expectStatus().isNotFound();
+        webTestClient.get().uri(VISITOR_INVITATION_CODE_PATH + "/extra")
+                .headers(headers -> headers.setBearerAuth(token))
+                .exchange().expectStatus().isNotFound();
+        assertThat(communityCalls.get()).isEqualTo(before);
+
+        }
+
+    @Test
     void complexListingGetPreservesExactPathBearerAndDownstreamResponse() {
         String bearer = "Bearer " + token(ISSUER, AUDIENCE, SIGNING_KEY, Instant.now().plusSeconds(300));
         int communityBefore = communityCalls.get();
@@ -190,6 +329,26 @@ class ApiGatewayApplicationTests {
         assertThat(identityCalls.get()).isEqualTo(before + 1);
         assertThat(communityCalls.get()).isEqualTo(communityBefore);
         assertThat(lastIdentityForwarded.get()).isEqualTo(new ForwardedRequest("GET", "/api/users/me", bearer));
+    }
+
+    @Test
+    void existingCommunityRoutesRemainRoutable() {
+        String bearer = "Bearer " + token(ISSUER, AUDIENCE, SIGNING_KEY, Instant.now().plusSeconds(300));
+        Map<String, String> requests = Map.of(
+                "/api/community/me", "GET",
+                "/api/community/conjuntos/codigo/ABC123", "GET",
+                "/api/community/solicitudes-vinculacion", "POST",
+                "/api/community/solicitudes-vinculacion/" + INVITATION_ID, "GET"
+        );
+        for (Map.Entry<String, String> request : requests.entrySet()) {
+            int before = communityCalls.get();
+            webTestClient.method(org.springframework.http.HttpMethod.valueOf(request.getValue()))
+                    .uri(request.getKey()).header("Authorization", bearer)
+                    .exchange().expectStatus().isNoContent();
+            assertThat(communityCalls.get()).isEqualTo(before + 1);
+            assertThat(lastCommunityForwarded.get())
+                    .isEqualTo(new ForwardedRequest(request.getValue(), request.getKey(), bearer));
+        }
     }
 
     @Test
@@ -238,21 +397,22 @@ class ApiGatewayApplicationTests {
     }
 
     @Test
-    void configuredCorsOriginCanPreflightComplexListingGetWithoutBearer() {
+    void configuredCorsOriginCanPreflightVisitorGetAndPostWithoutBearer() {
         assertThat(gatewayCors.getCorsConfigurations()).containsKey("/**");
         assertThat(gatewayCors.getCorsConfigurations().get("/**").getAllowedOrigins())
                 .contains("http://localhost:3000");
-        assertThat(gatewayCors.getCorsConfigurations().get("/**").getAllowedMethods()).contains("GET");
+        assertThat(gatewayCors.getCorsConfigurations().get("/**").getAllowedMethods())
+                .contains("GET", "POST");
         assertThat(gatewayCors.getCorsConfigurations().get("/**").getAllowedHeaders())
                 .contains("Authorization", "Content-Type");
         WebTestClient.bindToServer().baseUrl("http://127.0.0.1:" + port).build()
-                .options().uri("/api/complexes")
+                .options().uri(VISITOR_INVITATIONS_PATH)
                 .header("Origin", "http://localhost:3000")
-                .header("Access-Control-Request-Method", "GET")
+                .header("Access-Control-Request-Method", "POST")
                 .header("Access-Control-Request-Headers", "authorization,content-type")
                 .exchange().expectStatus().isOk()
                 .expectHeader().valueEquals("Access-Control-Allow-Origin", "http://localhost:3000");
-        webTestClient.get().uri("/api/complexes").exchange().expectStatus().isUnauthorized();
+        webTestClient.get().uri(VISITOR_INVITATIONS_PATH).exchange().expectStatus().isUnauthorized();
     }
 
     @Test
@@ -273,6 +433,22 @@ class ApiGatewayApplicationTests {
             webTestClient.get().uri("/api/complexes")
                     .headers(headers -> headers.setBearerAuth(token))
                     .exchange().expectStatus().isEqualTo(503);
+        } finally {
+            failCommunity.set(false);
+        }
+    }
+
+    @Test
+    void visitorInvitationTransportFailureUsesFallbackForGetAndPost() {
+        String token = token(ISSUER, AUDIENCE, SIGNING_KEY, Instant.now().plusSeconds(300));
+        failCommunity.set(true);
+        try {
+            webTestClient.get().uri(VISITOR_INVITATIONS_PATH)
+                    .headers(headers -> headers.setBearerAuth(token))
+                    .exchange().expectStatus().isEqualTo(503);
+            webTestClient.post().uri(VISITOR_INVITATIONS_PATH)
+                    .headers(headers -> headers.setBearerAuth(token))
+                    .bodyValue("{}").exchange().expectStatus().isEqualTo(503);
         } finally {
             failCommunity.set(false);
         }
@@ -349,7 +525,7 @@ class ApiGatewayApplicationTests {
                 }
             });
             server.createContext("/", exchange -> {
-                exchange.getRequestBody().readAllBytes();
+                byte[] requestBody = exchange.getRequestBody().readAllBytes();
                 communityCalls.incrementAndGet();
                 if (failCommunity.get()) {
                     exchange.close();
@@ -358,6 +534,29 @@ class ApiGatewayApplicationTests {
                 lastCommunityForwarded.set(new ForwardedRequest(exchange.getRequestMethod(),
                         exchange.getRequestURI().getRawPath(),
                         exchange.getRequestHeaders().getFirst("Authorization")));
+                lastCommunityBody.set(new String(requestBody, StandardCharsets.UTF_8));
+                Map<String, String> forwardedHeaders = new HashMap<>();
+                for (String header : new String[] {
+                        "Content-Type", "X-Gateway-Source", "X-User-Id", "X-User-Roles"
+                }) {
+                    String value = exchange.getRequestHeaders().getFirst(header);
+                    if (value != null) {
+                        forwardedHeaders.put(header, value);
+                    }
+                }
+                lastCommunityHeaders.set(forwardedHeaders);
+
+                DownstreamResponse configuredResponse = communityResponse.get();
+                if (configuredResponse != null) {
+                    configuredResponse.headers().forEach((name, value) ->
+                            exchange.getResponseHeaders().set(name, value));
+                    byte[] body = configuredResponse.body().getBytes(StandardCharsets.UTF_8);
+                    exchange.sendResponseHeaders(configuredResponse.status(), body.length);
+                    try (var output = exchange.getResponseBody()) {
+                        output.write(body);
+                    }
+                    return;
+                }
                 if ("GET".equals(exchange.getRequestMethod())
                         && "/api/complexes".equals(exchange.getRequestURI().getRawPath())) {
                     byte[] body = "[]".getBytes(StandardCharsets.UTF_8);
@@ -398,5 +597,8 @@ class ApiGatewayApplicationTests {
     }
 
     private record ForwardedRequest(String method, String path, String authorization) {
+    }
+
+    private record DownstreamResponse(int status, String body, Map<String, String> headers) {
     }
 }

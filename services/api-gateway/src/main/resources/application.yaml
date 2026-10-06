@@ -197,6 +197,72 @@ spring:
                 name: communityServiceCB
                 fallbackUri: forward:/fallback/community
 
+        # Invitaciones de visitante UG-23/UG-88: colección (crear/listar)
+        - id: community-service-visitor-invitations
+          uri: ${COMMUNITY_SERVICE_URI:http://localhost:8082}
+          predicates:
+            - Path=/api/complexes/{complexId}/visitor-invitations
+            - Method=GET,POST
+          filters:
+            - AddRequestHeader=X-Gateway-Source, UrbanGuard-Gateway
+            - AddResponseHeader=X-Gateway-Version, 1.0.0
+
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: 10
+                redis-rate-limiter.burstCapacity: 20
+                redis-rate-limiter.requestedTokens: 1
+                key-resolver: "#{@userKeyResolver}"
+
+            - name: CircuitBreaker
+              args:
+                name: communityServiceCB
+                fallbackUri: forward:/fallback/community
+
+            - name: Retry
+              args:
+                retries: 3
+                statuses: BAD_GATEWAY, SERVICE_UNAVAILABLE, GATEWAY_TIMEOUT
+                methods: GET
+                backoff:
+                  firstBackoff: 100ms
+                  maxBackoff: 1000ms
+                  factor: 2
+                  basedOnPreviousValue: true
+
+        # Invitaciones de visitante UG-88: detalle y recuperación del código
+        - id: community-service-visitor-invitation-queries
+          uri: ${COMMUNITY_SERVICE_URI:http://localhost:8082}
+          predicates:
+            - Path=/api/complexes/{complexId}/visitor-invitations/{invitationId}, /api/complexes/{complexId}/visitor-invitations/{invitationId}/code
+            - Method=GET
+          filters:
+            - AddRequestHeader=X-Gateway-Source, UrbanGuard-Gateway
+            - AddResponseHeader=X-Gateway-Version, 1.0.0
+
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: 10
+                redis-rate-limiter.burstCapacity: 20
+                redis-rate-limiter.requestedTokens: 1
+                key-resolver: "#{@userKeyResolver}"
+
+            - name: CircuitBreaker
+              args:
+                name: communityServiceCB
+                fallbackUri: forward:/fallback/community
+
+            - name: Retry
+              args:
+                retries: 3
+                statuses: BAD_GATEWAY, SERVICE_UNAVAILABLE, GATEWAY_TIMEOUT
+                methods: GET
+                backoff:
+                  firstBackoff: 100ms
+                  maxBackoff: 1000ms
+                  factor: 2
+                  basedOnPreviousValue: true
+
         # Listado autenticado de conjuntos del usuario (ruta exacta, solo GET)
         - id: community-service-complex-listing
           uri: ${COMMUNITY_SERVICE_URI:http://localhost:8082}

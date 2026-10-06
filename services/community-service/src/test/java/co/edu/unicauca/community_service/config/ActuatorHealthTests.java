@@ -21,6 +21,9 @@ import co.edu.unicauca.community_service.service.ComplexListingService;
 import co.edu.unicauca.community_service.service.ComplexOnboardingService;
 import co.edu.unicauca.community_service.service.JoinCodeService;
 import co.edu.unicauca.community_service.service.JoinCodeRotationTransaction;
+import co.edu.unicauca.community_service.service.VisitorInvitationQueryService;
+import co.edu.unicauca.community_service.service.VisitorInvitationService;
+import co.edu.unicauca.community_service.service.VisitorInvitationTransaction;
 
 @SpringBootTest(properties = {
 	"AUTH0_ISSUER_URI=https://issuer.test/",
@@ -71,6 +74,15 @@ class ActuatorHealthTests {
 
 	@MockitoBean
 	private MembershipRepository membershipRepository;
+
+	@MockitoBean
+	private VisitorInvitationService visitorInvitationService;
+
+	@MockitoBean
+	private VisitorInvitationQueryService visitorInvitationQueryService;
+
+	@MockitoBean
+	private VisitorInvitationTransaction visitorInvitationTransaction;
 
 	@Test
 	void healthIsPublicAndDoesNotExposeSensitiveDetails() throws Exception {
