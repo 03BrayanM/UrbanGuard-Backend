@@ -9,20 +9,29 @@ import co.edu.unicauca.identity_service.client.auth0.Auth0Client.Auth0User;
 import co.edu.unicauca.identity_service.dto.CreateUserRequest;
 import co.edu.unicauca.identity_service.dto.UserResponse;
 import co.edu.unicauca.identity_service.entity.Usuario;
+import co.edu.unicauca.identity_service.config.ClaimsProperties;
 import co.edu.unicauca.identity_service.exception.Auth0Exception;
 import co.edu.unicauca.identity_service.exception.ExternalServiceException;
 import co.edu.unicauca.identity_service.exception.InvalidAuthenticatedSubjectException;
+import co.edu.unicauca.identity_service.exception.PasswordChangeNotAllowedException;
+import co.edu.unicauca.identity_service.exception.ReauthenticationRequiredException;
 import co.edu.unicauca.identity_service.exception.ResourceNotFoundException;
 import co.edu.unicauca.identity_service.mapper.UserMapper;
 import co.edu.unicauca.identity_service.repository.UserRepository;
+import co.edu.unicauca.identity_service.security.Claims;
 import org.hibernate.exception.ConstraintViolationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.stereotype.Service;
+
+import java.time.Duration;
+import java.time.Instant;
 
 /**
  * Reglas de negocio de Identity Service (usuario puro). El controller NO
@@ -64,10 +73,63 @@ public class UserService {
 
     private final UserRepository repository;
     private final Auth0Client auth0Client;
+    private final ClaimsProperties claimsProperties;
 
     public UserService(UserRepository repository, Auth0Client auth0Client) {
+        this(repository, auth0Client, new ClaimsProperties("https://urbanguard.com/rol", "https://urbanguard.com/staff", "https://urbanguard.com/auth_time"));
+    }
+
+    @Autowired
+    public UserService(UserRepository repository, Auth0Client auth0Client, ClaimsProperties claimsProperties) {
         this.repository = repository;
         this.auth0Client = auth0Client;
+        this.claimsProperties = claimsProperties;
+    }
+
+    /**
+     * Emite un ticket de cambio de contraseña en Auth0 para el usuario autenticado.
+     * Aplica validación estricta en orden:
+     * 1. Usuario local activo (403 si no existe o inactivo).
+     * 2. No token M2M (sub no debe terminar en @clients).
+     * 3. sub con prefijo auth0| (422 si es federado/social).
+     * 4. auth_time presente y <= 5 minutos de antigüedad (401 REAUTH_REQUIRED).
+     * 5. Creación del ticket en Auth0 y retorno de su URL sin registrarla.
+     */
+    public String createPasswordChangeTicket(Jwt jwt) {
+        String sub = jwt != null ? jwt.getSubject() : null;
+        if (sub == null || sub.isBlank()) {
+            throw new AccessDeniedException("Subject no autenticado");
+        }
+
+        // 1. Usuario local activo; si no, 403
+        Usuario user = repository.findByAuth0Subject(sub)
+                .orElseThrow(() -> new AccessDeniedException("Usuario no encontrado o inactivo"));
+        if (!user.isActivo()) {
+            throw new AccessDeniedException("Cuenta de usuario inactiva");
+        }
+
+        // 2. Token no M2M (sub termina en @clients)
+        if (sub.endsWith("@clients")) {
+            throw new AccessDeniedException("Operación no permitida para clientes máquina a máquina");
+        }
+
+        // 3. sub con prefijo auth0|; si no, 422
+        if (!sub.startsWith("auth0|")) {
+            throw new PasswordChangeNotAllowedException(
+                    "El cambio de contraseña solo está disponible para cuentas nativas de usuario y contraseña");
+        }
+
+        // 4. auth_time presente y no más viejo de 5 minutos (300 s)
+        Instant authTime = Claims.authTime(jwt, claimsProperties)
+                .orElseThrow(() -> new ReauthenticationRequiredException("REAUTH_REQUIRED"));
+
+        Duration age = Duration.between(authTime, Instant.now());
+        if (age.getSeconds() > 300) {
+            throw new ReauthenticationRequiredException("REAUTH_REQUIRED");
+        }
+
+        // 5. Crear el ticket (la URL es credencial temporal: no se registra ni se persiste)
+        return auth0Client.createPasswordChangeTicket(sub);
     }
 
     /**

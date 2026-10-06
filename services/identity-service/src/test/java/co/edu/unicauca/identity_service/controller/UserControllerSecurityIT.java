@@ -391,4 +391,75 @@ class UserControllerSecurityIT {
                         .header("Authorization", "Bearer " + tokenResidente()))
                 .andExpect(status().isForbidden());
     }
+
+    // ------------------------------------------------------------ password-change ticket
+
+    @Test
+    @DisplayName("password-change sin token → 401")
+    void passwordChangeSinTokenEs401() throws Exception {
+        mvc.perform(post("/api/users/me/password-change"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    @DisplayName("password-change con auth_time reciente → 200, no-store y body con url")
+    void passwordChangeConAuthTimeRecienteEs200() throws Exception {
+        seedUsuario("auth0|pwd1", "pwd1@example.com");
+        when(auth0Client.createPasswordChangeTicket("auth0|pwd1"))
+                .thenReturn("https://urbanguard-test.auth0.com/u/reset-password?ticket=test-ticket");
+
+        String token = SecurityTestConfig.tokenWithAuthTime("auth0|pwd1", java.time.Instant.now().minusSeconds(30));
+
+        mvc.perform(post("/api/users/me/password-change")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.url").value("https://urbanguard-test.auth0.com/u/reset-password?ticket=test-ticket"));
+    }
+
+    @Test
+    @DisplayName("password-change con auth_time viejo (>5 min) → 401 REAUTH_REQUIRED")
+    void passwordChangeConAuthTimeViejoEs401() throws Exception {
+        seedUsuario("auth0|pwd2", "pwd2@example.com");
+        String token = SecurityTestConfig.tokenWithAuthTime("auth0|pwd2", java.time.Instant.now().minusSeconds(400));
+
+        mvc.perform(post("/api/users/me/password-change")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.message").value("REAUTH_REQUIRED"));
+    }
+
+    @Test
+    @DisplayName("password-change sin claim auth_time → 401 REAUTH_REQUIRED")
+    void passwordChangeSinAuthTimeEs401() throws Exception {
+        seedUsuario("auth0|pwd3", "pwd3@example.com");
+        String token = SecurityTestConfig.token("auth0|pwd3", "RESIDENT", null);
+
+        mvc.perform(post("/api/users/me/password-change")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.message").value("REAUTH_REQUIRED"));
+    }
+
+    @Test
+    @DisplayName("password-change con token M2M → 403")
+    void passwordChangeConTokenM2MEs403() throws Exception {
+        seedUsuario("backend-service@clients", "m2m@example.com");
+        String token = SecurityTestConfig.tokenWithAuthTime("backend-service@clients", java.time.Instant.now());
+
+        mvc.perform(post("/api/users/me/password-change")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    @DisplayName("password-change con proveedor social no auth0| → 422")
+    void passwordChangeConSubjectSocialEs422() throws Exception {
+        seedUsuario("google-oauth2|12345", "social@example.com");
+        String token = SecurityTestConfig.tokenWithAuthTime("google-oauth2|12345", java.time.Instant.now());
+
+        mvc.perform(post("/api/users/me/password-change")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isUnprocessableEntity());
+    }
 }
