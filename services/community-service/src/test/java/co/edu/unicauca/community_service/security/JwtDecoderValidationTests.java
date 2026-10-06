@@ -31,6 +31,8 @@ import org.springframework.test.web.servlet.MockMvc;
 import co.edu.unicauca.community_service.service.VisitorInvitationService;
 import co.edu.unicauca.community_service.service.VisitorInvitationQueryService;
 import co.edu.unicauca.community_service.service.VisitorInvitationTransaction;
+import co.edu.unicauca.community_service.service.VisitorInvitationValidationService;
+import co.edu.unicauca.community_service.service.VisitorInvitationValidationTransaction;
 import co.edu.unicauca.community_service.repository.JoinCodeRepository;
 import co.edu.unicauca.community_service.repository.JoinRequestRepository;
 import co.edu.unicauca.community_service.repository.MembershipRepository;
@@ -72,6 +74,12 @@ class JwtDecoderValidationTests {
 
 	@MockitoBean
 	private VisitorInvitationTransaction visitorInvitationTransaction;
+
+	@MockitoBean
+	private VisitorInvitationValidationService visitorInvitationValidationService;
+
+	@MockitoBean
+	private VisitorInvitationValidationTransaction visitorInvitationValidationTransaction;
 
 	@MockitoBean
 	private ComplexCreationTransaction creation;
