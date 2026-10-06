@@ -16,6 +16,10 @@ import java.time.ZoneId;
 import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
@@ -520,6 +524,186 @@ class VisitorInvitationPostgresTests {
         }
         assertThat(allLogs).doesNotContain(TEST_KEY, "f".repeat(64),
                 java.util.HexFormat.of().formatHex(alteredCiphertext));
+    }
+
+    @Test
+    void guardConsumesTodayAndResidentHistoryReflectsUsedWithoutRecoverableCode() throws Exception {
+        ResidentialComplex complex = complexWithRole(MembershipRole.RESIDENT);
+        JsonNode created = create(complex.getId(), "Ana", 3, TODAY);
+        UUID invitationId = UUID.fromString(created.get("invitationId").asText());
+        String code = created.get("code").asText();
+        String cryptoBefore = storedCrypto(invitationId);
+        memberships.deleteAll();
+        memberships.save(new Membership(USER, complex, MembershipRole.GUARD, null));
+
+        String json = mvc.perform(validationRequest(complex.getId(), code))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.invitationId").value(invitationId.toString()))
+                .andExpect(jsonPath("$.visitorName").value("Ana"))
+                .andExpect(jsonPath("$.guestCount").value(3))
+                .andExpect(jsonPath("$.visitDate").value(TODAY.toString()))
+                .andExpect(jsonPath("$.status").value("USED"))
+                .andExpect(result -> assertThat(result.getResponse().getHeader("Cache-Control")).contains("no-store"))
+                .andReturn().getResponse().getContentAsString();
+        assertNoSecretFields(json);
+        Instant usedAt = Instant.parse(mapper.readTree(json).get("usedAt").asText());
+        assertThat(usedAt).isEqualTo(NOW);
+        assertThat(jdbc.queryForObject("SELECT status FROM visitor_invitations WHERE id=?", String.class,
+                invitationId)).isEqualTo("USED");
+        assertThat(jdbc.queryForObject("SELECT used_at FROM visitor_invitations WHERE id=?",
+                java.sql.Timestamp.class, invitationId).toInstant()).isEqualTo(usedAt);
+        assertThat(storedCrypto(invitationId)).isEqualTo(cryptoBefore);
+
+        mvc.perform(validationRequest(complex.getId(), code))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.reason").value("USED"))
+                .andExpect(result -> assertThat(result.getResponse().getHeader("Cache-Control")).contains("no-store"));
+        assertThat(jdbc.queryForObject("SELECT used_at FROM visitor_invitations WHERE id=?",
+                java.sql.Timestamp.class, invitationId).toInstant()).isEqualTo(usedAt);
+
+        memberships.deleteAll();
+        memberships.save(new Membership(USER, complex, MembershipRole.RESIDENT, "1"));
+        mvc.perform(get("/api/complexes/{complexId}/visitor-invitations/{invitationId}", complex.getId(), invitationId)
+                .header("Authorization", "Bearer " + TOKEN))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("USED"));
+        mvc.perform(get("/api/complexes/{complexId}/visitor-invitations/{invitationId}/code", complex.getId(), invitationId)
+                .header("Authorization", "Bearer " + TOKEN)).andExpect(status().isGone());
+    }
+
+    @Test
+    void validationRejectsExpiredFutureAndUsedWithoutChangingStoredUsage() throws Exception {
+        ResidentialComplex complex = complexWithRole(MembershipRole.GUARD);
+        String expired = token(1);
+        String future = token(2);
+        String used = token(3);
+        UUID expiredId = insertScannable(complex.getId(), expired, TODAY.minusDays(1), "ACTIVE", null, 71);
+        UUID futureId = insertScannable(complex.getId(), future, TODAY.plusDays(1), "ACTIVE", null, 72);
+        Instant originalUsage = NOW.minusSeconds(60);
+        UUID usedId = insertScannable(complex.getId(), used, TODAY, "USED", originalUsage, 73);
+
+        mvc.perform(validationRequest(complex.getId(), expired)).andExpect(status().isGone())
+                .andExpect(jsonPath("$.reason").value("EXPIRED"));
+        mvc.perform(validationRequest(complex.getId(), future)).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.reason").value("NOT_YET_VALID"));
+        mvc.perform(validationRequest(complex.getId(), used)).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.reason").value("USED"));
+        assertThat(jdbc.queryForObject("SELECT status FROM visitor_invitations WHERE id=?", String.class,
+                expiredId)).isEqualTo("ACTIVE");
+        assertThat(jdbc.queryForObject("SELECT used_at FROM visitor_invitations WHERE id=?",
+                java.sql.Timestamp.class, expiredId)).isNull();
+        assertThat(jdbc.queryForObject("SELECT used_at FROM visitor_invitations WHERE id=?",
+                java.sql.Timestamp.class, futureId)).isNull();
+        assertThat(jdbc.queryForObject("SELECT used_at FROM visitor_invitations WHERE id=?",
+                java.sql.Timestamp.class, usedId).toInstant()).isEqualTo(originalUsage);
+    }
+
+    @Test
+    void validationEnforcesGuardMembershipAndUniformMissingOrForeignToken() throws Exception {
+        ResidentialComplex guardComplex = complexWithRole(MembershipRole.GUARD);
+        ResidentialComplex other = complexes.save(new ResidentialComplex(
+                "Otro " + UUID.randomUUID(), "Calle 2", "Popayán", 10));
+        String foreignCode = token(4);
+        insertScannable(other.getId(), foreignCode, TODAY, "ACTIVE", null, 74);
+        String missingResponse = mvc.perform(validationRequest(guardComplex.getId(), token(5)))
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.reason").value("INVALID_TOKEN"))
+                .andReturn().getResponse().getContentAsString();
+        String foreignResponse = mvc.perform(validationRequest(guardComplex.getId(), foreignCode))
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.reason").value("INVALID_TOKEN"))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(foreignResponse).isEqualTo(missingResponse);
+        mvc.perform(validationRequest(other.getId(), foreignCode)).andExpect(status().isForbidden());
+        mvc.perform(validationRequest(UUID.randomUUID(), foreignCode)).andExpect(status().isNotFound());
+        mvc.perform(post("/api/complexes/{complexId}/visitor-invitations/validation", guardComplex.getId())
+                .contentType("application/json").content("{\"code\":\"" + foreignCode + "\"}"))
+                .andExpect(status().isUnauthorized());
+
+        memberships.deleteAll();
+        mvc.perform(validationRequest(guardComplex.getId(), foreignCode)).andExpect(status().isForbidden());
+        for (MembershipRole role : List.of(MembershipRole.RESIDENT, MembershipRole.ADMIN)) {
+            memberships.save(new Membership(USER, guardComplex, role,
+                    role == MembershipRole.RESIDENT ? "1" : null));
+            mvc.perform(validationRequest(guardComplex.getId(), foreignCode)).andExpect(status().isForbidden());
+            memberships.deleteAll();
+        }
+    }
+
+    @Test
+    void validationRejectsMalformedAndForgedBodies() throws Exception {
+        ResidentialComplex complex = complexWithRole(MembershipRole.GUARD);
+        for (String body : List.of("{}", "{\"code\":12}", "{\"code\":null}",
+                "{\"code\":\"abc\"}", "{\"code\":\"AAAAAAAAAAAAAAAAAAAAAB\"}",
+                "{\"code\":\"AAAAAAAAAAAAAAAAAAAAAA=\"}",
+                "{\"code\":\"AAAAAAAAAAAAAAAAAAAAAA\",\"role\":\"GUARD\"}")) {
+            mvc.perform(validationBody(complex.getId(), body)).andExpect(status().isBadRequest());
+        }
+    }
+
+    @Test
+    void simultaneousValidationsPermitExactlyOneConsumption() throws Exception {
+        ResidentialComplex complex = complexWithRole(MembershipRole.GUARD);
+        String code = token(6);
+        UUID invitationId = insertScannable(complex.getId(), code, TODAY, "ACTIVE", null, 76);
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            java.util.concurrent.Callable<org.springframework.mock.web.MockHttpServletResponse> attempt = () -> {
+                ready.countDown();
+                assertThat(start.await(10, TimeUnit.SECONDS)).isTrue();
+                return mvc.perform(validationRequest(complex.getId(), code)).andReturn().getResponse();
+            };
+            Future<org.springframework.mock.web.MockHttpServletResponse> first = executor.submit(attempt);
+            Future<org.springframework.mock.web.MockHttpServletResponse> second = executor.submit(attempt);
+            assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+            var responses = List.of(first.get(20, TimeUnit.SECONDS), second.get(20, TimeUnit.SECONDS));
+            assertThat(responses.stream().map(org.springframework.mock.web.MockHttpServletResponse::getStatus).toList())
+                    .containsExactlyInAnyOrder(200, 409);
+            var rejected = responses.stream().filter(response -> response.getStatus() == 409).findFirst().orElseThrow();
+            assertThat(mapper.readTree(rejected.getContentAsString()).get("reason").asText()).isEqualTo("USED");
+        }
+        assertThat(jdbc.queryForObject("SELECT status FROM visitor_invitations WHERE id=?", String.class,
+                invitationId)).isEqualTo("USED");
+        assertThat(jdbc.queryForObject("SELECT used_at FROM visitor_invitations WHERE id=?",
+                java.sql.Timestamp.class, invitationId)).isNotNull();
+    }
+
+    private org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder validationRequest(
+            UUID complexId, String code) {
+        return validationBody(complexId, "{\"code\":\"" + code + "\"}");
+    }
+
+    private org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder validationBody(
+            UUID complexId, String body) {
+        return post("/api/complexes/{complexId}/visitor-invitations/validation", complexId)
+                .header("Authorization", "Bearer " + TOKEN)
+                .contentType("application/json").content(body);
+    }
+
+    private String token(int value) {
+        byte[] bytes = new byte[16];
+        Arrays.fill(bytes, (byte) value);
+        return java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+    }
+
+    private UUID insertScannable(UUID complexId, String code, LocalDate date, String status,
+            Instant usedAt, int seed) {
+        UUID id = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO visitor_invitations(id,complex_id,creator_user_id,visitor_name,guest_count,
+                    visit_date,token_hash,encrypted_token,encryption_iv,encryption_key_version,status,created_at,used_at)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+                """, id, complexId, USER, "Ana", 2, java.sql.Date.valueOf(date), hasher.hash(code),
+                new byte[] {(byte) seed}, filledIv(seed), 1, status,
+                java.sql.Timestamp.from(NOW.minusSeconds(120)),
+                usedAt == null ? null : java.sql.Timestamp.from(usedAt));
+        return id;
+    }
+
+    private String storedCrypto(UUID invitationId) {
+        return jdbc.queryForObject("""
+                SELECT token_hash || ':' || encode(encrypted_token, 'hex') || ':' ||
+                       encode(encryption_iv, 'hex') || ':' || encryption_key_version::text
+                  FROM visitor_invitations WHERE id=?
+                """, String.class, invitationId);
     }
 
     private JsonNode create(UUID complexId, String name, int count, LocalDate date) throws Exception {

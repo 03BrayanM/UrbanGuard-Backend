@@ -10,9 +10,39 @@ import co.edu.unicauca.community_service.entity.VisitorInvitation;
 import co.edu.unicauca.community_service.entity.VisitorInvitationStatus;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.repository.query.Param;
 
 public interface VisitorInvitationRepository extends JpaRepository<VisitorInvitation, UUID> {
+
+    @Query("""
+            select v.id as id, v.visitorName as visitorName, v.guestCount as guestCount,
+                   v.visitDate as visitDate, v.status as status, v.usedAt as usedAt
+            from VisitorInvitation v
+            where v.tokenHash = :tokenHash and v.complex.id = :complexId
+            """)
+    Optional<ValidationProjection> findValidationByHashAndComplex(
+            @Param("tokenHash") String tokenHash, @Param("complexId") UUID complexId);
+
+    @Modifying
+    @Query(value = """
+            UPDATE visitor_invitations
+               SET status = 'USED', used_at = :usedAt
+             WHERE token_hash = :tokenHash AND complex_id = :complexId
+               AND status = 'ACTIVE' AND visit_date = :today
+            """, nativeQuery = true)
+    int consumeIfActiveToday(@Param("tokenHash") String tokenHash,
+            @Param("complexId") UUID complexId, @Param("today") LocalDate today,
+            @Param("usedAt") Instant usedAt);
+
+    interface ValidationProjection {
+        UUID getId();
+        String getVisitorName();
+        Integer getGuestCount();
+        LocalDate getVisitDate();
+        VisitorInvitationStatus getStatus();
+        Instant getUsedAt();
+    }
 
     @Query("""
             select v.id as id,

@@ -7,9 +7,13 @@ import co.edu.unicauca.community_service.dto.request.CreateVisitorInvitationRequ
 import co.edu.unicauca.community_service.dto.response.CreateVisitorInvitationResponse;
 import co.edu.unicauca.community_service.dto.response.VisitorInvitationCodeResponse;
 import co.edu.unicauca.community_service.dto.response.VisitorInvitationResponse;
+import co.edu.unicauca.community_service.dto.response.VisitorInvitationValidationError;
+import co.edu.unicauca.community_service.dto.response.VisitorInvitationValidationResponse;
 import co.edu.unicauca.community_service.exception.ApiException;
+import co.edu.unicauca.community_service.exception.VisitorInvitationValidationException;
 import co.edu.unicauca.community_service.service.VisitorInvitationQueryService;
 import co.edu.unicauca.community_service.service.VisitorInvitationService;
+import co.edu.unicauca.community_service.service.VisitorInvitationValidationService;
 import co.edu.unicauca.community_service.validation.StrictRequestParser;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.CacheControl;
@@ -17,6 +21,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -30,16 +35,31 @@ import tools.jackson.databind.ObjectMapper;
 public class VisitorInvitationController {
     private final VisitorInvitationService creationService;
     private final VisitorInvitationQueryService queryService;
+    private final VisitorInvitationValidationService validationService;
     private final StrictRequestParser parser;
     private final ObjectMapper objectMapper;
 
     public VisitorInvitationController(VisitorInvitationService creationService,
-            VisitorInvitationQueryService queryService,
+            VisitorInvitationQueryService queryService, VisitorInvitationValidationService validationService,
             StrictRequestParser parser, ObjectMapper objectMapper) {
         this.creationService = creationService;
         this.queryService = queryService;
+        this.validationService = validationService;
         this.parser = parser;
         this.objectMapper = objectMapper;
+    }
+
+    @PostMapping("/validation")
+    public ResponseEntity<VisitorInvitationValidationResponse> validate(@PathVariable UUID complexId,
+            @RequestBody String body, @AuthenticationPrincipal Jwt jwt) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(validationService.validate(complexId, body, jwt.getTokenValue()));
+    }
+
+    @ExceptionHandler(VisitorInvitationValidationException.class)
+    public ResponseEntity<VisitorInvitationValidationError> validationError(VisitorInvitationValidationException ex) {
+        return ResponseEntity.status(ex.getStatus()).cacheControl(CacheControl.noStore())
+                .body(new VisitorInvitationValidationError(ex.getReason(), ex.getMessage()));
     }
 
     @PostMapping

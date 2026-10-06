@@ -230,6 +230,28 @@ spring:
                   factor: 2
                   basedOnPreviousValue: true
 
+        # Validación de visitante UG-24/UG-25/UG-26: POST de consumo, sin Retry
+        - id: community-service-visitor-invitation-validation
+          uri: ${COMMUNITY_SERVICE_URI:http://localhost:8082}
+          predicates:
+            - Path=/api/complexes/{complexId}/visitor-invitations/validation
+            - Method=POST
+          filters:
+            - AddRequestHeader=X-Gateway-Source, UrbanGuard-Gateway
+            - AddResponseHeader=X-Gateway-Version, 1.0.0
+
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: 10
+                redis-rate-limiter.burstCapacity: 20
+                redis-rate-limiter.requestedTokens: 1
+                key-resolver: "#{@userKeyResolver}"
+
+            - name: CircuitBreaker
+              args:
+                name: communityServiceCB
+                fallbackUri: forward:/fallback/community
+
         # Invitaciones de visitante UG-88: detalle y recuperación del código
         - id: community-service-visitor-invitation-queries
           uri: ${COMMUNITY_SERVICE_URI:http://localhost:8082}

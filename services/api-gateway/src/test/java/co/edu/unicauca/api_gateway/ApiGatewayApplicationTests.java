@@ -58,6 +58,7 @@ class ApiGatewayApplicationTests {
     private static final String VISITOR_INVITATION_PATH =
             VISITOR_INVITATIONS_PATH + "/" + INVITATION_ID;
     private static final String VISITOR_INVITATION_CODE_PATH = VISITOR_INVITATION_PATH + "/code";
+    private static final String VISITOR_VALIDATION_PATH = VISITOR_INVITATIONS_PATH + "/validation";
     private static final RSAKey SIGNING_KEY = generateKey();
     private static final RSAKey OTHER_KEY = generateKey();
     private static final AtomicInteger communityCalls = new AtomicInteger();
@@ -204,6 +205,91 @@ class ApiGatewayApplicationTests {
                 .containsEntry("Content-Type", "application/json")
                 .containsEntry("X-Gateway-Source", "UrbanGuard-Gateway")
                 .doesNotContainKeys("X-User-Id", "X-User-Roles");
+    }
+
+    @Test
+    void visitorValidationPostPreservesRequestAndSuccessResponse() {
+        String bearer = "Bearer " + token(ISSUER, AUDIENCE, SIGNING_KEY, Instant.now().plusSeconds(300));
+        String requestBody = "{\"code\":\"visitor-secret\"}";
+        String responseBody = "{\"invitationId\":\"" + INVITATION_ID
+                + "\",\"visitorName\":\"Ana\",\"guestCount\":3,\"visitDate\":\"2026-10-06\","
+                + "\"status\":\"USED\",\"usedAt\":\"2026-10-06T12:00:00Z\"}";
+        communityResponse.set(new DownstreamResponse(200, responseBody,
+                Map.of("Content-Type", "application/json", "Cache-Control", "no-store")));
+
+        int before = communityCalls.get();
+        webTestClient.post().uri(VISITOR_VALIDATION_PATH)
+                .header("Authorization", bearer)
+                .header("Content-Type", "application/json")
+                .bodyValue(requestBody)
+                .exchange().expectStatus().isOk()
+                .expectHeader().valueEquals("Cache-Control", "no-store")
+                .expectBody().json(responseBody);
+
+        assertThat(communityCalls.get()).isEqualTo(before + 1);
+        assertThat(lastCommunityForwarded.get())
+                .isEqualTo(new ForwardedRequest("POST", VISITOR_VALIDATION_PATH, bearer));
+        assertThat(lastCommunityBody.get()).isEqualTo(requestBody);
+        assertThat(lastCommunityHeaders.get())
+                .containsEntry("Content-Type", "application/json")
+                .doesNotContainKeys("X-User-Id", "X-User-Roles");
+    }
+
+    @Test
+    void visitorValidationErrorsPassThroughWithoutRetry() {
+        String bearer = "Bearer " + token(ISSUER, AUDIENCE, SIGNING_KEY, Instant.now().plusSeconds(300));
+        for (Map.Entry<Integer, String> caseValue : Map.of(
+                400, "BAD_REQUEST", 401, "UNAUTHORIZED", 403, "FORBIDDEN", 404, "INVALID_TOKEN",
+                410, "EXPIRED", 500, "SERVER_ERROR").entrySet()) {
+            assertValidationErrorPassesThrough(bearer, caseValue.getKey(), caseValue.getValue());
+        }
+        assertValidationErrorPassesThrough(bearer, 409, "USED");
+        assertValidationErrorPassesThrough(bearer, 409, "NOT_YET_VALID");
+    }
+
+    private void assertValidationErrorPassesThrough(String bearer, int status, String reason) {
+        String responseBody = "{\"reason\":\"" + reason + "\",\"message\":\"rejected\"}";
+        communityResponse.set(new DownstreamResponse(status, responseBody,
+                Map.of("Content-Type", "application/json", "Cache-Control", "no-store")));
+        int before = communityCalls.get();
+        webTestClient.post().uri(VISITOR_VALIDATION_PATH)
+                .header("Authorization", bearer)
+                .header("Content-Type", "application/json")
+                .bodyValue("{\"code\":\"visitor-secret\"}")
+                .exchange().expectStatus().isEqualTo(status)
+                .expectHeader().valueEquals("Cache-Control", "no-store")
+                .expectBody().json(responseBody);
+        assertThat(communityCalls.get()).isEqualTo(before + 1);
+    }
+
+    @Test
+    void visitorValidationConnectionFailureDoesNotRetry() {
+        String bearer = "Bearer " + token(ISSUER, AUDIENCE, SIGNING_KEY, Instant.now().plusSeconds(300));
+        failCommunity.set(true);
+        int before = communityCalls.get();
+        webTestClient.post().uri(VISITOR_VALIDATION_PATH)
+                .header("Authorization", bearer)
+                .header("Content-Type", "application/json")
+                .bodyValue("{\"code\":\"visitor-secret\"}")
+                .exchange().expectStatus().isEqualTo(503);
+        assertThat(communityCalls.get()).isEqualTo(before + 1);
+    }
+
+    @Test
+    void visitorValidationRejectsMissingAndInvalidJwtBeforeRouting() {
+        int before = communityCalls.get();
+        webTestClient.post().uri(VISITOR_VALIDATION_PATH).bodyValue("{}")
+                .exchange().expectStatus().isUnauthorized();
+        webTestClient.post().uri(VISITOR_VALIDATION_PATH)
+                .header("Authorization", "Bearer malformed").bodyValue("{}")
+                .exchange().expectStatus().isUnauthorized();
+        assertThat(communityCalls.get()).isEqualTo(before);
+
+        String bearer = "Bearer " + token(ISSUER, AUDIENCE, SIGNING_KEY, Instant.now().plusSeconds(300));
+        webTestClient.put().uri(VISITOR_VALIDATION_PATH)
+                .header("Authorization", bearer).bodyValue("{}")
+                .exchange().expectStatus().isNotFound();
+        assertThat(communityCalls.get()).isEqualTo(before);
     }
 
     @Test
@@ -406,7 +492,7 @@ class ApiGatewayApplicationTests {
         assertThat(gatewayCors.getCorsConfigurations().get("/**").getAllowedHeaders())
                 .contains("Authorization", "Content-Type");
         WebTestClient.bindToServer().baseUrl("http://127.0.0.1:" + port).build()
-                .options().uri(VISITOR_INVITATIONS_PATH)
+                .options().uri(VISITOR_VALIDATION_PATH)
                 .header("Origin", "http://localhost:3000")
                 .header("Access-Control-Request-Method", "POST")
                 .header("Access-Control-Request-Headers", "authorization,content-type")
