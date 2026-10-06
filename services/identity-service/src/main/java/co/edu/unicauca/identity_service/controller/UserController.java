@@ -3,12 +3,15 @@ package co.edu.unicauca.identity_service.controller;
 import java.util.List;
 
 import co.edu.unicauca.identity_service.dto.CreateUserRequest;
+import co.edu.unicauca.identity_service.dto.PasswordChangeTicketResponse;
 import co.edu.unicauca.identity_service.dto.UpdateUserRequest;
 import co.edu.unicauca.identity_service.dto.CurrentUserResponse;
 import co.edu.unicauca.identity_service.dto.UserResponse;
 import co.edu.unicauca.identity_service.service.UserService;
 import jakarta.validation.Valid;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -32,6 +35,8 @@ import org.springframework.web.bind.annotation.RestController;
  *   <dd>Lectura administrativa (rol ADMIN o SUPERADMIN de plataforma).</dd>
  *   <dt>{@code GET /api/users/me}</dt>
  *   <dd>Identidad actual desde JWT, con JIT y UUID interno.</dd>
+ *   <dt>{@code POST /api/users/me/password-change}</dt>
+ *   <dd>Generación de ticket Auth0 para cambio seguro de contraseña (con auth_time reciente).</dd>
  *   <dt>{@code DELETE /api/users/{userId}}</dt>
  *   <dd>Desactivación (HU-006), rol ADMIN o SUPERADMIN.</dd>
  *   <dt>{@code GET/PUT /api/users/me}</dt>
@@ -63,6 +68,19 @@ public class UserController {
     @PreAuthorize("isAuthenticated()")
     public CurrentUserResponse me(@AuthenticationPrincipal Jwt jwt) {
         return new CurrentUserResponse(userService.resolveAuthenticatedSubject(jwt.getSubject()));
+    }
+
+    /**
+     * Genera un ticket de cambio de contraseña para el usuario autenticado.
+     * Retorna 200 con {"url": "..."} y Cache-Control: no-store para evitar almacenamiento de la credencial.
+     */
+    @PostMapping("/me/password-change")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<PasswordChangeTicketResponse> createPasswordChangeTicket(@AuthenticationPrincipal Jwt jwt) {
+        String ticketUrl = userService.createPasswordChangeTicket(jwt);
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .body(new PasswordChangeTicketResponse(ticketUrl));
     }
 
     @GetMapping("/{userId}")

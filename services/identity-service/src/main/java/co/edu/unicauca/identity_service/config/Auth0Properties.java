@@ -20,5 +20,14 @@ public record Auth0Properties(
         Duration timeout,
         String adminRoleId,
         String residentRoleId,
-        String guardRoleId) {
+        String guardRoleId,
+        String dbConnectionId,
+        String passwordChangeResultUrl,
+        Duration passwordChangeTtl) {
+
+    public Auth0Properties {
+        if (passwordChangeTtl == null) {
+            passwordChangeTtl = Duration.ofSeconds(300);
+        }
+    }
 }

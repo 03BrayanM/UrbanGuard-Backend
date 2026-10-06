@@ -71,6 +71,32 @@ spring:
       routes:
 
         # ───────────────────────────────────────────────────────
+        # IDENTITY SERVICE - Password Change Ticket
+        # ───────────────────────────────────────────────────────
+        - id: identity-service-password-change
+          uri: ${IDENTITY_SERVICE_URI:http://localhost:8081}
+          predicates:
+            - Path=/api/users/me/password-change
+            - Method=POST
+          filters:
+            - AddRequestHeader=X-Gateway-Source, UrbanGuard-Gateway
+            - AddResponseHeader=X-Gateway-Version, 1.0.0
+
+            # Rate Limiting estricto (1 por minuto tras ráfaga)
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: 1
+                redis-rate-limiter.burstCapacity: 180
+                redis-rate-limiter.requestedTokens: 60
+                key-resolver: "#{@userKeyResolver}"
+
+            # Circuit Breaker sin Retry (POST no idempotente)
+            - name: CircuitBreaker
+              args:
+                name: identityServiceCB
+                fallbackUri: forward:/fallback/identity
+
+        # ───────────────────────────────────────────────────────
         # IDENTITY SERVICE (Auth/Users)
         # ───────────────────────────────────────────────────────
         - id: identity-service

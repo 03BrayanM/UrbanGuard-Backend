@@ -456,6 +456,76 @@ class Auth0ClientTest {
                 });
     }
 
+    @Test
+    void creaTicketDeCambioDePasswordExitosamente() {
+        expectToken();
+        server.expect(pathPartMatcher("/api/v2/tickets/password-change"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("\"user_id\":\"auth0|user123\"")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("\"ttl_sec\":300")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("\"mark_email_as_verified\":false")))
+                .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("\"email\""))))
+                .andRespond(withSuccess("{\"ticket\":\"https://test.domain/u/reset-password?ticket=sec123\"}", JSON));
+
+        String ticketUrl = client.createPasswordChangeTicket("auth0|user123");
+
+        assertThat(ticketUrl).isEqualTo("https://test.domain/u/reset-password?ticket=sec123");
+    }
+
+    @Test
+    void fallaSiRespuestaDeAuth0NoContieneTicket() {
+        expectToken();
+        server.expect(pathPartMatcher("/api/v2/tickets/password-change"))
+                .andExpect(method(HttpMethod.POST))
+                .andRespond(withSuccess("{}", JSON));
+
+        assertThatThrownBy(() -> client.createPasswordChangeTicket("auth0|user123"))
+                .isInstanceOf(Auth0Exception.class)
+                .satisfies(error -> {
+                    Auth0Exception exception = (Auth0Exception) error;
+                    assertThat(exception.getStatus()).isEqualTo(HttpStatus.BAD_GATEWAY);
+                    assertThat(exception.getCode()).isEqualTo("MISSING_TICKET");
+                });
+    }
+
+    @Test
+    void fallaSiAuth0Responde500EnTicketsYNoFiltraDatos() {
+        expectToken();
+        expectError(HttpMethod.POST, "/api/v2/tickets/password-change", HttpStatus.INTERNAL_SERVER_ERROR,
+                "{\"message\":\"Error interno en Auth0\",\"errorCode\":\"INTERNAL_ERROR\"}");
+
+        assertThatThrownBy(() -> client.createPasswordChangeTicket("auth0|user123"))
+                .isInstanceOf(Auth0Exception.class)
+                .satisfies(error -> {
+                    Auth0Exception exception = (Auth0Exception) error;
+                    assertThat(exception.getStatus()).isEqualTo(HttpStatus.BAD_GATEWAY);
+                    assertThat(exception.getMessage()).isEqualTo("Error interno en Auth0");
+                    assertThat(exception.getMessage()).doesNotContain("ticket");
+                });
+    }
+
+    @Test
+    void fallaCon503SiHayErrorDeTransporteAlCrearTicket() {
+        expectToken();
+        server.expect(pathPartMatcher("/api/v2/tickets/password-change"))
+                .andExpect(method(HttpMethod.POST))
+                .andRespond(withException(new IOException("Timeout de conexión")));
+
+        assertThatThrownBy(() -> client.createPasswordChangeTicket("auth0|user123"))
+                .isInstanceOf(Auth0Exception.class)
+                .satisfies(error -> {
+                    Auth0Exception exception = (Auth0Exception) error;
+                    assertThat(exception.getStatus()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+                    assertThat(exception.getCode()).isEqualTo("AUTH0_UNAVAILABLE");
+                });
+    }
+
+    @Test
+    void validaQueUserIdNoEsteEnBlancoAlCrearTicket() {
+        assertThatThrownBy(() -> client.createPasswordChangeTicket("   "))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
     private void expectToken() {
         expectToken("{\"access_token\":\"token\",\"expires_in\":3600}");
     }
@@ -493,6 +563,6 @@ class Auth0ClientTest {
 
     private static Auth0Properties properties(String admin, String resident, String guard) {
         return new Auth0Properties("test.domain", "client", "secret", "audience", "conn",
-                Duration.ofSeconds(3), admin, resident, guard);
+                Duration.ofSeconds(3), admin, resident, guard, null, null, Duration.ofSeconds(300));
     }
 }

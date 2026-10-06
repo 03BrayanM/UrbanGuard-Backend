@@ -22,7 +22,7 @@ class SecurityConfigTest {
     private static final String STAFF_CLAIM = "https://urbanguard.com/staff";
 
     private final SecurityConfig securityConfig = new SecurityConfig();
-    private final ClaimsProperties claimsProperties = new ClaimsProperties(ROL_CLAIM, STAFF_CLAIM);
+    private final ClaimsProperties claimsProperties = new ClaimsProperties(ROL_CLAIM, STAFF_CLAIM, "https://urbanguard.com/auth_time");
 
     @Test
     void shouldMapScopeAndRolClaims() {

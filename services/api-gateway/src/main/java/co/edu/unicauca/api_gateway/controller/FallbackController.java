@@ -21,7 +21,7 @@ import java.util.Map;
 @RequestMapping("/fallback")
 public class FallbackController {
 
-    @GetMapping("/identity")
+    @RequestMapping(value = "/identity", method = {RequestMethod.GET, RequestMethod.POST})
     public ResponseEntity<Map<String, Object>> identityFallback() {
         return buildServiceUnavailable("El servicio de identidad no está disponible temporalmente.");
     }

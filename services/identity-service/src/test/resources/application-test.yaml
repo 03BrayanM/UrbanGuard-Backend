@@ -39,6 +39,9 @@ app:
     admin-role-id: rol_test_admin
     resident-role-id: rol_test_resident
     guard-role-id: rol_test_guard
+    db-connection-id: con_test123
+    password-change-result-url: https://app.urbanguard.com/password-changed
+    password-change-ttl: 300s
 
 logging:
   level:
