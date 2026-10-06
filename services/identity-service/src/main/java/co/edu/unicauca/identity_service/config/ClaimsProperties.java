@@ -14,5 +14,5 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * independiente de cualquier rol o pertenencia a conjuntos.
  */
 @ConfigurationProperties(prefix = "app.claims")
-public record ClaimsProperties(String rol, String staff) {
+public record ClaimsProperties(String rol, String staff, String authTime) {
 }

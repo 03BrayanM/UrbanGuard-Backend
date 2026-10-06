@@ -33,7 +33,7 @@ class Auth0OrganizationServiceTest {
     @BeforeEach
     void setUp() {
         Auth0Properties props = new Auth0Properties(
-                "test.domain", "client", "secret", "aud",                 "conn", Duration.ofSeconds(3), "rol_admin", "rol_resident", "rol_guard");
+                "test.domain", "client", "secret", "aud", "conn", Duration.ofSeconds(3), "rol_admin", "rol_resident", "rol_guard", null, null, Duration.ofSeconds(300));
         service = new Auth0OrganizationService(auth0Client, props);
     }
 

@@ -263,6 +263,6 @@ class Auth0OrganizationServiceCoverageTest {
 
     private static Auth0Properties properties(String admin, String resident, String guard) {
         return new Auth0Properties("test.domain", "client", "secret", "aud", "conn",
-                Duration.ofSeconds(3), admin, resident, guard);
+                Duration.ofSeconds(3), admin, resident, guard, null, null, Duration.ofSeconds(300));
     }
 }

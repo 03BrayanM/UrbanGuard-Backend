@@ -197,12 +197,17 @@ Base `http://localhost:8081`. Sin versión en la ruta ni prefijo global.
 |---|---|---|---|
 | `POST` | `/api/users` | `ADMIN` \| `SUPERADMIN` \| `SCOPE_write:users` (M2M) | `201` `UserResponse` (HU-039) |
 | `GET` | `/api/users/me` | `isAuthenticated()` | `200` `CurrentUserResponse` `{id: UUID}` |
+| `POST` | `/api/users/me/password-change` | `isAuthenticated()` | `200` `{"url": "..."}` (`Cache-Control: no-store`) |
 | `GET` | `/{userId}` | `ADMIN` \| `SUPERADMIN` | `200` `UserResponse` (404 si inactivo) |
 | `GET` | (raíz) | `ADMIN` \| `SUPERADMIN` | `200` `UserResponse[]` (solo activos) |
 | `DELETE` | `/{userId}` | `ADMIN` \| `SUPERADMIN` | `204` sin cuerpo (HU-006) |
 
 `GET /api/users/me` no acepta selector de usuario: el id sale siempre de `sub` del JWT
 (`UserController.java:61-66`); cuenta local inactiva → **403** (`UserService.java:90-92`).
+
+`POST /api/users/me/password-change` genera un ticket de Auth0 para el usuario interactivo
+(exige cuenta activa, no M2M, prefijo `auth0|` y `auth_time` fresco $\le$ 300 s).
+**No modifica la entidad local `Usuario` ni la base de datos**. Responde con `Cache-Control: no-store`.
 
 **Endpoints S2S** (`X-Internal-Key` obligatorio; `permitAll` salvo donde se indica)
 

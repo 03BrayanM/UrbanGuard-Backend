@@ -38,7 +38,12 @@ import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.hibernate.exception.ConstraintViolationException;
+import co.edu.unicauca.identity_service.exception.PasswordChangeNotAllowedException;
+import co.edu.unicauca.identity_service.exception.ReauthenticationRequiredException;
+import java.time.Instant;
+import static org.mockito.Mockito.mock;
 
 /**
  * Unit tests de {@link UserService}. Auth0 SIEMPRE mockeado (§34): jamás llamadas
@@ -947,6 +952,142 @@ class UserServiceTest {
             doThrow(error).when(auth0Client).assignUserRole(AUTH0_ID, "ADMIN");
 
             assertThatThrownBy(() -> service.promoteRole(AUTH0_ID, "ADMIN")).isSameAs(error);
+        }
+    }
+
+    @Nested
+    @DisplayName("createPasswordChangeTicket")
+    class CreatePasswordChangeTicketTests {
+
+        private Jwt mockJwt(String subject, Instant authTime) {
+            Jwt jwt = mock(Jwt.class);
+            lenient().when(jwt.getSubject()).thenReturn(subject);
+            if (authTime != null) {
+                lenient().when(jwt.getClaim("https://urbanguard.com/auth_time")).thenReturn(authTime);
+            }
+            return jwt;
+        }
+
+        @Test
+        @DisplayName("Regla 1: usuario no encontrado en base local → 403")
+        void rechazaSiUsuarioNoExisteEnBdLocal() {
+            Jwt jwt = mockJwt(AUTH0_ID, Instant.now());
+            when(repository.findByAuth0Subject(AUTH0_ID)).thenReturn(Optional.empty());
+
+            assertThatThrownBy(() -> service.createPasswordChangeTicket(jwt))
+                    .isInstanceOf(AccessDeniedException.class)
+                    .hasMessageContaining("Usuario no encontrado o inactivo");
+            verify(auth0Client, never()).createPasswordChangeTicket(any());
+        }
+
+        @Test
+        @DisplayName("Regla 1: usuario inactivo en base local → 403")
+        void rechazaSiUsuarioEstaInactivo() {
+            Jwt jwt = mockJwt(AUTH0_ID, Instant.now());
+            Usuario inactivo = usuarioActivo();
+            inactivo.setActivo(false);
+            when(repository.findByAuth0Subject(AUTH0_ID)).thenReturn(Optional.of(inactivo));
+
+            assertThatThrownBy(() -> service.createPasswordChangeTicket(jwt))
+                    .isInstanceOf(AccessDeniedException.class)
+                    .hasMessageContaining("inactiva");
+            verify(auth0Client, never()).createPasswordChangeTicket(any());
+        }
+
+        @Test
+        @DisplayName("Regla 2: token M2M (sub termina en @clients) → 403")
+        void rechazaTokenM2M() {
+            String m2mSub = "my-service-client@clients";
+            Jwt jwt = mockJwt(m2mSub, Instant.now());
+            Usuario user = Usuario.of(m2mSub, "m2m@example.com", "M2M", "Client", "+573000000000");
+            when(repository.findByAuth0Subject(m2mSub)).thenReturn(Optional.of(user));
+
+            assertThatThrownBy(() -> service.createPasswordChangeTicket(jwt))
+                    .isInstanceOf(AccessDeniedException.class)
+                    .hasMessageContaining("máquina a máquina");
+            verify(auth0Client, never()).createPasswordChangeTicket(any());
+        }
+
+        @Test
+        @DisplayName("Regla 3: sub no comienza con auth0| (proveedor social/federado) → 422")
+        void rechazaSubjectFederadoOSocial() {
+            String socialSub = "google-oauth2|123456789";
+            Jwt jwt = mockJwt(socialSub, Instant.now());
+            Usuario user = Usuario.of(socialSub, "google@example.com", "Google", "User", "+573000000000");
+            when(repository.findByAuth0Subject(socialSub)).thenReturn(Optional.of(user));
+
+            assertThatThrownBy(() -> service.createPasswordChangeTicket(jwt))
+                    .isInstanceOf(PasswordChangeNotAllowedException.class)
+                    .hasMessageContaining("cuentas nativas de usuario y contraseña");
+            verify(auth0Client, never()).createPasswordChangeTicket(any());
+        }
+
+        @Test
+        @DisplayName("Regla 4: auth_time ausente → 401 REAUTH_REQUIRED")
+        void rechazaSiAuthTimeAusente() {
+            Jwt jwt = mockJwt(AUTH0_ID, null);
+            when(repository.findByAuth0Subject(AUTH0_ID)).thenReturn(Optional.of(usuarioActivo()));
+
+            assertThatThrownBy(() -> service.createPasswordChangeTicket(jwt))
+                    .isInstanceOf(ReauthenticationRequiredException.class)
+                    .hasMessage("REAUTH_REQUIRED");
+            verify(auth0Client, never()).createPasswordChangeTicket(any());
+        }
+
+        @Test
+        @DisplayName("Regla 4: auth_time mayor a 5 minutos (300 s) → 401 REAUTH_REQUIRED")
+        void rechazaSiAuthTimeEsMayorA300Segundos() {
+            Jwt jwt = mockJwt(AUTH0_ID, Instant.now().minusSeconds(305));
+            when(repository.findByAuth0Subject(AUTH0_ID)).thenReturn(Optional.of(usuarioActivo()));
+
+            assertThatThrownBy(() -> service.createPasswordChangeTicket(jwt))
+                    .isInstanceOf(ReauthenticationRequiredException.class)
+                    .hasMessage("REAUTH_REQUIRED");
+            verify(auth0Client, never()).createPasswordChangeTicket(any());
+        }
+
+        @Test
+        @DisplayName("Regla 5 (Caso feliz): usuario activo, no-M2M, auth0|, auth_time fresco → crea ticket")
+        void creaTicketExitosamente() {
+            Jwt jwt = mockJwt(AUTH0_ID, Instant.now().minusSeconds(60));
+            when(repository.findByAuth0Subject(AUTH0_ID)).thenReturn(Optional.of(usuarioActivo()));
+            when(auth0Client.createPasswordChangeTicket(AUTH0_ID))
+                    .thenReturn("https://test.domain/u/reset-password?ticket=sec123");
+
+            String ticketUrl = service.createPasswordChangeTicket(jwt);
+
+            assertThat(ticketUrl).isEqualTo("https://test.domain/u/reset-password?ticket=sec123");
+            verify(auth0Client).createPasswordChangeTicket(AUTH0_ID);
+        }
+
+        @Test
+        @DisplayName("Fallback: sin namespaced pero con auth_time estándar fresco → crea ticket")
+        void creaTicketConAuthTimeEstandar() {
+            Jwt jwt = mock(Jwt.class);
+            lenient().when(jwt.getSubject()).thenReturn(AUTH0_ID);
+            lenient().when(jwt.getClaim("auth_time")).thenReturn(Instant.now().minusSeconds(17));
+            when(repository.findByAuth0Subject(AUTH0_ID)).thenReturn(Optional.of(usuarioActivo()));
+            when(auth0Client.createPasswordChangeTicket(AUTH0_ID))
+                    .thenReturn("https://test.domain/u/reset-password?ticket=sec123");
+
+            String ticketUrl = service.createPasswordChangeTicket(jwt);
+
+            assertThat(ticketUrl).isEqualTo("https://test.domain/u/reset-password?ticket=sec123");
+            verify(auth0Client).createPasswordChangeTicket(AUTH0_ID);
+        }
+
+        @Test
+        @DisplayName("Fallback: auth_time estándar viejo (>300 s) → 401 REAUTH_REQUIRED")
+        void rechazaSiAuthTimeEstandarEsViejo() {
+            Jwt jwt = mock(Jwt.class);
+            lenient().when(jwt.getSubject()).thenReturn(AUTH0_ID);
+            lenient().when(jwt.getClaim("auth_time")).thenReturn(Instant.now().minusSeconds(600));
+            when(repository.findByAuth0Subject(AUTH0_ID)).thenReturn(Optional.of(usuarioActivo()));
+
+            assertThatThrownBy(() -> service.createPasswordChangeTicket(jwt))
+                    .isInstanceOf(ReauthenticationRequiredException.class)
+                    .hasMessage("REAUTH_REQUIRED");
+            verify(auth0Client, never()).createPasswordChangeTicket(any());
         }
     }
 }

@@ -302,6 +302,41 @@ public class Auth0Client {
                 .exchange((req, res) -> parse(res, OBJECT)));
     }
 
+    /**
+     * Genera un ticket de cambio de contraseña en Auth0 para el usuario especificado.
+     * La URL devuelta en el campo ticket es una credencial temporal sensible y NUNCA debe loguearse.
+     */
+    public String createPasswordChangeTicket(String userId) {
+        if (userId == null || userId.isBlank()) {
+            throw new IllegalArgumentException("userId no puede estar vacío");
+        }
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("user_id", userId);
+        if (props.dbConnectionId() != null && !props.dbConnectionId().isBlank()) {
+            body.put("connection_id", props.dbConnectionId());
+        }
+        long ttlSec = props.passwordChangeTtl() != null ? props.passwordChangeTtl().toSeconds() : 300;
+        body.put("ttl_sec", ttlSec);
+        if (props.passwordChangeResultUrl() != null && !props.passwordChangeResultUrl().isBlank()) {
+            body.put("result_url", props.passwordChangeResultUrl());
+        }
+        body.put("mark_email_as_verified", false);
+
+        Map<String, Object> response = execute(() -> managementClient.post()
+                .uri(uri("/api/v2/tickets/password-change"))
+                .header(HttpHeaders.AUTHORIZATION, bearer())
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(body)
+                .exchange((req, res) -> parse(res, OBJECT)));
+
+        Object ticketObj = response.get("ticket");
+        if (ticketObj == null || ticketObj.toString().isBlank()) {
+            throw new Auth0Exception(HttpStatus.BAD_GATEWAY,
+                    "Auth0 no devolvió el ticket de cambio de contraseña", "MISSING_TICKET");
+        }
+        return ticketObj.toString();
+    }
+
     // ------------------------------------------------------------- helpers
 
     private String uri(String path) {
