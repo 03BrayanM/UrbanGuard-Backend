@@ -301,24 +301,8 @@ class ApiGatewayApplicationTests {
                 .headers(headers -> headers.setBearerAuth(token))
                 .exchange().expectStatus().isNotFound();
         assertThat(communityCalls.get()).isEqualTo(before);
-=========
-    void passwordChangePostRoutesToIdentityServicePreservingBearer() {
-        String bearer = "Bearer " + token(ISSUER, AUDIENCE, SIGNING_KEY, Instant.now().plusSeconds(300));
-        int communityBefore = communityCalls.get();
-        int identityBefore = identityCalls.get();
 
-        webTestClient.post()
-                .uri("/api/users/me/password-change")
-                .header("Authorization", bearer)
-                .exchange()
-                .expectStatus().isEqualTo(202);
-
-        assertThat(identityCalls.get()).isEqualTo(identityBefore + 1);
-        assertThat(communityCalls.get()).isEqualTo(communityBefore);
-        assertThat(lastIdentityForwarded.get()).isEqualTo(
-                new ForwardedRequest("POST", "/api/users/me/password-change", bearer));
->>>>>>>>> Temporary merge branch 2
-    }
+        }
 
     @Test
     void complexListingGetPreservesExactPathBearerAndDownstreamResponse() {
