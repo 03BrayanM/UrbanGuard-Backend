@@ -1,0 +1,40 @@
+name: security-service CI
+
+on:
+  push:
+    branches: [ main, feature/* ]
+    paths:
+      - 'services/security-service/**'
+      - '.github/workflows/security-service-ci.yml'
+      - 'docker-compose.yml'
+      - '.env.example'
+      - 'infra/postgres/init/01-create-databases.sh'
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'services/security-service/**'
+      - '.github/workflows/security-service-ci.yml'
+      - 'docker-compose.yml'
+      - '.env.example'
+      - 'infra/postgres/init/01-create-databases.sh'
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/security-service
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: temurin
+          cache: maven
+      - name: Build, test and measure coverage
+        run: mvn -B verify
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: security-service-jacoco
+          path: services/security-service/target/site/jacoco/

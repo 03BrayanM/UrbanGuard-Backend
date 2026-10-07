@@ -15,6 +15,12 @@ services:
       COMMUNITY_DB_NAME: ${COMMUNITY_DB_NAME:-urbanguard_community}
       COMMUNITY_DB_USER: ${COMMUNITY_DB_USER:-community}
       COMMUNITY_DB_PASSWORD_FILE: /run/secrets/COMMUNITY_DB_PASSWORD
+      SECURITY_DB_NAME: ${SECURITY_DB_NAME:-urbanguard_security}
+      SECURITY_DB_USER: ${SECURITY_DB_USER:-security}
+      SECURITY_DB_PASSWORD_FILE: /run/secrets/SECURITY_DB_PASSWORD
+      NOTIFICATION_DB_NAME: ${NOTIFICATION_DB_NAME:-urbanguard_notification}
+      NOTIFICATION_DB_USER: ${NOTIFICATION_DB_USER:-notification}
+      NOTIFICATION_DB_PASSWORD_FILE: /run/secrets/NOTIFICATION_DB_PASSWORD
     secrets:
       - source: postgres_admin_password
         target: POSTGRES_ADMIN_PASSWORD
@@ -22,6 +28,10 @@ services:
         target: IDENTITY_DB_PASSWORD
       - source: community_db_password
         target: COMMUNITY_DB_PASSWORD
+      - source: security_db_password
+        target: SECURITY_DB_PASSWORD
+      - source: notification_db_password
+        target: NOTIFICATION_DB_PASSWORD
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./infra/postgres/init:/docker-entrypoint-initdb.d:ro
@@ -43,6 +53,90 @@ services:
       interval: 5s
       timeout: 3s
       retries: 12
+
+  rabbitmq:
+    image: rabbitmq:4-alpine
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - "export RABBITMQ_DEFAULT_PASS=$$(cat /run/secrets/RABBITMQ_PASSWORD); exec docker-entrypoint.sh rabbitmq-server"
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USERNAME:-urbanguard}
+    secrets:
+      - source: rabbitmq_password
+        target: RABBITMQ_PASSWORD
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  security-service:
+    build:
+      context: ./services/security-service
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      SPRING_CONFIG_IMPORT: optional:configtree:/run/secrets/
+      SERVER_PORT: 8083
+      SECURITY_DB_URL: jdbc:postgresql://postgres:5432/${SECURITY_DB_NAME:-urbanguard_security}
+      SECURITY_DB_USER: ${SECURITY_DB_USER:-security}
+      AUTH0_ISSUER_URI: ${AUTH0_ISSUER_URI:-https://your-tenant.us.auth0.com/}
+      AUTH0_AUDIENCE: ${AUTH0_AUDIENCE:-https://urbanguard.com}
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USERNAME: ${RABBITMQ_USERNAME:-urbanguard}
+    secrets:
+      - source: security_db_password
+        target: spring.datasource.password
+      - source: rabbitmq_password
+        target: spring.rabbitmq.password
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8083/actuator/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  notification-service:
+    build:
+      context: ./services/notification-service
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      SPRING_CONFIG_IMPORT: optional:configtree:/run/secrets/
+      SERVER_PORT: 8084
+      NOTIFICATION_DB_URL: jdbc:postgresql://postgres:5432/${NOTIFICATION_DB_NAME:-urbanguard_notification}
+      NOTIFICATION_DB_USER: ${NOTIFICATION_DB_USER:-notification}
+      AUTH0_ISSUER_URI: ${AUTH0_ISSUER_URI:-https://your-tenant.us.auth0.com/}
+      AUTH0_AUDIENCE: ${AUTH0_AUDIENCE:-https://urbanguard.com}
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USERNAME: ${RABBITMQ_USERNAME:-urbanguard}
+    secrets:
+      - source: notification_db_password
+        target: spring.datasource.password
+      - source: rabbitmq_password
+        target: spring.rabbitmq.password
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8084/actuator/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
 
   identity-service:
     build:
@@ -160,6 +254,7 @@ services:
 volumes:
   postgres_data:
   redis_data:
+  rabbitmq_data:
 
 secrets:
   postgres_admin_password:
@@ -168,6 +263,12 @@ secrets:
     file: .secrets/identity_db_password
   community_db_password:
     file: .secrets/community_db_password
+  security_db_password:
+    file: .secrets/security_db_password
+  notification_db_password:
+    file: .secrets/notification_db_password
+  rabbitmq_password:
+    file: .secrets/rabbitmq_password
   internal_shared_secret:
     file: .secrets/internal_shared_secret
   auth0_client_secret:

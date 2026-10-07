@@ -1,0 +1,6 @@
+**/*.md
+target/
+.mvn/
+mvnw
+mvnw.cmd
+.git/
