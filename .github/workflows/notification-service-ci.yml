@@ -1,0 +1,40 @@
+name: notification-service CI
+
+on:
+  push:
+    branches: [ main, feature/* ]
+    paths:
+      - 'services/notification-service/**'
+      - '.github/workflows/notification-service-ci.yml'
+      - 'docker-compose.yml'
+      - '.env.example'
+      - 'infra/postgres/init/01-create-databases.sh'
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'services/notification-service/**'
+      - '.github/workflows/notification-service-ci.yml'
+      - 'docker-compose.yml'
+      - '.env.example'
+      - 'infra/postgres/init/01-create-databases.sh'
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/notification-service
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: temurin
+          cache: maven
+      - name: Build, test and measure coverage
+        run: mvn -B verify
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: notification-service-jacoco
+          path: services/notification-service/target/site/jacoco/
