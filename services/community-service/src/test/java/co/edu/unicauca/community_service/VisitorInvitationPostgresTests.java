@@ -68,6 +68,8 @@ import tools.jackson.databind.ObjectMapper;
 @Import(VisitorInvitationPostgresTests.FixedClockConfig.class)
 class VisitorInvitationPostgresTests {
     private static final UUID USER = UUID.fromString("31d34ce4-ad99-4d8d-b1fb-350d329c5032");
+    private static final UUID ADMIN_USER = UUID.fromString("85d618b4-f55f-441d-a3dd-4902bf226d73");
+    private static final UUID OTHER_ADMIN = UUID.fromString("5f029197-363b-4b42-8b7c-8c1947593943");
     private static final String TOKEN = "visitor-invitation-jwt";
     private static final Instant NOW = Instant.parse("2026-10-01T15:00:00Z");
     private static final ZoneId ZONE = ZoneId.of("America/Bogota");
@@ -162,14 +164,35 @@ class VisitorInvitationPostgresTests {
     }
 
     @Test
-    void onlyResidentOfRequestedComplexIsAuthorized() throws Exception {
-        for (MembershipRole role : List.of(MembershipRole.ADMIN, MembershipRole.GUARD)) {
-            ResidentialComplex complex = complexWithRole(role);
-            mvc.perform(request(complex.getId(), "Ana", 1, TODAY)).andExpect(status().isForbidden());
-            invitations.deleteAll();
-            memberships.deleteAll();
-            complexes.deleteAll();
-        }
+    void adminCreatesWithAuthenticatedInternalUserId() throws Exception {
+        ResidentialComplex complex = complexes.save(new ResidentialComplex(
+                "Conjunto admin", "Calle 1", "Popayán", 10));
+        memberships.save(new Membership(ADMIN_USER, complex, MembershipRole.ADMIN, null));
+        when(identity.currentUserId(TOKEN)).thenReturn(ADMIN_USER);
+
+        JsonNode created = create(complex.getId(), "Visita admin", 2, TODAY);
+
+        VisitorInvitation stored = invitations.findById(UUID.fromString(created.get("invitationId").asText()))
+                .orElseThrow();
+        assertThat(stored.getCreatorUserId()).isEqualTo(ADMIN_USER).isNotEqualTo(USER);
+        assertThat(stored.getComplex().getId()).isEqualTo(complex.getId());
+        assertThat(stored.getStatus()).isEqualTo(VisitorInvitationStatus.ACTIVE);
+        assertThat(stored.getUsedAt()).isNull();
+        assertThat(cipher.decrypt(stored.getId(), stored.getEncryptedToken(), stored.getEncryptionIv(),
+                stored.getEncryptionKeyVersion())).isEqualTo(created.get("code").asText());
+        ResidentialComplex other = complexes.save(new ResidentialComplex(
+                "Otro conjunto admin", "Calle 2", "Popayán", 10));
+        mvc.perform(request(other.getId(), "Ana", 1, TODAY)).andExpect(status().isForbidden());
+        assertThat(invitations.count()).isEqualTo(1);
+    }
+
+    @Test
+    void onlyResidentOrAdminOfRequestedComplexIsAuthorized() throws Exception {
+        ResidentialComplex guardComplex = complexWithRole(MembershipRole.GUARD);
+        mvc.perform(request(guardComplex.getId(), "Ana", 1, TODAY)).andExpect(status().isForbidden());
+        invitations.deleteAll();
+        memberships.deleteAll();
+        complexes.deleteAll();
 
         ResidentialComplex residentComplex = complexWithRole(MembershipRole.RESIDENT);
         ResidentialComplex other = complexes.save(new ResidentialComplex("Otro", "Calle 2", "Popayán", 20));
@@ -319,15 +342,135 @@ class VisitorInvitationPostgresTests {
     }
 
     @Test
-    void listEnforcesJwtResidentRoleRequestedComplexAndSupportsEmptyHistory() throws Exception {
-        for (MembershipRole role : List.of(MembershipRole.ADMIN, MembershipRole.GUARD)) {
-            ResidentialComplex complex = complexWithRole(role);
-            mvc.perform(get("/api/complexes/{complexId}/visitor-invitations", complex.getId())
-                            .header("Authorization", "Bearer " + TOKEN))
-                    .andExpect(status().isForbidden());
-            memberships.deleteAll();
-            complexes.deleteAll();
+    void adminListContainsOnlyOwnInvitationsAndResidentCannotSeeAdminInvitations() throws Exception {
+        ResidentialComplex complex = complexes.save(new ResidentialComplex(
+                "Historial compartido", "Calle 1", "Popayán", 10));
+        memberships.save(new Membership(USER, complex, MembershipRole.RESIDENT, "1"));
+        memberships.save(new Membership(ADMIN_USER, complex, MembershipRole.ADMIN, null));
+        memberships.save(new Membership(OTHER_ADMIN, complex, MembershipRole.ADMIN, null));
+
+        when(identity.currentUserId(TOKEN)).thenReturn(ADMIN_USER);
+        UUID own = UUID.fromString(create(complex.getId(), "Del admin", 1, TODAY)
+                .get("invitationId").asText());
+        when(identity.currentUserId(TOKEN)).thenReturn(OTHER_ADMIN);
+        UUID otherAdmin = UUID.fromString(create(complex.getId(), "De otro admin", 1, TODAY)
+                .get("invitationId").asText());
+        when(identity.currentUserId(TOKEN)).thenReturn(USER);
+        UUID resident = UUID.fromString(create(complex.getId(), "Del residente", 1, TODAY)
+                .get("invitationId").asText());
+
+        when(identity.currentUserId(TOKEN)).thenReturn(ADMIN_USER);
+        String adminList = mvc.perform(get("/api/complexes/{complexId}/visitor-invitations", complex.getId())
+                        .header("Authorization", "Bearer " + TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(result -> assertThat(result.getResponse().getHeader("Cache-Control"))
+                        .contains("no-store"))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(ids(mapper.readTree(adminList))).containsExactly(own);
+        assertNoSecretFields(adminList);
+
+        when(identity.currentUserId(TOKEN)).thenReturn(OTHER_ADMIN);
+        String otherAdminList = mvc.perform(get("/api/complexes/{complexId}/visitor-invitations", complex.getId())
+                        .header("Authorization", "Bearer " + TOKEN))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        assertThat(ids(mapper.readTree(otherAdminList))).containsExactly(otherAdmin);
+
+        when(identity.currentUserId(TOKEN)).thenReturn(USER);
+        String residentList = mvc.perform(get("/api/complexes/{complexId}/visitor-invitations", complex.getId())
+                        .header("Authorization", "Bearer " + TOKEN))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        assertThat(ids(mapper.readTree(residentList))).containsExactly(resident);
+    }
+
+    @Test
+    void adminDetailAndCodeRemainOwnScopedWithUniformErrorsAndNoStore() throws Exception {
+        ResidentialComplex complex = complexes.save(new ResidentialComplex(
+                "Consulta admin", "Calle 1", "Popayán", 10));
+        memberships.save(new Membership(ADMIN_USER, complex, MembershipRole.ADMIN, null));
+        memberships.save(new Membership(OTHER_ADMIN, complex, MembershipRole.ADMIN, null));
+        memberships.save(new Membership(USER, complex, MembershipRole.RESIDENT, "1"));
+        when(identity.currentUserId(TOKEN)).thenReturn(ADMIN_USER);
+        JsonNode own = create(complex.getId(), "Activa admin", 1, TODAY);
+        JsonNode used = create(complex.getId(), "Usada admin", 1, TODAY);
+        JsonNode expired = create(complex.getId(), "Vencida admin", 1, TODAY);
+        UUID ownId = UUID.fromString(own.get("invitationId").asText());
+        UUID usedId = UUID.fromString(used.get("invitationId").asText());
+        UUID expiredId = UUID.fromString(expired.get("invitationId").asText());
+        when(identity.currentUserId(TOKEN)).thenReturn(USER);
+        UUID residentId = UUID.fromString(create(complex.getId(), "Ajena", 1, TODAY)
+                .get("invitationId").asText());
+        when(identity.currentUserId(TOKEN)).thenReturn(OTHER_ADMIN);
+        UUID otherAdminId = UUID.fromString(create(complex.getId(), "Ajena admin", 1, TODAY)
+                .get("invitationId").asText());
+        ResidentialComplex otherComplex = complexes.save(new ResidentialComplex(
+                "Otro conjunto de consulta", "Calle 2", "Popayán", 10));
+        memberships.save(new Membership(ADMIN_USER, otherComplex, MembershipRole.ADMIN, null));
+        when(identity.currentUserId(TOKEN)).thenReturn(ADMIN_USER);
+
+        String detail = mvc.perform(get("/api/complexes/{complexId}/visitor-invitations/{invitationId}",
+                        complex.getId(), ownId).header("Authorization", "Bearer " + TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(result -> assertThat(result.getResponse().getHeader("Cache-Control"))
+                        .contains("no-store"))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(mapper.readTree(detail).get("invitationId").asText()).isEqualTo(ownId.toString());
+        assertNoSecretFields(detail);
+        String recovered = mvc.perform(get("/api/complexes/{complexId}/visitor-invitations/{invitationId}/code",
+                        complex.getId(), ownId).header("Authorization", "Bearer " + TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(result -> assertThat(result.getResponse().getHeader("Cache-Control"))
+                        .contains("no-store"))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(mapper.readTree(recovered).get("code").asText()).isEqualTo(own.get("code").asText());
+
+        for (UUID hidden : List.of(residentId, otherAdminId, UUID.randomUUID())) {
+            for (String suffix : List.of("", "/code")) {
+                mvc.perform(get("/api/complexes/{complexId}/visitor-invitations/{invitationId}" + suffix,
+                                complex.getId(), hidden).header("Authorization", "Bearer " + TOKEN))
+                        .andExpect(status().isNotFound())
+                        .andExpect(jsonPath("$.message").value("Invitación no encontrada"))
+                        .andExpect(result -> assertThat(result.getResponse().getHeader("Cache-Control"))
+                                .contains("no-store"));
+            }
         }
+        for (String suffix : List.of("", "/code")) {
+            mvc.perform(get("/api/complexes/{complexId}/visitor-invitations/{invitationId}" + suffix,
+                            otherComplex.getId(), ownId).header("Authorization", "Bearer " + TOKEN))
+                    .andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.message").value("Invitación no encontrada"));
+        }
+        when(identity.currentUserId(TOKEN)).thenReturn(USER);
+        for (String suffix : List.of("", "/code")) {
+            mvc.perform(get("/api/complexes/{complexId}/visitor-invitations/{invitationId}" + suffix,
+                            complex.getId(), ownId).header("Authorization", "Bearer " + TOKEN))
+                    .andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.message").value("Invitación no encontrada"));
+        }
+        when(identity.currentUserId(TOKEN)).thenReturn(ADMIN_USER);
+
+        jdbc.update("UPDATE visitor_invitations SET status='USED', used_at=? WHERE id=?",
+                java.sql.Timestamp.from(NOW), usedId);
+        jdbc.update("UPDATE visitor_invitations SET visit_date=? WHERE id=?",
+                java.sql.Date.valueOf(TODAY.minusDays(1)), expiredId);
+        for (UUID unavailable : List.of(usedId, expiredId)) {
+            mvc.perform(get("/api/complexes/{complexId}/visitor-invitations/{invitationId}/code",
+                            complex.getId(), unavailable).header("Authorization", "Bearer " + TOKEN))
+                    .andExpect(status().isGone())
+                    .andExpect(jsonPath("$.message")
+                            .value("El código de la invitación ya no está disponible."))
+                    .andExpect(result -> assertThat(result.getResponse().getHeader("Cache-Control"))
+                            .contains("no-store"));
+        }
+    }
+
+    @Test
+    void listEnforcesJwtMembershipRequestedComplexAndSupportsEmptyHistory() throws Exception {
+        ResidentialComplex guardComplex = complexWithRole(MembershipRole.GUARD);
+        mvc.perform(get("/api/complexes/{complexId}/visitor-invitations", guardComplex.getId())
+                        .header("Authorization", "Bearer " + TOKEN))
+                .andExpect(status().isForbidden());
+        memberships.deleteAll();
+        complexes.deleteAll();
 
         ResidentialComplex resident = complexWithRole(MembershipRole.RESIDENT);
         mvc.perform(get("/api/complexes/{complexId}/visitor-invitations", resident.getId())
@@ -434,7 +577,7 @@ class VisitorInvitationPostgresTests {
     }
 
     @Test
-    void codeEndpointEnforcesJwtResidentOwnershipAndComplexIsolation() throws Exception {
+    void codeEndpointEnforcesJwtOwnershipAndComplexIsolation() throws Exception {
         ResidentialComplex first = complexWithRole(MembershipRole.RESIDENT);
         ResidentialComplex second = complexes.save(new ResidentialComplex(
                 "Segundo " + UUID.randomUUID(), "Calle 2", "Popayán", 10));
@@ -459,15 +602,15 @@ class VisitorInvitationPostgresTests {
                         .contains("no-store"));
 
         memberships.deleteAll();
-        for (MembershipRole role : List.of(MembershipRole.ADMIN, MembershipRole.GUARD)) {
-            memberships.save(new Membership(USER, first, role, null));
-            mvc.perform(get("/api/complexes/{complexId}/visitor-invitations/{invitationId}/code",
+        memberships.save(new Membership(USER, first, MembershipRole.GUARD, null));
+        for (String suffix : List.of("", "/code")) {
+            mvc.perform(get("/api/complexes/{complexId}/visitor-invitations/{invitationId}" + suffix,
                             first.getId(), own).header("Authorization", "Bearer " + TOKEN))
                     .andExpect(status().isForbidden())
                     .andExpect(result -> assertThat(result.getResponse().getHeader("Cache-Control"))
                             .contains("no-store"));
-            memberships.deleteAll();
         }
+        memberships.deleteAll();
         mvc.perform(get("/api/complexes/{complexId}/visitor-invitations/{invitationId}/code",
                         first.getId(), own).header("Authorization", "Bearer " + TOKEN))
                 .andExpect(status().isForbidden())
