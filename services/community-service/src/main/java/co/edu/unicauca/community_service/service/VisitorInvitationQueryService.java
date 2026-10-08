@@ -51,7 +51,7 @@ public class VisitorInvitationQueryService {
     }
 
     public List<VisitorInvitationResponse> list(UUID complexId, String originalJwt) {
-        UUID creatorUserId = authorizeResident(complexId, originalJwt);
+        UUID creatorUserId = authorizeCreator(complexId, originalJwt);
         LocalDate today = LocalDate.now(clock);
         return invitations.findAllMetadataByComplexAndCreator(complexId, creatorUserId).stream()
                 .map(invitation -> toResponse(invitation, today))
@@ -59,7 +59,7 @@ public class VisitorInvitationQueryService {
     }
 
     public VisitorInvitationResponse detail(UUID complexId, UUID invitationId, String originalJwt) {
-        UUID creatorUserId = authorizeResident(complexId, originalJwt);
+        UUID creatorUserId = authorizeCreator(complexId, originalJwt);
         MetadataProjection invitation = invitations.findMetadataByIdAndComplexAndCreator(
                         invitationId, complexId, creatorUserId)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, INVITATION_NOT_FOUND));
@@ -67,7 +67,7 @@ public class VisitorInvitationQueryService {
     }
 
     public VisitorInvitationCodeResponse code(UUID complexId, UUID invitationId, String originalJwt) {
-        UUID creatorUserId = authorizeResident(complexId, originalJwt);
+        UUID creatorUserId = authorizeCreator(complexId, originalJwt);
         CodeMaterialProjection invitation = invitations.findCodeMaterialByIdAndComplexAndCreator(
                         invitationId, complexId, creatorUserId)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, INVITATION_NOT_FOUND));
@@ -89,13 +89,16 @@ public class VisitorInvitationQueryService {
         }
     }
 
-    private UUID authorizeResident(UUID complexId, String originalJwt) {
+    private UUID authorizeCreator(UUID complexId, String originalJwt) {
         UUID creatorUserId = identity.currentUserId(originalJwt);
         if (!complexes.existsById(complexId)) {
             throw new ApiException(HttpStatus.NOT_FOUND, "Conjunto no encontrado");
         }
-        if (!memberships.existsByUserIdAndComplex_IdAndRole(
-                creatorUserId, complexId, MembershipRole.RESIDENT)) {
+        boolean allowedCreator = memberships.findByUserIdAndComplex_Id(creatorUserId, complexId)
+                .map(membership -> membership.getRole() == MembershipRole.RESIDENT
+                        || membership.getRole() == MembershipRole.ADMIN)
+                .orElse(false);
+        if (!allowedCreator) {
             throw new ApiException(HttpStatus.FORBIDDEN, "Acceso denegado");
         }
         return creatorUserId;

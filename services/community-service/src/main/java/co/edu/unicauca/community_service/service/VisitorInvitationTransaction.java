@@ -35,9 +35,11 @@ public class VisitorInvitationTransaction {
             byte[] encryptedToken, byte[] encryptionIv, Integer encryptionKeyVersion, Instant createdAt) {
         ResidentialComplex complex = complexes.findById(complexId)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Conjunto no encontrado"));
-        boolean resident = memberships.existsByUserIdAndComplex_IdAndRole(
-                creatorUserId, complexId, MembershipRole.RESIDENT);
-        if (!resident) {
+        boolean allowedCreator = memberships.findByUserIdAndComplex_Id(creatorUserId, complexId)
+                .map(membership -> membership.getRole() == MembershipRole.RESIDENT
+                        || membership.getRole() == MembershipRole.ADMIN)
+                .orElse(false);
+        if (!allowedCreator) {
             throw new ApiException(HttpStatus.FORBIDDEN, "Acceso denegado");
         }
 

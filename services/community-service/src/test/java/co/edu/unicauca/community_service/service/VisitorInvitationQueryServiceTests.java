@@ -22,6 +22,7 @@ import java.util.UUID;
 
 import co.edu.unicauca.community_service.client.IdentityClient;
 import co.edu.unicauca.community_service.dto.response.VisitorInvitationFunctionalStatus;
+import co.edu.unicauca.community_service.entity.Membership;
 import co.edu.unicauca.community_service.entity.MembershipRole;
 import co.edu.unicauca.community_service.entity.VisitorInvitationStatus;
 import co.edu.unicauca.community_service.exception.ApiException;
@@ -66,8 +67,10 @@ class VisitorInvitationQueryServiceTests {
 
         when(identity.currentUserId(JWT)).thenReturn(USER);
         when(complexes.existsById(COMPLEX)).thenReturn(true);
-        when(memberships.existsByUserIdAndComplex_IdAndRole(USER, COMPLEX, MembershipRole.RESIDENT))
-                .thenReturn(true);
+        Membership resident = mock(Membership.class);
+        when(resident.getRole()).thenReturn(MembershipRole.RESIDENT);
+        when(memberships.findByUserIdAndComplex_Id(USER, COMPLEX))
+                .thenReturn(Optional.of(resident));
     }
 
     @Test
@@ -99,8 +102,7 @@ class VisitorInvitationQueryServiceTests {
         InOrder authorization = inOrder(identity, complexes, memberships, invitations);
         authorization.verify(identity).currentUserId(JWT);
         authorization.verify(complexes).existsById(COMPLEX);
-        authorization.verify(memberships).existsByUserIdAndComplex_IdAndRole(
-                USER, COMPLEX, MembershipRole.RESIDENT);
+        authorization.verify(memberships).findByUserIdAndComplex_Id(USER, COMPLEX);
         authorization.verify(invitations).findAllMetadataByComplexAndCreator(COMPLEX, USER);
     }
 
@@ -123,15 +125,14 @@ class VisitorInvitationQueryServiceTests {
     }
 
     @Test
-    void rejectsUnknownComplexBeforeMembershipAndNonResidentBeforeQuery() {
+    void rejectsUnknownComplexAndMissingMembershipBeforeQuery() {
         when(complexes.existsById(COMPLEX)).thenReturn(false);
         assertStatus(() -> service.list(COMPLEX, JWT), HttpStatus.NOT_FOUND);
-        verify(memberships, never()).existsByUserIdAndComplex_IdAndRole(
-                USER, COMPLEX, MembershipRole.RESIDENT);
+        verify(memberships, never()).findByUserIdAndComplex_Id(USER, COMPLEX);
 
         when(complexes.existsById(COMPLEX)).thenReturn(true);
-        when(memberships.existsByUserIdAndComplex_IdAndRole(USER, COMPLEX, MembershipRole.RESIDENT))
-                .thenReturn(false);
+        when(memberships.findByUserIdAndComplex_Id(USER, COMPLEX))
+                .thenReturn(Optional.empty());
         assertStatus(() -> service.list(COMPLEX, JWT), HttpStatus.FORBIDDEN);
         verify(invitations, never()).findAllMetadataByComplexAndCreator(COMPLEX, USER);
     }
