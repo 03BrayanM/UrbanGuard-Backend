@@ -74,6 +74,11 @@ class UserControllerSecurityIT {
         return SecurityTestConfig.token("auth0|super", null, null, true);
     }
 
+    /** Token M2M (client_credentials): solo scopes, sin rol ni staff. */
+    private String tokenM2M(String scopes) {
+        return SecurityTestConfig.token("auth0|client_credentials", null, scopes);
+    }
+
     private void seedUsuario(String userId, String email) {
         repository.saveAndFlush(Usuario.of(userId, email, NOMBRES, APELLIDOS, TELEFONO));
     }
@@ -103,11 +108,77 @@ class UserControllerSecurityIT {
                 .andExpect(status().isForbidden());
     }
 
+    // ------------------- ADMIN de conjunto ≠ administrador de plataforma
+
+    @Test
+    @DisplayName("ADMIN de conjunto no lista usuarios globales → 403")
+    void adminDeConjuntoNoLista() throws Exception {
+        mvc.perform(get("/api/users")
+                        .header("Authorization", "Bearer " + tokenAdmin()))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    @DisplayName("ADMIN de conjunto no lee cuentas ajenas → 403")
+    void adminDeConjuntoNoLee() throws Exception {
+        seedUsuario("auth0|r1", "r1@example.com");
+
+        mvc.perform(get("/api/users/auth0|r1")
+                        .header("Authorization", "Bearer " + tokenAdmin()))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    @DisplayName("ADMIN de conjunto no provee cuentas globales → 403")
+    void adminDeConjuntoNoProvee() throws Exception {
+        String body = objectMapper.writeValueAsString(
+                Map.of("email", "x@example.com", "nombres", "X", "apellidos", "Y"));
+
+        mvc.perform(post("/api/users")
+                        .header("Authorization", "Bearer " + tokenAdmin())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    @DisplayName("ADMIN de conjunto no desactiva cuentas globales → 403 y la cuenta sigue activa")
+    void adminDeConjuntoNoDesactiva() throws Exception {
+        seedUsuario("auth0|r2", "r2@example.com");
+
+        mvc.perform(delete("/api/users/auth0|r2")
+                        .header("Authorization", "Bearer " + tokenAdmin()))
+                .andExpect(status().isForbidden());
+
+        assertThat(repository.findByAuth0Subject("auth0|r2").orElseThrow().isActivo()).isTrue();
+    }
+
+    // ------------------- M2M (scopes) sin rol de negocio
+
+    @Test
+    @DisplayName("M2M con scope read:users lista sin rol de negocio → 200")
+    void m2mConScopeReadLista() throws Exception {
+        seedUsuario("auth0|r5", "r5@example.com");
+
+        mvc.perform(get("/api/users")
+                        .header("Authorization", "Bearer " + tokenM2M("read:users")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$").isArray());
+    }
+
+    @Test
+    @DisplayName("M2M con solo write:users no puede leer → 403")
+    void m2mSinScopeReadEs403() throws Exception {
+        mvc.perform(get("/api/users")
+                        .header("Authorization", "Bearer " + tokenM2M("write:users")))
+                .andExpect(status().isForbidden());
+    }
+
     @Test
     @DisplayName("usuario no existente → 404")
     void inexistenteEs404() throws Exception {
         mvc.perform(get("/api/users/auth0|fantasma")
-                        .header("Authorization", "Bearer " + tokenAdmin()))
+                        .header("Authorization", "Bearer " + tokenSuperadmin()))
                 .andExpect(status().isNotFound());
     }
 
@@ -211,7 +282,7 @@ class UserControllerSecurityIT {
         seedUsuario("auth0|r1", "r1@example.com");
 
         mvc.perform(get("/api/users/auth0|r1")
-                        .header("Authorization", "Bearer " + tokenAdmin()))
+                        .header("Authorization", "Bearer " + tokenSuperadmin()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.userId").value("auth0|r1"))
                 .andExpect(jsonPath("$.email").value("r1@example.com"))
@@ -229,33 +300,9 @@ class UserControllerSecurityIT {
         seedUsuario("auth0|r1", "r1@example.com");
 
         mvc.perform(get("/api/users")
-                        .header("Authorization", "Bearer " + tokenAdmin()))
+                        .header("Authorization", "Bearer " + tokenSuperadmin()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$").isArray());
-    }
-
-    @Test
-    @DisplayName("provisión (POST) con ADMIN → 201; Auth0 mockeado, solo se persiste local")
-    void provisionAdmin201() throws Exception {
-        when(auth0Client.findUserByEmail("nuevo@example.com")).thenReturn(Optional.empty());
-        when(auth0Client.createUser("nuevo@example.com"))
-                .thenReturn(new Auth0User("auth0|nuevo", "nuevo@example.com"));
-
-        String body = objectMapper.writeValueAsString(
-                Map.of("email", "nuevo@example.com", "nombres", "Carlos", "apellidos", "Ruiz", "telefono", "+57300"));
-
-        mvc.perform(post("/api/users")
-                        .header("Authorization", "Bearer " + tokenAdmin())
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(body))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.userId").value("auth0|nuevo"))
-                .andExpect(jsonPath("$.email").value("nuevo@example.com"))
-                .andExpect(jsonPath("$.nombres").value("Carlos"))
-                .andExpect(jsonPath("$.apellidos").value("Ruiz"));
-
-        assertThat(repository.findByEmailIgnoreCase("nuevo@example.com")).isPresent();
-        verify(auth0Client).createUser("nuevo@example.com");
     }
 
     @Test
@@ -297,7 +344,7 @@ class UserControllerSecurityIT {
                 Map.of("email", "no-es-un-email"));
 
         mvc.perform(post("/api/users")
-                        .header("Authorization", "Bearer " + tokenAdmin())
+                        .header("Authorization", "Bearer " + tokenSuperadmin())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isBadRequest())
@@ -312,13 +359,13 @@ class UserControllerSecurityIT {
         seedUsuario("auth0|r3", "r3@example.com");
 
         mvc.perform(delete("/api/users/auth0|r3")
-                        .header("Authorization", "Bearer " + tokenAdmin()))
+                        .header("Authorization", "Bearer " + tokenSuperadmin()))
                 .andExpect(status().isNoContent());
 
         assertThat(repository.findByAuth0Subject("auth0|r3").orElseThrow().isActivo()).isFalse();
 
         mvc.perform(get("/api/users/auth0|r3")
-                        .header("Authorization", "Bearer " + tokenAdmin()))
+                        .header("Authorization", "Bearer " + tokenSuperadmin()))
                 .andExpect(status().isNotFound());
     }
 
@@ -348,7 +395,7 @@ class UserControllerSecurityIT {
 
     @Test
     @DisplayName("SUPERADMIN puede proveer (POST) → 201; Auth0 mockeado")
-    void superadminYAdminPuedenProveer() throws Exception {
+    void superadminPuedeProveer() throws Exception {
         when(auth0Client.findUserByEmail("super-nuevo@example.com")).thenReturn(Optional.empty());
         when(auth0Client.createUser("super-nuevo@example.com"))
                 .thenReturn(new Auth0User("auth0|super-nuevo", "super-nuevo@example.com"));
@@ -368,7 +415,7 @@ class UserControllerSecurityIT {
 
     @Test
     @DisplayName("SUPERADMIN puede desactivar (DELETE) → 204")
-    void superadminYAdminPuedenEliminar() throws Exception {
+    void superadminPuedeEliminar() throws Exception {
         seedUsuario("auth0|r4", "r4@example.com");
 
         mvc.perform(delete("/api/users/auth0|r4")

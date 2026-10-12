@@ -6,7 +6,6 @@ import co.edu.unicauca.identity_service.dto.CreateOrganizationResponse;
 import co.edu.unicauca.identity_service.service.Auth0OrganizationService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
-import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -46,7 +45,7 @@ public class Auth0OrganizationController {
     public CreateOrganizationResponse create(@Valid @RequestBody CreateOrganizationRequest request,
             @AuthenticationPrincipal Jwt jwt,
             @RequestHeader(value = "X-Internal-Key", required = false) String internalKey) {
-        requireInternalKey(internalKey);
+        internalAuth.requireValidKey(internalKey);
         String organizationId = service.createForUser(jwt.getSubject(), request.name(), request.displayName());
         return new CreateOrganizationResponse(organizationId);
     }
@@ -57,7 +56,7 @@ public class Auth0OrganizationController {
     public void delete(@PathVariable("organizationId") String organizationId,
             @AuthenticationPrincipal Jwt jwt,
             @RequestHeader(value = "X-Internal-Key", required = false) String internalKey) {
-        requireInternalKey(internalKey);
+        internalAuth.requireValidKey(internalKey);
         service.delete(organizationId, jwt.getSubject());
     }
 
@@ -66,7 +65,7 @@ public class Auth0OrganizationController {
     public void addMember(@PathVariable String organizationId,
             @RequestBody AddOrganizationMemberRequest request,
             @RequestHeader(value = "X-Internal-Key", required = false) String internalKey) {
-        requireInternalKey(internalKey);
+        internalAuth.requireValidKey(internalKey);
         service.addMember(organizationId, request.userId(), request.rol());
     }
 
@@ -74,10 +73,4 @@ public class Auth0OrganizationController {
     private record AddOrganizationMemberRequest(String userId, String rol) {
     }
 
-    private void requireInternalKey(String internalKey) {
-        String secret = internalAuth.sharedSecret();
-        if (secret == null || secret.isBlank() || !secret.equals(internalKey)) {
-            throw new AccessDeniedException("Llamada interna no autorizada");
-        }
-    }
 }

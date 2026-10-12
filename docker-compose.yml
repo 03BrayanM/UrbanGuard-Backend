@@ -55,8 +55,11 @@ services:
       retries: 12
 
   rabbitmq:
-    image: rabbitmq:4-alpine
+    image: rabbitmq:4-management-alpine
     restart: unless-stopped
+    ports:
+      - "5672:5672"
+      - "15672:15672"
     entrypoint: ["/bin/sh", "-ec"]
     command:
       - "export RABBITMQ_DEFAULT_PASS=$$(cat /run/secrets/RABBITMQ_PASSWORD); exec docker-entrypoint.sh rabbitmq-server"
@@ -121,15 +124,27 @@ services:
       RABBITMQ_HOST: rabbitmq
       RABBITMQ_PORT: 5672
       RABBITMQ_USERNAME: ${RABBITMQ_USERNAME:-urbanguard}
+      IDENTITY_SERVICE_BASE_URL: http://identity-service:8081
+      COMMUNITY_SERVICE_BASE_URL: http://community-service:8082
+      FCM_CREDENTIALS_PATH: /run/secrets/fcm_service_account.json
+      # Local: perfil prototype usa LoggingPushSender y no exige Firebase real.
+      # Para FCM real, arranca con NOTIFICATION_PROFILES="" y un secreto válido.
+      SPRING_PROFILES_ACTIVE: ${NOTIFICATION_PROFILES:-prototype}
     secrets:
       - source: notification_db_password
         target: spring.datasource.password
       - source: rabbitmq_password
         target: spring.rabbitmq.password
+      - source: fcm_service_account
+        target: fcm_service_account.json
     depends_on:
       postgres:
         condition: service_healthy
       rabbitmq:
+        condition: service_healthy
+      identity-service:
+        condition: service_healthy
+      community-service:
         condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8084/actuator/health || exit 1"]
@@ -197,9 +212,14 @@ services:
       IDENTITY_SERVICE_BASE_URL: http://identity-service:8081
       VISITOR_INVITATION_ZONE_ID: ${VISITOR_INVITATION_ZONE_ID:-America/Bogota}
       VISITOR_TOKEN_ENCRYPTION_KEY_VERSION: ${VISITOR_TOKEN_ENCRYPTION_KEY_VERSION:-1}
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USERNAME: ${RABBITMQ_USERNAME:-urbanguard}
     secrets:
       - source: community_db_password
         target: spring.datasource.password
+      - source: rabbitmq_password
+        target: spring.rabbitmq.password
       - source: internal_shared_secret
         target: app.identity.internal-key
       - source: join_code_hmac_secret
@@ -212,6 +232,8 @@ services:
       postgres:
         condition: service_healthy
       identity-service:
+        condition: service_healthy
+      rabbitmq:
         condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8082/actuator/health || exit 1"]
@@ -234,6 +256,7 @@ services:
       REDIS_PORT: 6379
       IDENTITY_SERVICE_URI: http://identity-service:8081
       COMMUNITY_SERVICE_URI: http://community-service:8082
+      NOTIFICATION_SERVICE_URI: http://notification-service:8084
       JWT_ISSUER_URI: ${JWT_ISSUER_URI:-https://your-tenant.us.auth0.com/}
       JWT_AUDIENCE: ${JWT_AUDIENCE:-https://urbanguard.com}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
@@ -243,6 +266,8 @@ services:
       identity-service:
         condition: service_healthy
       community-service:
+        condition: service_healthy
+      notification-service:
         condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/actuator/health || exit 1"]
@@ -279,3 +304,5 @@ secrets:
     file: .secrets/activation_fixed_code
   visitor_token_encryption_key:
     file: .secrets/visitor_token_encryption_key
+  fcm_service_account:
+    file: .secrets/fcm_service_account.json

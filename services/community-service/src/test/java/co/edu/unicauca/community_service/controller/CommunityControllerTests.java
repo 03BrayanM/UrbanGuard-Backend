@@ -79,13 +79,15 @@ class CommunityControllerTests {
     }
 
     @Test
-    void lookupShouldReturn500WhenTheUserHasABusinessRoleBecauseAuthorizationDenialIsSwallowed() throws Exception {
+    void lookupShouldReturn200WhenTheUserHasABusinessRole() throws Exception {
         stubJwt("ADMIN");
+        when(service.lookup("ABC123")).thenReturn(new ComplexLookupResponse(
+                COMPLEX_ID, "Conjunto Test", "Calle 1 # 2-3", "Popayn", 2,
+                List.of(new UnitLookupResponse(UUID.randomUUID(), "101"))));
 
         mockMvc.perform(get("/api/community/conjuntos/codigo/ABC123").with(bearerToken(TOKEN)))
-            .andExpect(status().isInternalServerError())
-            .andExpect(jsonPath("$.message").value("Error interno del servicio"));
-        verify(service, never()).lookup(any());
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.name").value("Conjunto Test"));
     }
 
     @Test
@@ -101,14 +103,14 @@ class CommunityControllerTests {
                 List.of(new ComplexSummaryResponse(COMPLEX_ID, "Conjunto Test", "Calle 1 # 2-3", "Popayán",
                         2, MembershipRole.RESIDENT, "101")),
                 List.of(),
-                true));
+                false));
 
         mockMvc.perform(get("/api/community/me").with(bearerToken(TOKEN)))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.memberships[0].role").value("RESIDENT"))
             .andExpect(jsonPath("$.memberships[0].unit").value("101"))
             .andExpect(jsonPath("$.pendingRequests").isEmpty())
-            .andExpect(jsonPath("$.tokenRefreshRequired").value(true));
+            .andExpect(jsonPath("$.tokenRefreshRequired").value(false));
     }
 
     @Test

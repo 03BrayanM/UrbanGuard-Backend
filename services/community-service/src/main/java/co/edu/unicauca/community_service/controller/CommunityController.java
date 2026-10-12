@@ -21,7 +21,7 @@ public class CommunityController {
     }
 
     @GetMapping("/conjuntos/codigo/{codigo}")
-    @PreAuthorize("isAuthenticated() and !hasAnyRole('RESIDENT', 'GUARD', 'ADMIN')")
+    @PreAuthorize("isAuthenticated()")
     public ComplexLookupResponse lookup(@PathVariable String codigo) {
         return service.lookup(codigo);
     }

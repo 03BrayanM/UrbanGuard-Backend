@@ -321,20 +321,22 @@ class IdentityClientTests {
     // ---- deactivateUser ----
 
     @Test
-    void deactivateUserShouldSendDeleteWithOriginalBearer() {
+    void deactivateUserShouldSendDeleteWithInternalKeyAndPublicId() {
         reply(204, "");
+        UUID publicId = UUID.randomUUID();
 
-        client(Duration.ofSeconds(3)).deactivateUser("auth0|g1", "original.jwt");
+        client(Duration.ofSeconds(3), "secret").deactivateUser(publicId);
 
         assertThat(REQUEST_METHOD.get()).isEqualTo("DELETE");
-        assertThat(AUTHORIZATION.get()).isEqualTo("Bearer original.jwt");
+        assertThat(INTERNAL_KEY.get()).isEqualTo("secret");
+        assertThat(AUTHORIZATION.get()).isNull();
     }
 
     @Test
     void deactivateUserShouldTreat404AsSuccess() {
         reply(404, "{}");
 
-        client(Duration.ofSeconds(3)).deactivateUser("auth0|g1", "original.jwt");
+        client(Duration.ofSeconds(3), "secret").deactivateUser(UUID.randomUUID());
 
         assertThat(REQUEST_METHOD.get()).isEqualTo("DELETE");
     }
@@ -437,7 +439,7 @@ class IdentityClientTests {
 
     @Test
     void connectionRefusedShouldMapTo503WhenDeactivatingUser() {
-        assertThatThrownBy(() -> unreachableClient().deactivateUser("auth0|g1", "token"))
+        assertThatThrownBy(() -> unreachableClient().deactivateUser(UUID.randomUUID()))
                 .isInstanceOfSatisfying(ApiException.class,
                         error -> assertThat(error.getStatus().value()).isEqualTo(503));
     }
@@ -495,7 +497,7 @@ class IdentityClientTests {
     }
 
     private static void assertDeactivateStatus(int expected) {
-        assertThatThrownBy(() -> client(Duration.ofSeconds(3)).deactivateUser("auth0|g1", "token"))
+        assertThatThrownBy(() -> client(Duration.ofSeconds(3), "secret").deactivateUser(UUID.randomUUID()))
                 .isInstanceOfSatisfying(ApiException.class,
                         error -> assertThat(error.getStatus().value()).isEqualTo(expected));
     }

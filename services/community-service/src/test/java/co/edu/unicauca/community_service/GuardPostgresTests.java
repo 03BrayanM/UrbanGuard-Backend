@@ -121,7 +121,7 @@ class GuardPostgresTests {
                 .andExpect(jsonPath("$.nombres").value("Carlos"))
                 .andExpect(jsonPath("$.role").value("GUARD"));
 
-        verify(identity).promoteRole(AUTH0_SUB, "GUARD");
+        verify(identity, never()).promoteRole(any(), any());
         verify(identity).addOrganizationMember(ORG_ID, AUTH0_SUB, "GUARD");
         assertThat(memberships.findByUserIdAndComplex_Id(GUARD_PUBLIC_ID, complex.getId()))
                 .isPresent()
@@ -143,7 +143,7 @@ class GuardPostgresTests {
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.message").value("El vigilante ya es personal de este conjunto"));
 
-        verify(identity, never()).deactivateUser(any(), any());
+        verify(identity, never()).deactivateUser(any());
     }
 
     @Test
@@ -164,7 +164,7 @@ class GuardPostgresTests {
 
         assertThat(memberships.findByUserIdAndComplex_Id(GUARD_PUBLIC_ID, complex.getId())).isPresent();
         assertThat(memberships.findByUserIdAndComplex_Id(GUARD_PUBLIC_ID, other.getId())).isPresent();
-        verify(identity, never()).deactivateUser(any(), any());
+        verify(identity, never()).deactivateUser(any());
     }
 
     @Test

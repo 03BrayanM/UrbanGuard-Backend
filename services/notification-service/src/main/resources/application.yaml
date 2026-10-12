@@ -27,6 +27,7 @@ spring:
     port: ${RABBITMQ_PORT:5672}
     username: ${RABBITMQ_USERNAME}
     password: ${RABBITMQ_PASSWORD}
+    virtual-host: ${RABBITMQ_VIRTUAL_HOST:/}
 
 management:
   endpoints:
@@ -37,5 +38,42 @@ management:
     health:
       show-details: never
 
+app:
+  identity:
+    base-url: ${IDENTITY_SERVICE_BASE_URL:http://localhost:8081}
+    connect-timeout: ${IDENTITY_CONNECT_TIMEOUT:2s}
+    read-timeout: ${IDENTITY_READ_TIMEOUT:3s}
+  community:
+    base-url: ${COMMUNITY_SERVICE_BASE_URL:http://localhost:8082}
+    connect-timeout: ${COMMUNITY_CONNECT_TIMEOUT:2s}
+    read-timeout: ${COMMUNITY_READ_TIMEOUT:3s}
+  rabbit:
+    exchange: ${RABBITMQ_EVENTS_EXCHANGE:urbanguard.events}
+    queue: ${RABBITMQ_NOTIFICATIONS_QUEUE:notifications.queue}
+    binding-keys:
+      - ${RABBITMQ_BINDING_SECURITY:security.#}
+      - ${RABBITMQ_BINDING_REQUESTS:requests.#}
+      - ${RABBITMQ_BINDING_COMMUNITY:community.#}
+    dead-letter-exchange: ${RABBITMQ_DLX:urbanguard.events.dlx}
+    dead-letter-queue: ${RABBITMQ_NOTIFICATIONS_DLQ:notifications.dlq}
+    retry-max-attempts: ${RABBITMQ_RETRY_MAX_ATTEMPTS:5}
+    retry-initial-interval: ${RABBITMQ_RETRY_INITIAL_INTERVAL:2s}
+    retry-multiplier: ${RABBITMQ_RETRY_MULTIPLIER:2.0}
+    retry-max-interval: ${RABBITMQ_RETRY_MAX_INTERVAL:30s}
+  firebase:
+    # Interruptor operativo. En false no se inicializa el SDK (útil en tests).
+    enabled: ${FCM_ENABLED:true}
+    # Ruta a la service account de Firebase (fichero montado como secreto en
+    # /run/secrets/). Vacío = el arranque falla en el perfil por defecto.
+    credentials-path: ${FCM_CREDENTIALS_PATH:}
+    project-id: ${FCM_PROJECT_ID:}
+  sender:
+    # FCM sendEach acepta como máximo 500 mensajes por lote.
+    batch-size: ${SENDER_BATCH_SIZE:500}
+
 server:
   port: ${SERVER_PORT:8084}
+
+logging:
+  level:
+    co.edu.unicauca.notification_service: INFO

@@ -31,6 +31,14 @@ public class FallbackController {
         return buildServiceUnavailable("El servicio de comunidad no está disponible temporalmente.");
     }
 
+    // Incluye DELETE porque la ruta de notificaciones expone POST y DELETE: el
+    // forward: conserva el método original y sin este mapeo un DELETE con el
+    // circuito abierto respondería 405 en vez del 503 consistente.
+    @RequestMapping(value = "/notification", method = {RequestMethod.GET, RequestMethod.POST, RequestMethod.DELETE})
+    public ResponseEntity<Map<String, Object>> notificationFallback() {
+        return buildServiceUnavailable("El servicio de notificaciones no está disponible temporalmente.");
+    }
+
     private ResponseEntity<Map<String, Object>> buildServiceUnavailable(String message) {
         Map<String, Object> body = Map.of(
                 "timestamp", Instant.now().toString(),

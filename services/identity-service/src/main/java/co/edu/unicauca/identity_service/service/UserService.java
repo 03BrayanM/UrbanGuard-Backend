@@ -40,8 +40,10 @@ import java.time.Instant;
  * <p><strong>Contexto (usuario puro).</strong> Este servicio persiste solo la
  * cuenta (UUID interno y subject de Auth0), el email opcional y datos personales.
  * El {@code rol} y el {@code conjunto_id} NO se guardan aquí: community-service
- * es la fuente de verdad de membresías y roles residenciales. La autorización
- * heredada de endpoints administrativos basada en claims queda fuera de este cambio.
+ * es la fuente de verdad de membresías y roles residenciales. La autorización de
+ * los endpoints administrativos es de plataforma —claim {@code staff} →
+ * {@code ROLE_SUPERADMIN}, o scope M2M {@code write:users}/{@code read:users}—:
+ * los roles de negocio (RESIDENT/GUARD/ADMIN) nunca autorizan en este servicio.
  *
  * <p><strong>Consistencia Auth0 vs User Database (§19).</strong> Provisionar
  * (HU-039) y desactivar (HU-006) tocan Auth0 y la base local. Estrategia —
@@ -232,8 +234,9 @@ public class UserService {
      *   <li>Carrera B0001 (otro creó) → se recupera re-buscando.</li>
      *   <li>Carrera local (UNIQUE email/user_id) → se recupera devolviendo el existente.</li>
      * </ul>
-     * El {@code rol}/{@code conjunto_id} no se escriben en Auth0: los claims los
-     * gestiona Auth0 por separado (Actions/Rules o un flujo de dominio externo).
+     * El {@code rol}/{@code conjunto_id} no se escriben en Auth0: los roles de
+     * conjunto viven en las membresías de community-service y Auth0 solo conserva
+     * la pertenencia a la organización.
      */
     public UserResponse provision(CreateUserRequest request) {
         String email = normalize(request.email());
@@ -382,12 +385,28 @@ public class UserService {
     }
 
     /**
-     * Desactivación de cuenta (HU-006, soft delete). Auth0 primero (bloquear
-     * acceso), DB después ({@code activo=false}). El endpoint es idempotente.
+     * Desactivación de cuenta (HU-006, soft delete) por subject de Auth0. Superficie
+     * de administración de plataforma: solo SUPERADMIN o M2M con {@code write:users}.
+     * Auth0 primero (bloquear acceso), DB después ({@code activo=false}). El endpoint
+     * es idempotente.
      */
     public void deactivate(String targetUserId) {
-        Usuario target = getActive(targetUserId);
+        deactivateAccount(getActive(targetUserId));
+    }
 
+    /**
+     * Desactivación S2S por UUID interno. Es la compensación de las altas de
+     * personal: no depende del rol global del administrador que originó la
+     * operación, sino del secreto compartido del backend.
+     */
+    public void deactivateByPublicId(UUID publicId) {
+        deactivateAccount(repository.findByPublicId(publicId)
+                .filter(Usuario::isActivo)
+                .orElseThrow(() -> new ResourceNotFoundException("Usuario no encontrado")));
+    }
+
+    /** Auth0 primero (bloquear acceso), DB después ({@code activo=false}). */
+    private void deactivateAccount(Usuario target) {
         auth0Client.setBlocked(target.getAuth0Subject(), true);
 
         try {

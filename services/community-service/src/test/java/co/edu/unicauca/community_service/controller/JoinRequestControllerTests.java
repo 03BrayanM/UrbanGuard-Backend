@@ -87,8 +87,10 @@ class JoinRequestControllerTests {
     }
 
     @Test
-    void createShouldReturn500WhenTheUserHasABusinessRoleBecauseAuthorizationDenialIsSwallowed() throws Exception {
+    void createShouldReturn201WhenTheUserHasABusinessRole() throws Exception {
         stubJwt("RESIDENT");
+        JoinRequestResponse response = responseFixture();
+        when(service.toResponse(any())).thenReturn(response);
 
         mockMvc.perform(post(BASE_PATH)
                 .with(bearerToken(TOKEN))
@@ -96,9 +98,8 @@ class JoinRequestControllerTests {
                 .content("""
                         {"complexId":"%s","unitId":"%s"}
                         """.formatted(COMPLEX_ID, UNIT_ID)))
-            .andExpect(status().isInternalServerError())
-            .andExpect(jsonPath("$.message").value("Error interno del servicio"));
-        verify(service, never()).create(any(), any());
+            .andExpect(status().isCreated())
+            .andExpect(jsonPath("$.id").value(REQUEST_ID.toString()));
     }
 
     @Test

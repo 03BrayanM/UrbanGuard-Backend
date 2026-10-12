@@ -96,7 +96,7 @@ identity-service solo interviene en el paso final de **provisión** (HU-039).
  3. Provisión → identity-service (HU-039)
     Resident Service llama POST /api/users
       { "email": "...", "nombres": "...", "apellidos": "...", "telefono": "..." }
-    (solo ADMIN o M2M con scope write:users; nunca un usuario final)
+    (solo SUPERADMIN o M2M con scope write:users; nunca un usuario final ni un ADMIN de conjunto)
 
  4. Dentro de identity-service (UserService.provision)
     a. ¿Ya existe localmente?  → responde el existente (idempotente)
@@ -129,7 +129,7 @@ servicio. Cualquier cuenta se crea con el mismo `POST /api/users`:
 
 ```
 Admin → POST /api/users { "email": "guard@example.com", "nombres": "...", "apellidos": "..." }
-                              │  (ADMIN o M2M write:users)
+                              │  (SUPERADMIN o M2M write:users)
          identity-service → ¿existe en Auth0? (findUserByEmail)
               ├─ Sí  → reutiliza el userId existente y guarda/actualiza local
               └─ No  → crea en Auth0 (password temporal descartada) y guarda local
@@ -191,8 +191,8 @@ src/main/java/co/edu/unicauca/identity_service/
 1. CorrelationIdFilter          → genera/hereda X-Correlation-ID (MDC)
 2. RequestLoggingFilter         → log de entrada
 3. Spring Security              → valida JWT localmente (firma/exp/iss/aud)
-4. @PreAuthorize("hasRole('ADMIN') or hasAuthority('SCOPE_write:users')")
-5. security/Claims              → el rol del JWT (si existe) ya está como ROLE_
+4. @PreAuthorize("hasRole('SUPERADMIN') or hasAuthority('SCOPE_write:users')")
+5. (el claim `rol` NO participa: no autoriza endpoints de plataforma)
 6. UserController.create        → delegar en el service
 7. UserService.provision        → 1) Auth0Client.findUserByEmail / createUser (Auth0 primero)
                                     2) repository.saveAndFlush           (DB después)
@@ -200,16 +200,19 @@ src/main/java/co/edu/unicauca/identity_service/
 9. RequestLoggingFilter         → log de salida con duración
 ```
 
-### RBAC (claim `https://urbanguard.com/rol`) y Superadmin de Plataforma (`https://urbanguard.com/staff`)
+### RBAC de plataforma (`https://urbanguard.com/staff`) y scopes M2M
 
-Autorización vía el claim `rol` que emite Auth0 (usuario puro: el servicio solo lo
-lee del token, no lo persiste ni lo administra):
+> **El claim `https://urbanguard.com/rol` ya no autoriza ningún endpoint de este
+> servicio.** Los roles `ADMIN`/`GUARD`/`RESIDENT` son contextuales por conjunto y
+> viven en las membresías de community-service; un `ADMIN` de conjunto no es
+> administrador de plataforma y recibe `403` en todo `/api/users` salvo `/me`.
 
-| Constante | Claim JWT (`https://urbanguard.com/rol`) | Permisos |
+| Autoridad | Origen | Permisos en `/api/users` |
 |---|---|---|
-| `ADMIN` | `ADMIN` | Crear / desactivar / listar |
-| `GUARD` | `GUARD` | Autenticado (sin permisos administrativos) |
-| `RESIDENT` | `RESIDENT` | Autenticado (sin permisos administrativos) |
+| `ROLE_SUPERADMIN` | claim `https://urbanguard.com/staff` = `true` | Crear, listar, consultar por id, desactivar |
+| `SCOPE_write:users` | token M2M (`scope`) | Crear y desactivar |
+| `SCOPE_read:users` | token M2M (`scope`) | Listar y consultar por id |
+| `ADMIN` / `GUARD` / `RESIDENT` | claim `rol` | Ninguno (solo `isAuthenticated()` en `/me` y `/me/password-change`) |
 
 #### Superadmin de Plataforma (Capa 2.3)
 - **Claim:** `https://urbanguard.com/staff` (booleano, independiente del claim `rol`).
@@ -259,11 +262,12 @@ Base: `http://localhost:8081` · Ruta controlador: `/api/users`
 
 | Método | Ruta | Rol | HU | Comportamiento |
 |---|---|---|---|---|
-| `POST` | `/api/users` | `ADMIN` o scope `write:users` (M2M) | HU-039 | Provisión idempotente |
+| `POST` | `/api/users` | `SUPERADMIN` o scope `write:users` (M2M) | HU-039 | Provisión idempotente |
 | `GET` | `/api/users/me` | JWT válido para la API | HU-001 | JIT y UUID interno; 403 si el usuario local está inactivo |
-| `GET` | `/api/users/{userId}` | `ADMIN` | — | Detalle de usuario |
-| `GET` | `/api/users` | `ADMIN` | — | Listado de usuarios activos |
-| `DELETE` | `/api/users/{userId}` | `ADMIN` | HU-006 | Soft delete / desactivación |
+| `GET` | `/api/users/{userId}` | `SUPERADMIN` o scope `read:users` (M2M) | — | Detalle de usuario |
+| `GET` | `/api/users` | `SUPERADMIN` o scope `read:users` (M2M) | — | Listado de usuarios activos |
+| `DELETE` | `/api/users/{userId}` | `SUPERADMIN` o scope `write:users` (M2M) | HU-006 | Soft delete / desactivación |
+| `DELETE` | `/api/users/internal/{publicId}` | `X-Internal-Key` (S2S) | — | Compensación de altas de personal |
 
 ### Ejemplos
 

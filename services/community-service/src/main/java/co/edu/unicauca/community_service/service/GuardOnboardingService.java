@@ -52,8 +52,6 @@ public class GuardOnboardingService {
         IdentityClient.StaffUser staff = identityClient.createStaffUser(
                 request.email(), request.nombres(), request.apellidos(), request.telefono());
 
-        identityClient.promoteRole(staff.userId(), "GUARD");
-
         identityClient.addOrganizationMember(organizationId, staff.userId(), "GUARD");
 
         try {
@@ -66,16 +64,16 @@ public class GuardOnboardingService {
                     MembershipRole.GUARD);
         } catch (RuntimeException ex) {
             if (staff.created()) {
-                compensate(staff.userId(), originalJwt);
+                compensate(staff.publicId());
             }
             throw ex;
         }
     }
 
     /** Desactiva la cuenta recién creada si falló la membresía local (best-effort). */
-    private void compensate(String auth0Subject, String originalJwt) {
+    private void compensate(UUID publicId) {
         try {
-            identityClient.deactivateUser(auth0Subject, originalJwt);
+            identityClient.deactivateUser(publicId);
         } catch (RuntimeException ignored) {
             // Best-effort: si Auth0 no permite desactivarla, el reintento idempotente
             // del alta vuelve a provisionar la cuenta.

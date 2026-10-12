@@ -1,6 +1,8 @@
 package co.edu.unicauca.community_service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -16,6 +18,7 @@ import co.edu.unicauca.community_service.entity.Membership;
 import co.edu.unicauca.community_service.entity.MembershipRole;
 import co.edu.unicauca.community_service.entity.ResidentialComplex;
 import co.edu.unicauca.community_service.entity.Unit;
+import co.edu.unicauca.community_service.messaging.JoinRequestDecisionPublisher;
 import co.edu.unicauca.community_service.repository.JoinRequestRepository;
 import co.edu.unicauca.community_service.repository.MembershipRepository;
 import co.edu.unicauca.community_service.repository.ResidentialComplexRepository;
@@ -67,6 +70,7 @@ class JoinRequestApprovalPostgresTests {
 
     @MockitoBean JwtDecoder jwtDecoder;
     @MockitoBean IdentityClient identity;
+    @MockitoBean JoinRequestDecisionPublisher decisions;
 
     @BeforeEach
     void clean() {
@@ -74,7 +78,7 @@ class JoinRequestApprovalPostgresTests {
         memberships.deleteAll();
         units.deleteAll();
         complexes.deleteAll();
-        org.mockito.Mockito.reset(jwtDecoder, identity);
+        org.mockito.Mockito.reset(jwtDecoder, identity, decisions);
     }
 
     @Test
@@ -96,6 +100,7 @@ class JoinRequestApprovalPostgresTests {
         assertThat(result.isOrganizationSyncPending()).isFalse();
         assertThat(result.getRoleSyncError()).isNull();
         verify(identity).addOrganizationMember(ORG_ID, SUB);
+        verify(decisions).publishApproved(complex.getId(), pending.getId(), APPLICANT_ID, "Conjunto Test");
 
         JoinRequest reloaded = requests.findById(pending.getId()).orElseThrow();
         assertThat(reloaded.getStatus()).isEqualTo(JoinRequestStatus.APPROVED);
@@ -104,7 +109,7 @@ class JoinRequestApprovalPostgresTests {
     }
 
     @Test
-    void meReintentaSyncPendienteSobreSolicitudAprobadaSinLazyInitialization() {
+    void meReintentaOrgSyncPendienteSobreSolicitudAprobadaSinLazyInitialization() {
         ResidentialComplex complex = complexes.save(
                 new ResidentialComplex(UUID.randomUUID(), "Conjunto Test", "Calle 1", "Popayán", 10, ORG_ID));
         Unit unit = units.save(new Unit(complex, "101"));
@@ -112,7 +117,7 @@ class JoinRequestApprovalPostgresTests {
         JoinRequest approved = requests.saveAndFlush(new JoinRequest(APPLICANT_ID, complex, unit));
         approved.approve(ADMIN_ID);
         approved.markOrganizationSyncFailure("fallo previo");
-        approved.markRoleSyncFailure("fallo previo");
+        // Solo marcamos fallo de org; rol ya no se promueve via me()
         requests.saveAndFlush(approved);
 
         when(identity.currentUserId(ME_TOKEN)).thenReturn(APPLICANT_ID);
@@ -124,12 +129,11 @@ class JoinRequestApprovalPostgresTests {
         assertThat(me.memberships()).hasSize(1);
         assertThat(me.memberships().getFirst().role()).isEqualTo(MembershipRole.RESIDENT);
         assertThat(me.pendingRequests()).isEmpty();
-        verify(identity).promoteRole(SUB, "RESIDENT");
+        assertThat(me.tokenRefreshRequired()).isFalse();
+        verify(identity, never()).promoteRole(any(), any());
         verify(identity).addOrganizationMember(ORG_ID, SUB);
 
         JoinRequest reloaded = requests.findById(approved.getId()).orElseThrow();
-        assertThat(reloaded.isRoleSyncPending()).isFalse();
         assertThat(reloaded.isOrganizationSyncPending()).isFalse();
-        assertThat(reloaded.getRoleSyncError()).isNull();
     }
 }

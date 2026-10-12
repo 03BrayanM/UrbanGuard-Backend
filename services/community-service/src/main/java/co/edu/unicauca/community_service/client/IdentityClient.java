@@ -136,13 +136,16 @@ public class IdentityClient {
     }
 
     /**
-     * Compensación: desactiva la cuenta recién creada. Un 404 se trata como éxito.
+     * Compensación: desactiva la cuenta recién creada. Es una operación S2S por
+     * UUID interno (secreto compartido), no una acción administrativa del usuario:
+     * no depende del rol global del administrador que originó el alta. Un 404 se
+     * trata como éxito.
      */
-    public void deactivateUser(String auth0Subject, String originalJwt) {
+    public void deactivateUser(UUID publicId) {
         try {
             client.delete()
-                    .uri("/api/users/{userId}", auth0Subject)
-                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + originalJwt)
+                    .uri("/api/users/internal/{publicId}", publicId)
+                    .header(INTERNAL_KEY_HEADER, internalKey)
                     .retrieve()
                     .toBodilessEntity();
         } catch (RestClientResponseException ex) {

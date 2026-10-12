@@ -48,10 +48,13 @@ class BootstrapPostgresTests {
         registry.add("RABBITMQ_PORT", () -> RABBIT.getMappedPort(5672));
         registry.add("RABBITMQ_USERNAME", () -> "test-user");
         registry.add("RABBITMQ_PASSWORD", () -> "test-password");
+        registry.add("app.firebase.enabled", () -> "false");
     }
 
     @MockitoBean
     JwtDecoder jwtDecoder;
+    @MockitoBean
+    co.edu.unicauca.notification_service.push.PushSender pushSender;
     @Autowired
     DataSource dataSource;
     @Autowired
@@ -67,7 +70,9 @@ class BootstrapPostgresTests {
             assertThat(connection.getCatalog()).isEqualTo(POSTGRES.getDatabaseName());
             assertThat(connection.getMetaData().getDatabaseProductName()).isEqualTo("PostgreSQL");
         }
-        assertThat(flyway.info().applied()).isEmpty();
+        assertThat(flyway.info().applied())
+            .extracting(migration -> migration.getVersion().getVersion())
+            .containsExactly("1", "2");
     }
 
     @Test

@@ -20,6 +20,7 @@ import co.edu.unicauca.community_service.entity.MembershipRole;
 import co.edu.unicauca.community_service.entity.ResidentialComplex;
 import co.edu.unicauca.community_service.entity.Unit;
 import co.edu.unicauca.community_service.exception.ApiException;
+import co.edu.unicauca.community_service.messaging.JoinRequestDecisionPublisher;
 import co.edu.unicauca.community_service.repository.JoinCodeRepository;
 import co.edu.unicauca.community_service.repository.JoinRequestRepository;
 import co.edu.unicauca.community_service.repository.MembershipRepository;
@@ -30,6 +31,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -44,11 +47,13 @@ public class JoinRequestService {
     private final MembershipRepository memberships;
     private final IdentityClient identity;
     private final JoinRequestTransaction transaction;
+    private final JoinRequestDecisionPublisher decisions;
 
     public JoinRequestService(JoinCodeRepository joinCodes, JoinCodeHasher hasher,
             ResidentialComplexRepository complexes, UnitRepository units,
             JoinRequestRepository requests, MembershipRepository memberships,
-            IdentityClient identity, JoinRequestTransaction transaction) {
+            IdentityClient identity, JoinRequestTransaction transaction,
+            JoinRequestDecisionPublisher decisions) {
         this.joinCodes = joinCodes;
         this.hasher = hasher;
         this.complexes = complexes;
@@ -57,6 +62,7 @@ public class JoinRequestService {
         this.memberships = memberships;
         this.identity = identity;
         this.transaction = transaction;
+        this.decisions = decisions;
     }
 
     @Transactional(readOnly = true)
@@ -133,8 +139,6 @@ public class JoinRequestService {
                     pending.getComplex().getId());
             throw new ApiException(HttpStatus.FORBIDDEN, "El administrador no tiene alcance sobre el conjunto");
         }
-        boolean alreadyResident = memberships.existsByUserIdAndRole(pending.getUserId(), MembershipRole.RESIDENT)
-                || memberships.existsByUserIdAndRole(pending.getUserId(), MembershipRole.ADMIN);
         JoinRequest request = transaction.approve(requestId, adminId);
         log.info("[APPROVE] Aprobación local en DB exitosa para solicitud ID={}", requestId);
 
@@ -159,9 +163,18 @@ public class JoinRequestService {
             request.markOrganizationSyncFailure(ex.getMessage());
             request.markRoleSyncFailure(ex.getMessage());
         }
-        return requests.save(request);
+        JoinRequest saved = requests.save(request);
+        // Se capturan los valores dentro de la transacción: el callback corre
+        // después del commit y no debe tocar proxies perezosos.
+        UUID complexId = saved.getComplex().getId();
+        String complexName = saved.getComplex().getName();
+        UUID savedRequestId = saved.getId();
+        UUID applicantId = saved.getUserId();
+        afterCommit(() -> decisions.publishApproved(complexId, savedRequestId, applicantId, complexName));
+        return saved;
     }
 
+    @Transactional
     public JoinRequest reject(UUID requestId, String jwt, String reason) {
         UUID adminId = identity.currentUserId(jwt);
         JoinRequest pending = requests.findById(requestId)
@@ -170,28 +183,19 @@ public class JoinRequestService {
                 MembershipRole.ADMIN)) {
             throw new ApiException(HttpStatus.FORBIDDEN, "El administrador no tiene alcance sobre el conjunto");
         }
-        return transaction.reject(requestId, adminId, reason);
+        JoinRequest rejected = transaction.reject(requestId, adminId, reason);
+        UUID complexId = rejected.getComplex().getId();
+        String complexName = rejected.getComplex().getName();
+        UUID rejectedId = rejected.getId();
+        UUID applicantId = rejected.getUserId();
+        afterCommit(() -> decisions.publishRejected(complexId, rejectedId, applicantId, complexName, reason));
+        return rejected;
     }
 
     @Transactional
     public CommunityMeResponse me(String jwt, String auth0Subject) {
         UUID userId = identity.currentUserId(jwt);
         List<JoinRequest> ownRequests = requests.findForUser(userId);
-        boolean pendingSync = ownRequests.stream().anyMatch(r -> r.getStatus() == JoinRequestStatus.APPROVED
-                && r.isRoleSyncPending());
-        if (pendingSync) {
-            ownRequests.stream().filter(r -> r.getStatus() == JoinRequestStatus.APPROVED && r.isRoleSyncPending())
-                    .findFirst().ifPresent(request -> {
-                        try {
-                            identity.promoteRole(auth0Subject, "RESIDENT");
-                            request.markRoleSynchronized();
-                            requests.save(request);
-                        } catch (RuntimeException ex) {
-                            request.markRoleSyncFailure(ex.getMessage());
-                            requests.save(request);
-                        }
-                    });
-        }
         ownRequests.stream().filter(r -> r.getStatus() == JoinRequestStatus.APPROVED
                 && r.isOrganizationSyncPending()).findFirst().ifPresent(request -> {
                     try {
@@ -203,6 +207,10 @@ public class JoinRequestService {
                         }
                         identity.addOrganizationMember(organizationId, user.userId());
                         request.markOrganizationSynchronized();
+                        // No hay rol global que promover (los roles viven en las
+                        // membresías): el flag de rol se cierra junto con la
+                        // organización para que no quede pendiente para siempre.
+                        request.markRoleSynchronized();
                         requests.save(request);
                     } catch (RuntimeException ex) {
                         request.markOrganizationSyncFailure(ex.getMessage());
@@ -211,13 +219,37 @@ public class JoinRequestService {
                 });
         List<Membership> membershipsForUser = memberships.findAllWithComplexByUserId(userId);
         ownRequests = requests.findForUser(userId);
-        boolean refresh = ownRequests.stream().anyMatch(r -> r.getStatus() == JoinRequestStatus.APPROVED
-                && !r.isRoleSyncPending());
         return new CommunityMeResponse(
                 membershipsForUser.stream().map(this::toSummary).toList(),
                 ownRequests.stream().filter(r -> r.getStatus() == JoinRequestStatus.PENDING)
                         .map(this::toResponse).toList(),
-                refresh);
+                false);
+    }
+
+    /**
+     * Publica la notificación de la decisión solo si la transacción en curso
+     * confirma; sin transacción activa se publica de inmediato. Un fallo de
+     * mensajería nunca se propaga: la decisión ya está persistida y la
+     * notificación es informativa (mismo criterio que el arribo de visitante).
+     */
+    private void afterCommit(Runnable action) {
+        Runnable guarded = () -> {
+            try {
+                action.run();
+            } catch (RuntimeException ex) {
+                log.warn("No se pudo publicar la notificación de la solicitud de vinculación", ex);
+            }
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    guarded.run();
+                }
+            });
+        } else {
+            guarded.run();
+        }
     }
 
     private ComplexSummaryResponse toSummary(Membership membership) {
