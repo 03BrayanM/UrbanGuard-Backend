@@ -29,6 +29,7 @@ import co.edu.unicauca.community_service.entity.MembershipRole;
 import co.edu.unicauca.community_service.entity.ResidentialComplex;
 import co.edu.unicauca.community_service.entity.Unit;
 import co.edu.unicauca.community_service.exception.ApiException;
+import co.edu.unicauca.community_service.messaging.JoinRequestDecisionPublisher;
 import co.edu.unicauca.community_service.repository.JoinCodeRepository;
 import co.edu.unicauca.community_service.repository.JoinRequestRepository;
 import co.edu.unicauca.community_service.repository.MembershipRepository;
@@ -68,13 +69,15 @@ class JoinRequestServiceTest {
     private IdentityClient identity;
     @Mock
     private JoinRequestTransaction transaction;
+    @Mock
+    private JoinRequestDecisionPublisher decisions;
 
     private JoinRequestService service;
 
     @BeforeEach
     void setUp() {
         service = new JoinRequestService(
-                joinCodes, hasher, complexes, units, requests, memberships, identity, transaction);
+                joinCodes, hasher, complexes, units, requests, memberships, identity, transaction, decisions);
     }
 
     @Test
@@ -576,7 +579,6 @@ class JoinRequestServiceTest {
         when(requests.findById(REQUEST_ID)).thenReturn(Optional.of(pending));
         when(memberships.existsByUserIdAndComplex_IdAndRole(ADMIN_ID, complex.getId(), MembershipRole.ADMIN))
                 .thenReturn(true);
-        when(memberships.existsByUserIdAndRole(APPLICANT_ID, MembershipRole.RESIDENT)).thenReturn(true);
         when(transaction.approve(REQUEST_ID, ADMIN_ID)).thenReturn(approved);
         when(identity.getUser(APPLICANT_ID)).thenReturn(userDetails());
         when(requests.save(any(JoinRequest.class))).thenAnswer(i -> i.getArgument(0));
@@ -589,7 +591,7 @@ class JoinRequestServiceTest {
     // ---- me ----
 
     @Test
-    void meShouldSyncPendingRoleAndOrganizationOnFirstRead() {
+    void meShouldSyncPendingOrganizationOnFirstRead() {
         ResidentialComplex complex = complexWithOrg("Conjunto Test", "org_test123");
         JoinRequest request = new JoinRequest(APPLICANT_ID, complex, new Unit(complex, "101"));
         request.approve(ADMIN_ID);
@@ -601,33 +603,31 @@ class JoinRequestServiceTest {
 
         CommunityMeResponse response = service.me(JWT, AUTH0_SUB);
 
-        verify(identity).promoteRole(AUTH0_SUB, "RESIDENT");
+        verify(identity, never()).promoteRole(any(), any());
         verify(identity).addOrganizationMember("org_test123", AUTH0_SUB);
         assertThat(request.isRoleSyncPending()).isFalse();
         assertThat(request.isOrganizationSyncPending()).isFalse();
         assertThat(request.getRoleSyncError()).isNull();
         assertThat(response.memberships()).isEmpty();
         assertThat(response.pendingRequests()).isEmpty();
-        assertThat(response.tokenRefreshRequired()).isTrue();
+        assertThat(response.tokenRefreshRequired()).isFalse();
     }
 
     @Test
-    void meShouldMarkRoleSyncFailureWhenPromotionFails() {
+    void meShouldNotAttemptRolePromotionEvenWhenRoleSyncIsPending() {
         ResidentialComplex complex = complexWithOrg("Conjunto Test", "org_test123");
         JoinRequest request = new JoinRequest(APPLICANT_ID, complex, new Unit(complex, "101"));
         request.approve(ADMIN_ID);
         request.markOrganizationSynchronized();
+        // roleSyncPending sigue en true porque ya no se promueve el rol
 
         when(identity.currentUserId(JWT)).thenReturn(APPLICANT_ID);
         when(requests.findForUser(APPLICANT_ID)).thenReturn(List.of(request));
         when(memberships.findAllWithComplexByUserId(APPLICANT_ID)).thenReturn(List.of());
-        doThrow(new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "Identity caído"))
-                .when(identity).promoteRole(AUTH0_SUB, "RESIDENT");
 
         CommunityMeResponse response = service.me(JWT, AUTH0_SUB);
 
-        assertThat(request.isRoleSyncPending()).isTrue();
-        assertThat(request.getRoleSyncError()).isEqualTo("Identity caído");
+        verify(identity, never()).promoteRole(any(), any());
         assertThat(response.tokenRefreshRequired()).isFalse();
     }
 
@@ -697,7 +697,7 @@ class JoinRequestServiceTest {
                 .containsExactly(MembershipRole.RESIDENT, MembershipRole.ADMIN);
         assertThat(response.memberships()).extracting(m -> m.unit())
                 .containsExactly("101", "Torre A");
-        assertThat(response.tokenRefreshRequired()).isTrue();
+        assertThat(response.tokenRefreshRequired()).isFalse();
     }
 
     @Test
@@ -755,6 +755,73 @@ class JoinRequestServiceTest {
         var response = service.toResponse(request);
 
         assertThat(response.applicantEmail()).isEmpty();
+    }
+
+    // ---- notificación de la decisión (feedback al solicitante) ----
+
+    @Test
+    void aprobarPublicaLaNotificacionAlSolicitante() {
+        ResidentialComplex complex = complexWithOrg("Conjunto Test", "org_test123");
+        Unit unit = new Unit(complex, "101");
+        JoinRequest pending = new JoinRequest(APPLICANT_ID, complex, unit);
+        JoinRequest approved = new JoinRequest(APPLICANT_ID, complex, unit);
+        approved.approve(ADMIN_ID);
+
+        when(identity.currentUserId(JWT)).thenReturn(ADMIN_ID);
+        when(requests.findById(REQUEST_ID)).thenReturn(Optional.of(pending));
+        when(memberships.existsByUserIdAndComplex_IdAndRole(ADMIN_ID, complex.getId(), MembershipRole.ADMIN))
+                .thenReturn(true);
+        when(transaction.approve(REQUEST_ID, ADMIN_ID)).thenReturn(approved);
+        when(identity.getUser(APPLICANT_ID)).thenReturn(userDetails());
+        when(requests.save(any(JoinRequest.class))).thenAnswer(i -> i.getArgument(0));
+
+        service.approve(REQUEST_ID, JWT, "admin_sub");
+
+        verify(decisions).publishApproved(
+                complex.getId(), approved.getId(), APPLICANT_ID, "Conjunto Test");
+    }
+
+    @Test
+    void rechazarPublicaLaNotificacionAlSolicitanteConElMotivo() {
+        ResidentialComplex complex = complexWithOrg("Conjunto Test", "org_test123");
+        Unit unit = new Unit(complex, "101");
+        JoinRequest pending = new JoinRequest(APPLICANT_ID, complex, unit);
+        JoinRequest rejected = new JoinRequest(APPLICANT_ID, complex, unit);
+        rejected.reject(ADMIN_ID, "La unidad no coincide");
+
+        when(identity.currentUserId(JWT)).thenReturn(ADMIN_ID);
+        when(requests.findById(REQUEST_ID)).thenReturn(Optional.of(pending));
+        when(memberships.existsByUserIdAndComplex_IdAndRole(ADMIN_ID, complex.getId(), MembershipRole.ADMIN))
+                .thenReturn(true);
+        when(transaction.reject(REQUEST_ID, ADMIN_ID, "La unidad no coincide")).thenReturn(rejected);
+
+        service.reject(REQUEST_ID, JWT, "La unidad no coincide");
+
+        verify(decisions).publishRejected(
+                complex.getId(), rejected.getId(), APPLICANT_ID, "Conjunto Test", "La unidad no coincide");
+    }
+
+    @Test
+    void unFalloAlPublicarLaNotificacionNoRompeLaAprobacion() {
+        ResidentialComplex complex = complexWithOrg("Conjunto Test", "org_test123");
+        Unit unit = new Unit(complex, "101");
+        JoinRequest pending = new JoinRequest(APPLICANT_ID, complex, unit);
+        JoinRequest approved = new JoinRequest(APPLICANT_ID, complex, unit);
+        approved.approve(ADMIN_ID);
+
+        when(identity.currentUserId(JWT)).thenReturn(ADMIN_ID);
+        when(requests.findById(REQUEST_ID)).thenReturn(Optional.of(pending));
+        when(memberships.existsByUserIdAndComplex_IdAndRole(ADMIN_ID, complex.getId(), MembershipRole.ADMIN))
+                .thenReturn(true);
+        when(transaction.approve(REQUEST_ID, ADMIN_ID)).thenReturn(approved);
+        when(identity.getUser(APPLICANT_ID)).thenReturn(userDetails());
+        when(requests.save(any(JoinRequest.class))).thenAnswer(i -> i.getArgument(0));
+        doThrow(new IllegalStateException("broker caído"))
+                .when(decisions).publishApproved(any(), any(), any(), any());
+
+        JoinRequest result = service.approve(REQUEST_ID, JWT, "admin_sub");
+
+        assertThat(result.getStatus()).isEqualTo(JoinRequestStatus.APPROVED);
     }
 
     private static ResidentialComplex complexWithOrg(String name, String auth0OrganizationId) {

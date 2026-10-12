@@ -31,6 +31,7 @@ import org.springframework.security.oauth2.jwt.JwsHeader;
 import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 @SpringBootTest(properties = {
@@ -38,7 +39,9 @@ import org.springframework.test.web.servlet.MockMvc;
         + "org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration,"
         + "org.springframework.boot.hibernate.autoconfigure.HibernateJpaAutoConfiguration,"
         + "org.springframework.boot.flyway.autoconfigure.FlywayAutoConfiguration",
-    "management.health.rabbit.enabled=false"
+    "management.health.rabbit.enabled=false",
+    "spring.rabbitmq.listener.simple.auto-startup=false",
+    "app.firebase.enabled=false"
 })
 @AutoConfigureMockMvc
 class JwtSecurityTests {
@@ -49,6 +52,15 @@ class JwtSecurityTests {
 
     @Autowired
     MockMvc mvc;
+
+    @MockitoBean
+    co.edu.unicauca.notification_service.push.PushSender pushSender;
+    @MockitoBean
+    co.edu.unicauca.notification_service.repository.DeviceTokenRepository deviceTokens;
+    @MockitoBean
+    co.edu.unicauca.notification_service.repository.ProcessedEventRepository processedEvents;
+    @MockitoBean
+    co.edu.unicauca.notification_service.repository.NotificationDeliveryRepository deliveries;
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {

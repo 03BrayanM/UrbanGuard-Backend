@@ -48,7 +48,7 @@ public class VisitorInvitationValidationTransaction {
     }
 
     @Transactional
-    public VisitorInvitationValidationResponse validate(UUID complexId, UUID guardUserId, String body) {
+    public ValidationResult validate(UUID complexId, UUID guardUserId, String body) {
         if (!complexes.existsById(complexId)) {
             throw new ApiException(HttpStatus.NOT_FOUND, "Conjunto no encontrado");
         }
@@ -74,8 +74,10 @@ public class VisitorInvitationValidationTransaction {
         if (updated != 1) {
             throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "No fue posible validar la invitación");
         }
-        return new VisitorInvitationValidationResponse(invitation.getId(), invitation.getVisitorName(),
-                invitation.getGuestCount(), invitation.getVisitDate(), VisitorInvitationStatus.USED, usedAt);
+        return new ValidationResult(
+                new VisitorInvitationValidationResponse(invitation.getId(), invitation.getVisitorName(),
+                        invitation.getGuestCount(), invitation.getVisitDate(), VisitorInvitationStatus.USED, usedAt),
+                invitation.getCreatorUserId());
     }
 
     private String parseCode(String body) {
@@ -122,5 +124,12 @@ public class VisitorInvitationValidationTransaction {
     private static VisitorInvitationValidationException invalidToken() {
         return new VisitorInvitationValidationException(HttpStatus.NOT_FOUND, "INVALID_TOKEN",
                 "Código de invitación no encontrado.");
+    }
+
+    /**
+     * Respuesta hacia el guardia más el creador de la invitación (uso interno:
+     * el creador es la audiencia del evento de arribo y no sale en la API).
+     */
+    public record ValidationResult(VisitorInvitationValidationResponse response, UUID creatorUserId) {
     }
 }

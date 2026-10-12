@@ -80,9 +80,9 @@ class GuardOnboardingServiceTest {
         assertThat(response.email()).isEqualTo(REQUEST.email());
         assertThat(response.nombres()).isEqualTo(REQUEST.nombres());
         assertThat(response.role()).isEqualTo(MembershipRole.GUARD);
-        verify(identityClient).promoteRole(AUTH0_SUB, "GUARD");
+        verify(identityClient, never()).promoteRole(any(), any());
         verify(identityClient).addOrganizationMember(ORG_ID, AUTH0_SUB, "GUARD");
-        verify(identityClient, never()).deactivateUser(any(), any());
+        verify(identityClient, never()).deactivateUser(any());
     }
 
     @Test
@@ -135,7 +135,7 @@ class GuardOnboardingServiceTest {
 
         assertThatThrownBy(() -> service().create(COMPLEX_ID, REQUEST, JWT))
                 .isInstanceOf(ApiException.class);
-        verify(identityClient).deactivateUser(AUTH0_SUB, JWT);
+        verify(identityClient).deactivateUser(GUARD_PUBLIC_ID);
     }
 
     @Test
@@ -150,7 +150,7 @@ class GuardOnboardingServiceTest {
 
         assertThatThrownBy(() -> service().create(COMPLEX_ID, REQUEST, JWT))
                 .isInstanceOf(ApiException.class);
-        verify(identityClient, never()).deactivateUser(eq(AUTH0_SUB), eq(JWT));
+        verify(identityClient, never()).deactivateUser(eq(GUARD_PUBLIC_ID));
     }
 
     @Test
@@ -195,11 +195,11 @@ class GuardOnboardingServiceTest {
         doThrow(new ApiException(HttpStatus.CONFLICT, "El vigilante ya es personal de este conjunto"))
                 .when(creation).create(GUARD_PUBLIC_ID, COMPLEX_ID);
         doThrow(new ApiException(HttpStatus.BAD_GATEWAY, "Auth0 no permite desactivar"))
-                .when(identityClient).deactivateUser(AUTH0_SUB, JWT);
+                .when(identityClient).deactivateUser(GUARD_PUBLIC_ID);
 
         assertThatThrownBy(() -> service().create(COMPLEX_ID, REQUEST, JWT))
                 .isInstanceOf(ApiException.class)
                 .hasMessageContaining("ya es personal");
-        verify(identityClient).deactivateUser(AUTH0_SUB, JWT);
+        verify(identityClient).deactivateUser(GUARD_PUBLIC_ID);
     }
 }

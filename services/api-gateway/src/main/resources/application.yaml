@@ -355,6 +355,31 @@ spring:
                 name: communityServiceCB
                 fallbackUri: forward:/fallback/community
 
+        # ───────────────────────────────────────────────────────
+        # NOTIFICATION SERVICE — registro de tokens de dispositivo
+        # ───────────────────────────────────────────────────────
+        - id: notification-service
+          uri: ${NOTIFICATION_SERVICE_URI:http://localhost:8084}
+          predicates:
+            - Path=/api/notifications/device-token
+            - Method=POST,DELETE
+          filters:
+            - AddRequestHeader=X-Gateway-Source, UrbanGuard-Gateway
+            - AddResponseHeader=X-Gateway-Version, 1.0.0
+
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: 10
+                redis-rate-limiter.burstCapacity: 20
+                redis-rate-limiter.requestedTokens: 1
+                key-resolver: "#{@userKeyResolver}"
+
+            # Sin Retry: la ruta no expone GET (POST/DELETE no idempotentes).
+            - name: CircuitBreaker
+              args:
+                name: notificationServiceCB
+                fallbackUri: forward:/fallback/notification
+
 # ─────────────────────────────────────────────────────────────
 # RESILIENCE4J (FASE 7: Circuit Breaker)
 # Configuración de los circuit breakers por servicio.
@@ -376,6 +401,13 @@ resilience4j:
         failure-rate-threshold: 50
         wait-duration-in-open-state: 10s
         permitted-number-of-calls-in-half-open-state: 3
+      notificationServiceCB:
+        sliding-window-type: COUNT_BASED
+        sliding-window-size: 10
+        minimum-number-of-calls: 5
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 10s
+        permitted-number-of-calls-in-half-open-state: 3
 
   # ─────────────────────────────────────────────────────────────
   # TIMELIMITER (FASE 7: Resiliencia)
@@ -391,6 +423,9 @@ resilience4j:
         timeout-duration: 5s
         cancel-running-future: true
       communityServiceCB:
+        timeout-duration: 5s
+        cancel-running-future: true
+      notificationServiceCB:
         timeout-duration: 5s
         cancel-running-future: true
 

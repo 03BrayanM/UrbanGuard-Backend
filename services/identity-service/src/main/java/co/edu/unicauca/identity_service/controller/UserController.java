@@ -4,7 +4,6 @@ import java.util.List;
 
 import co.edu.unicauca.identity_service.dto.CreateUserRequest;
 import co.edu.unicauca.identity_service.dto.PasswordChangeTicketResponse;
-import co.edu.unicauca.identity_service.dto.UpdateUserRequest;
 import co.edu.unicauca.identity_service.dto.CurrentUserResponse;
 import co.edu.unicauca.identity_service.dto.UserResponse;
 import co.edu.unicauca.identity_service.service.UserService;
@@ -19,7 +18,6 @@ import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
@@ -29,21 +27,29 @@ import org.springframework.web.bind.annotation.RestController;
  * Endpoints de Identity Service — usuario puro (sección 11).
  * <dl>
  *   <dt>{@code POST /api/users}</dt>
- *   <dd>Provisión (HU-039). Solo ADMIN, SUPERADMIN o M2M con scope {@code write:users}
+ *   <dd>Provisión (HU-039). Solo SUPERADMIN o M2M con scope {@code write:users}
  *       (Resident Service invoca tras aprobar la vinculación).</dd>
  *   <dt>{@code GET /api/users}, {@code GET /api/users/{userId}}</dt>
- *   <dd>Lectura administrativa (rol ADMIN o SUPERADMIN de plataforma).</dd>
+ *   <dd>Lectura administrativa de plataforma: solo SUPERADMIN o M2M con scope
+ *       {@code read:users}.</dd>
  *   <dt>{@code GET /api/users/me}</dt>
  *   <dd>Identidad actual desde JWT, con JIT y UUID interno.</dd>
  *   <dt>{@code POST /api/users/me/password-change}</dt>
  *   <dd>Generación de ticket Auth0 para cambio seguro de contraseña (con auth_time reciente).</dd>
  *   <dt>{@code DELETE /api/users/{userId}}</dt>
- *   <dd>Desactivación (HU-006), rol ADMIN o SUPERADMIN.</dd>
- *   <dt>{@code GET/PUT /api/users/me}</dt>
- *   <dd>Perfil propio (JIT lazy provisioning). Cualquier rol autenticado; el
- *       {@code userId} sale SIEMPRE del {@code sub} del JWT, no de parámetros.</dd>
+ *   <dd>Desactivación (HU-006): solo SUPERADMIN o M2M con scope {@code write:users}.
+ *       La compensación S2S de las altas de personal viaja por
+ *       {@code DELETE /api/users/internal/{publicId}} (ver {@link InternalUserController}).</dd>
  * </dl>
  * El controller no contiene lógica de negocio: valida y delega en {@link UserService}.
+ *
+ * <p><strong>Regla de oro de autorización.</strong> El JWT autentica la identidad
+ * ({@code sub}) y el atributo global de plataforma ({@code staff} →
+ * {@code ROLE_SUPERADMIN}). Los roles de negocio —RESIDENT, GUARD, ADMIN— son
+ * <em>contextuales por conjunto</em> y viven en las membresías de community-service;
+ * este servicio nunca autoriza con ellos. Un ADMIN de un conjunto residencial no es
+ * administrador de la plataforma y no puede listar, leer ni desactivar cuentas
+ * globales.
  */
 @RestController
 @RequestMapping("/api/users")
@@ -55,10 +61,10 @@ public class UserController {
         this.userService = userService;
     }
 
-    /** Provisión invocada por Resident Service / admins / superadmins (HU-039, lado receptor). */
+    /** Provisión invocada por Resident Service / superadmins de plataforma (HU-039, lado receptor). */
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    @PreAuthorize("hasRole('ADMIN') or hasRole('SUPERADMIN') or hasAuthority('SCOPE_write:users')")
+    @PreAuthorize("hasRole('SUPERADMIN') or hasAuthority('SCOPE_write:users')")
     public UserResponse create(@Valid @RequestBody CreateUserRequest request) {
         return userService.provision(request);
     }
@@ -84,13 +90,13 @@ public class UserController {
     }
 
     @GetMapping("/{userId}")
-    @PreAuthorize("hasRole('ADMIN') or hasRole('SUPERADMIN')")
+    @PreAuthorize("hasRole('SUPERADMIN') or hasAuthority('SCOPE_read:users')")
     public UserResponse get(@PathVariable("userId") String userId) {
         return userService.get(userId);
     }
 
     @GetMapping
-    @PreAuthorize("hasRole('ADMIN') or hasRole('SUPERADMIN')")
+    @PreAuthorize("hasRole('SUPERADMIN') or hasAuthority('SCOPE_read:users')")
     public List<UserResponse> list() {
         return userService.list();
     }
@@ -98,7 +104,7 @@ public class UserController {
     /** HU-006: soft delete / desactivación de cuenta. */
     @DeleteMapping("/{userId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    @PreAuthorize("hasRole('ADMIN') or hasRole('SUPERADMIN')")
+    @PreAuthorize("hasRole('SUPERADMIN') or hasAuthority('SCOPE_write:users')")
     public void delete(@PathVariable("userId") String userId) {
         userService.deactivate(userId);
     }

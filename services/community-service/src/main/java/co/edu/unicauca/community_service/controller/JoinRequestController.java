@@ -33,7 +33,7 @@ public class JoinRequestController {
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    @PreAuthorize("isAuthenticated() and !hasAnyRole('RESIDENT', 'GUARD', 'ADMIN')")
+    @PreAuthorize("isAuthenticated()")
     public JoinRequestResponse create(@Valid @RequestBody CreateJoinRequest request,
             @AuthenticationPrincipal Jwt jwt) {
         return service.toResponse(service.create(request, jwt));

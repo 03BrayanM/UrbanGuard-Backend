@@ -63,14 +63,17 @@ class ApiGatewayApplicationTests {
     private static final RSAKey OTHER_KEY = generateKey();
     private static final AtomicInteger communityCalls = new AtomicInteger();
     private static final AtomicInteger identityCalls = new AtomicInteger();
+    private static final AtomicInteger notificationCalls = new AtomicInteger();
     private static final AtomicReference<ForwardedRequest> lastCommunityForwarded = new AtomicReference<>();
     private static final AtomicReference<ForwardedRequest> lastIdentityForwarded = new AtomicReference<>();
+    private static final AtomicReference<ForwardedRequest> lastNotificationForwarded = new AtomicReference<>();
     private static final AtomicReference<String> lastCommunityBody = new AtomicReference<>();
     private static final AtomicReference<Map<String, String>> lastCommunityHeaders = new AtomicReference<>();
     private static final AtomicReference<DownstreamResponse> communityResponse = new AtomicReference<>();
     private static final AtomicBoolean failCommunity = new AtomicBoolean();
     private static final HttpServer communityDownstream = startCommunityDownstream();
     private static final HttpServer identityDownstream = startIdentityDownstream();
+    private static final HttpServer notificationDownstream = startNotificationDownstream();
 
     @Autowired
     private WebTestClient webTestClient;
@@ -102,12 +105,15 @@ class ApiGatewayApplicationTests {
                 () -> "http://127.0.0.1:" + communityDownstream.getAddress().getPort());
         registry.add("IDENTITY_SERVICE_URI",
                 () -> "http://127.0.0.1:" + identityDownstream.getAddress().getPort());
+        registry.add("NOTIFICATION_SERVICE_URI",
+                () -> "http://127.0.0.1:" + notificationDownstream.getAddress().getPort());
     }
 
     @AfterAll
     static void stopDownstreams() {
         communityDownstream.stop(0);
         identityDownstream.stop(0);
+        notificationDownstream.stop(0);
     }
 
     @Test
@@ -151,6 +157,47 @@ class ApiGatewayApplicationTests {
         assertThat(communityCalls.get()).isEqualTo(communityBefore + 1);
         assertThat(identityCalls.get()).isEqualTo(identityBefore);
         assertThat(lastCommunityForwarded.get()).isEqualTo(new ForwardedRequest("POST", GUARDS_PATH, bearer));
+    }
+
+    @Test
+    void notificationDeviceTokenPostAndDeletePreserveMethodPathAndOriginalBearer() {
+        String bearer = "Bearer " + token(ISSUER, AUDIENCE, SIGNING_KEY, Instant.now().plusSeconds(300));
+        int communityBefore = communityCalls.get();
+        int identityBefore = identityCalls.get();
+        int before = notificationCalls.get();
+        webTestClient.post().uri("/api/notifications/device-token").header("Authorization", bearer)
+                .bodyValue("{}").exchange().expectStatus().isNoContent()
+                .expectHeader().doesNotExist("Set-Cookie");
+        webTestClient.delete().uri("/api/notifications/device-token").header("Authorization", bearer)
+                .exchange().expectStatus().isNoContent();
+        assertThat(notificationCalls.get()).isEqualTo(before + 2);
+        assertThat(communityCalls.get()).isEqualTo(communityBefore);
+        assertThat(identityCalls.get()).isEqualTo(identityBefore);
+        assertThat(lastNotificationForwarded.get()).isEqualTo(
+                new ForwardedRequest("DELETE", "/api/notifications/device-token", bearer));
+    }
+
+    @Test
+    void notificationDeviceTokenWithoutBearerIsRejectedBeforeRouting() {
+        int before = notificationCalls.get();
+        webTestClient.post().uri("/api/notifications/device-token").bodyValue("{}")
+                .exchange().expectStatus().isUnauthorized();
+        webTestClient.delete().uri("/api/notifications/device-token")
+                .exchange().expectStatus().isUnauthorized();
+        assertThat(notificationCalls.get()).isEqualTo(before);
+    }
+
+    @Test
+    void notificationUndeclaredRoutesAreNotForwardedWithValidBearer() {
+        int before = notificationCalls.get();
+        String bearer = "Bearer " + token(ISSUER, AUDIENCE, SIGNING_KEY, Instant.now().plusSeconds(300));
+        webTestClient.post().uri("/api/notifications/other")
+                .header("Authorization", bearer).exchange().expectStatus().isNotFound();
+        webTestClient.put().uri("/api/notifications/device-token")
+                .header("Authorization", bearer).bodyValue("{}").exchange().expectStatus().isNotFound();
+        webTestClient.get().uri("/api/notifications/device-token")
+                .header("Authorization", bearer).exchange().expectStatus().isNotFound();
+        assertThat(notificationCalls.get()).isEqualTo(before);
     }
 
     @Test
@@ -679,6 +726,25 @@ class ApiGatewayApplicationTests {
             return server;
         } catch (IOException exception) {
             throw new IllegalStateException("Could not start local identity downstream", exception);
+        }
+    }
+
+    private static HttpServer startNotificationDownstream() {
+        try {
+            HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+            server.createContext("/", exchange -> {
+                exchange.getRequestBody().readAllBytes();
+                lastNotificationForwarded.set(new ForwardedRequest(exchange.getRequestMethod(),
+                        exchange.getRequestURI().getRawPath(),
+                        exchange.getRequestHeaders().getFirst("Authorization")));
+                notificationCalls.incrementAndGet();
+                exchange.sendResponseHeaders(204, -1);
+                exchange.close();
+            });
+            server.start();
+            return server;
+        } catch (IOException exception) {
+            throw new IllegalStateException("Could not start local notification downstream", exception);
         }
     }
 

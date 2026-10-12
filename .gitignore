@@ -21,9 +21,9 @@
 **/.vscode/
 *.iml
 
-.secrets/
-# Ignore all Markdown files
+# Ignore Markdown documentation and context files
 *.md
 
-# Allow README.md
+# Keep README files tracked
 !README.md
+!**/README.md

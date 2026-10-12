@@ -1,8 +1,10 @@
 package co.edu.unicauca.identity_service.controller;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -100,5 +102,26 @@ class InternalUserControllerIT {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(Map.of("rol", "RESIDENT"))))
                 .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void desactivaPorUuidInternoConSecretoCompartido() throws Exception {
+        UUID publicId = UUID.randomUUID();
+
+        mvc.perform(delete("/api/users/internal/{publicId}", publicId)
+                        .header("X-Internal-Key", "test-internal-key"))
+                .andExpect(status().isNoContent());
+
+        verify(userService).deactivateByPublicId(publicId);
+    }
+
+    @Test
+    void desactivacionInternaSinSecretoEs403() throws Exception {
+        UUID publicId = UUID.randomUUID();
+
+        mvc.perform(delete("/api/users/internal/{publicId}", publicId))
+                .andExpect(status().isForbidden());
+
+        verify(userService, never()).deactivateByPublicId(any());
     }
 }

@@ -17,7 +17,8 @@ public interface VisitorInvitationRepository extends JpaRepository<VisitorInvita
 
     @Query("""
             select v.id as id, v.visitorName as visitorName, v.guestCount as guestCount,
-                   v.visitDate as visitDate, v.status as status, v.usedAt as usedAt
+                   v.visitDate as visitDate, v.status as status, v.usedAt as usedAt,
+                   v.creatorUserId as creatorUserId
             from VisitorInvitation v
             where v.tokenHash = :tokenHash and v.complex.id = :complexId
             """)
@@ -42,6 +43,7 @@ public interface VisitorInvitationRepository extends JpaRepository<VisitorInvita
         LocalDate getVisitDate();
         VisitorInvitationStatus getStatus();
         Instant getUsedAt();
+        UUID getCreatorUserId();
     }
 
     @Query("""
