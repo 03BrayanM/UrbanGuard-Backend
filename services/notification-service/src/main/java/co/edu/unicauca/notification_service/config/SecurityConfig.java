@@ -32,10 +32,13 @@ public class SecurityConfig {
 	@Bean
 	SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
 		http
-				// CSRF desactivado a propósito: API stateless que se autentica con
-				// Bearer JWT en cada petición y no usa cookies de sesión, así que
-				// no hay credencial ambiental que un tercero pueda reutilizar.
-				.csrf(AbstractHttpConfigurer::disable)
+				// CSRF desactivado a propósito: esto es un Resource Server stateless
+				// que se autentica con Bearer JWT en cada petición y no usa cookies de
+				// sesión, así que no existe credencial ambiental que un tercero pueda
+				// reutilizar. La propia regla java:S4502 contempla esta excepción, pero
+				// al haber pasado de Security Hotspot a issue ya no se puede marcar
+				// como "Safe" en la interfaz, de modo que se excluye aquí la línea.
+				.csrf(AbstractHttpConfigurer::disable) // NOSONAR(java:S4502)
 				.sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
 				.authorizeHttpRequests(auth -> auth
 						// Observabilidad pública para probes de orquestación.
