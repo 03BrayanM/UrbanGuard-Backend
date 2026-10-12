@@ -32,6 +32,9 @@ public class SecurityConfig {
 	@Bean
 	SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
 		http
+				// CSRF desactivado a propósito: API stateless que se autentica con
+				// Bearer JWT en cada petición y no usa cookies de sesión, así que
+				// no hay credencial ambiental que un tercero pueda reutilizar.
 				.csrf(AbstractHttpConfigurer::disable)
 				.sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
 				.authorizeHttpRequests(auth -> auth

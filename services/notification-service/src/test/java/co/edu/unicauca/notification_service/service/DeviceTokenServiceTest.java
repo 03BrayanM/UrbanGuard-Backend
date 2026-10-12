@@ -3,6 +3,7 @@ package co.edu.unicauca.notification_service.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -165,5 +166,10 @@ class DeviceTokenServiceTest {
 		when(tokens.findByFcmTokenAndUserIdAndActiveTrue("fcm-ajeno", userId)).thenReturn(List.of());
 
 		service.deregister(new DeregisterDeviceTokenRequest("fcm-ajeno"), "jwt");
+
+		// Silencioso: busca solo los tokens del portador del JWT y, al no
+		// encontrar ninguno, no desactiva nada.
+		verify(tokens).findByFcmTokenAndUserIdAndActiveTrue("fcm-ajeno", userId);
+		verify(tokens, never()).save(any());
 	}
 }

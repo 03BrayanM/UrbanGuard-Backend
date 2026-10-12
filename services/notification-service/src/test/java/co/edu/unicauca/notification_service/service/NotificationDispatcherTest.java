@@ -1,6 +1,7 @@
 package co.edu.unicauca.notification_service.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
@@ -174,7 +175,11 @@ class NotificationDispatcherTest {
 				List.of(new PushSender.PushOutcome(token.getId(), NotificationDelivery.SENT, "m-1", null)));
 		when(processed.save(any())).thenThrow(new DataIntegrityViolationException("dup"));
 
-		dispatcher.dispatch(event);
+		// El choque de PK significa que otro worker ya registró el evento: se
+		// traga como duplicado, sin propagar el error ni repetir el envío.
+		assertThatCode(() -> dispatcher.dispatch(event)).doesNotThrowAnyException();
+		verify(deliveries).save(any(NotificationDelivery.class));
+		verify(processed).save(any(ProcessedEvent.class));
 	}
 
 	private EventContract.DomainEvent roleEvent(String role) {
