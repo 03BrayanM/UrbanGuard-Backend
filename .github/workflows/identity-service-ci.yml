@@ -9,10 +9,26 @@ on:
     branches: [ main, feature/* ]
     paths:
       - 'services/identity-service/**'
+      - '.github/workflows/identity-service-ci.yml'
+      - 'docker-compose.yml'
+      - '.env.example'
+      - 'infra/postgres/init/01-create-databases.sh'
   pull_request:
     branches: [ main ]
     paths:
       - 'services/identity-service/**'
+      - '.github/workflows/identity-service-ci.yml'
+      - 'docker-compose.yml'
+      - '.env.example'
+      - 'infra/postgres/init/01-create-databases.sh'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  ACR_NAME: ${{ vars.ACR_NAME || 'urbanguardacr' }}
+  AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP || 'urbanguard-rg' }}
 
 jobs:
   test-and-build:
@@ -41,7 +57,7 @@ jobs:
           key: ${{ runner.os }}-sonar
           restore-keys: ${{ runner.os }}-sonar
 
-      - name: SonarCloud analysis
+      - name: Build, test and analyze with SonarCloud
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN_ENTITY }}
@@ -61,19 +77,26 @@ jobs:
 
       - name: Login to ACR
         if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-        run: az acr login --name urbanguardacr
+        run: az acr login --name ${{ env.ACR_NAME }}
 
       - name: Build and push Docker image
         if: github.ref == 'refs/heads/main' && github.event_name == 'push'
         run: |
-          docker build -t urbanguardacr.azurecr.io/identity-service:${{ github.sha }} -t urbanguardacr.azurecr.io/identity-service:latest .
-          docker push urbanguardacr.azurecr.io/identity-service:${{ github.sha }}
-          docker push urbanguardacr.azurecr.io/identity-service:latest
+          docker build -t ${{ env.ACR_NAME }}.azurecr.io/identity-service:${{ github.sha }} -t ${{ env.ACR_NAME }}.azurecr.io/identity-service:latest .
+          docker push ${{ env.ACR_NAME }}.azurecr.io/identity-service:${{ github.sha }}
+          docker push ${{ env.ACR_NAME }}.azurecr.io/identity-service:latest
 
       - name: Deploy to Azure Container Apps
         if: github.ref == 'refs/heads/main' && github.event_name == 'push'
         run: |
           az containerapp update \
             --name identity-service \
-            --resource-group urbanguard-rg \
-            --image urbanguardacr.azurecr.io/identity-service:${{ github.sha }}
+            --resource-group ${{ env.AZURE_RESOURCE_GROUP }} \
+            --image ${{ env.ACR_NAME }}.azurecr.io/identity-service:${{ github.sha }}
+
+      - name: Upload JaCoCo coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: identity-service-jacoco
+          path: services/identity-service/target/site/jacoco/

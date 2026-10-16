@@ -1,0 +1,76 @@
+name: infra validate
+
+permissions:
+  contents: read
+
+on:
+  push:
+    branches: [ main, feature/* ]
+    paths:
+      - 'docker-compose.yml'
+      - 'infra/**'
+      - 'services/*/Dockerfile'
+      - '.github/workflows/infra-validate.yml'
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'docker-compose.yml'
+      - 'infra/**'
+      - 'services/*/Dockerfile'
+      - '.github/workflows/infra-validate.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compose-and-scripts:
+    name: Validate Compose and shell scripts
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # `docker compose config` exige que los secretos declarados con `file:`
+      # existan. En el repositorio están ignorados, así que creamos marcadores
+      # de posición solo para que la validación pueda resolverse.
+      - name: Create placeholder secrets
+        run: |
+          mkdir -p .secrets
+          for name in postgres_admin_password identity_db_password \
+                      community_db_password security_db_password \
+                      notification_db_password rabbitmq_password \
+                      internal_shared_secret auth0_client_secret \
+                      join_code_hmac_secret activation_fixed_code \
+                      visitor_token_encryption_key; do
+            printf 'placeholder' > ".secrets/$name"
+          done
+          printf '{}' > .secrets/fcm_service_account.json
+
+      - name: Validate docker compose config
+        run: docker compose config --quiet
+
+      - name: Lint shell scripts
+        run: shellcheck infra/postgres/init/*.sh
+
+  dockerfiles:
+    name: Lint Dockerfile (${{ matrix.service }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service:
+          - api-gateway
+          - identity-service
+          - community-service
+          - security-service
+          - notification-service
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Lint Dockerfile
+        run: |
+          docker run --rm -i hadolint/hadolint:latest \
+            hadolint --failure-threshold error - \
+            < services/${{ matrix.service }}/Dockerfile

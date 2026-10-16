@@ -22,6 +22,14 @@ on:
       - '.env.example'
       - 'infra/postgres/init/01-create-databases.sh'
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  ACR_NAME: ${{ vars.ACR_NAME || 'urbanguardacr' }}
+  AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP || 'urbanguard-rg' }}
+
 jobs:
   test-and-build:
     runs-on: ubuntu-latest
@@ -49,9 +57,10 @@ jobs:
           key: ${{ runner.os }}-sonar
           restore-keys: ${{ runner.os }}-sonar
 
-      # PENDIENTE DE CREAR: proyecto 03BrayanM_urbanguard-notification-service en
-      # SonarCloud y secreto SONAR_TOKEN_ENTITY en el repositorio.
-      - name: SonarCloud analysis
+      # El proyecto 03BrayanM_urbanguard-notification-service debe existir en
+      # SonarCloud (se crea automáticamente en el primer análisis si el token
+      # SONAR_TOKEN_ENTITY tiene permiso de crear proyectos).
+      - name: Build, test and analyze with SonarCloud
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN_ENTITY }}
@@ -71,27 +80,28 @@ jobs:
 
       - name: Login to ACR
         if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-        run: az acr login --name urbanguardacr
+        run: az acr login --name ${{ env.ACR_NAME }}
 
       - name: Build and push Docker image
         if: github.ref == 'refs/heads/main' && github.event_name == 'push'
         run: |
-          docker build -t urbanguardacr.azurecr.io/notification-service:${{ github.sha }} -t urbanguardacr.azurecr.io/notification-service:latest .
-          docker push urbanguardacr.azurecr.io/notification-service:${{ github.sha }}
-          docker push urbanguardacr.azurecr.io/notification-service:latest
+          docker build -t ${{ env.ACR_NAME }}.azurecr.io/notification-service:${{ github.sha }} -t ${{ env.ACR_NAME }}.azurecr.io/notification-service:latest .
+          docker push ${{ env.ACR_NAME }}.azurecr.io/notification-service:${{ github.sha }}
+          docker push ${{ env.ACR_NAME }}.azurecr.io/notification-service:latest
 
-      # PENDIENTE DE CREAR: Container App 'notification-service' en el resource
-      # group 'urbanguard-rg' (más las variables/secretos de FCM y RabbitMQ).
+      # El Container App 'notification-service' debe existir en el resource group
+      # configurado (por defecto 'urbanguard-rg') con sus variables y secretos.
       - name: Deploy to Azure Container Apps
         if: github.ref == 'refs/heads/main' && github.event_name == 'push'
         run: |
           az containerapp update \
             --name notification-service \
-            --resource-group urbanguard-rg \
-            --image urbanguardacr.azurecr.io/notification-service:${{ github.sha }}
+            --resource-group ${{ env.AZURE_RESOURCE_GROUP }} \
+            --image ${{ env.ACR_NAME }}.azurecr.io/notification-service:${{ github.sha }}
 
-      - uses: actions/upload-artifact@v4
+      - name: Upload JaCoCo coverage report
         if: always()
+        uses: actions/upload-artifact@v4
         with:
           name: notification-service-jacoco
           path: services/notification-service/target/site/jacoco/
