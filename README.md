@@ -66,8 +66,7 @@ Only the gateway publishes a host port by default. Compose-internal calls use
 Cada servicio tiene un workflow en `.github/workflows/<service>-ci.yml` con el
 mismo flujo: compilar y probar (`mvn verify`), analizar con SonarCloud, subir el
 reporte de cobertura y, solo en `main`, publicar la imagen en Azure Container
-Registry y actualizar su Container App. El razonamiento completo está en
-[`justificacion.md`](justificacion.md).
+Registry y actualizar su Container App.
 
 - `.github/workflows/infra-validate.yml` valida `docker-compose.yml`,
   `shellcheck` y los `Dockerfile` en cada cambio de infraestructura.
