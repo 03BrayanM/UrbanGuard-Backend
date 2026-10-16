@@ -24,6 +24,7 @@
 # Ignore Markdown documentation and context files
 *.md
 
-# Keep README files tracked
+# Keep README and CI/CD documentation files tracked
 !README.md
 !**/README.md
+!justificacion.md

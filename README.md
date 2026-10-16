@@ -61,6 +61,31 @@ Only the gateway publishes a host port by default. Compose-internal calls use
 `identity-service:8081`, `community-service:8082`, `postgres:5432`, and
 `redis:6379`; no Eureka server or discovery configuration is required.
 
+## CI/CD (GitHub Actions + Azure)
+
+Cada servicio tiene un workflow en `.github/workflows/<service>-ci.yml` con el
+mismo flujo: compilar y probar (`mvn verify`), analizar con SonarCloud, subir el
+reporte de cobertura y, solo en `main`, publicar la imagen en Azure Container
+Registry y actualizar su Container App. El razonamiento completo está en
+[`justificacion.md`](justificacion.md).
+
+- `.github/workflows/infra-validate.yml` valida `docker-compose.yml`,
+  `shellcheck` y los `Dockerfile` en cada cambio de infraestructura.
+- Los recursos de Azure y los secretos/variables necesarios están documentados
+  en [`infra/azure/README.md`](infra/azure/README.md).
+
+### Variables y secretos del repositorio
+
+Variables (Settings > Variables > Actions):
+
+- `ACR_NAME` (por defecto `urbanguardacr`)
+- `AZURE_RESOURCE_GROUP` (por defecto `urbanguard-rg`)
+
+Secretos (Settings > Secrets > Actions):
+
+- `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` (login OIDC)
+- `SONAR_TOKEN_ENTITY` (análisis de SonarCloud)
+
 ## Android URL notes
 
 The Android app should call the gateway, not the individual services:
