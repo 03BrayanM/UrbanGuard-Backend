@@ -1,4 +1,4 @@
-package co.edu.unicauca.security_service;
+package co.edu.unicauca.security_service.security;
 
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;

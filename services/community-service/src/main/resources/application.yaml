@@ -56,6 +56,8 @@ app:
     read-timeout: ${IDENTITY_READ_TIMEOUT:3s}
     # Secreto S2S compartido con identity-service; requerido en producción.
     internal-key: ${INTERNAL_SHARED_SECRET:}
+  security:
+    internal-key: ${INTERNAL_SHARED_SECRET:}
   join-code:
     hmac-secret: ${JOIN_CODE_HMAC_SECRET}
   visitor-invitation:

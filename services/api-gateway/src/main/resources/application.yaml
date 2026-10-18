@@ -53,6 +53,7 @@ spring:
               - GET
               - POST
               - PUT
+              - PATCH
               - DELETE
               - OPTIONS
             allowed-headers:
@@ -69,6 +70,27 @@ spring:
       # uri usa localhost para ejecución directa o nombres DNS de Compose.
       # ─────────────────────────────────────────────────────────
       routes:
+        - id: security-service-checkpoint-collection
+          uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
+          predicates:
+            - Path=/api/complexes/{complexId}/checkpoints
+            - Method=GET,POST
+          filters:
+            - RemoveRequestHeader=X-Internal-Key
+        - id: security-service-checkpoint-detail
+          uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
+          predicates:
+            - Path=/api/complexes/{complexId}/checkpoints/{checkpointId}
+            - Method=GET,PATCH
+          filters:
+            - RemoveRequestHeader=X-Internal-Key
+        - id: security-service-checkpoint-tag-replacement
+          uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
+          predicates:
+            - Path=/api/complexes/{complexId}/checkpoints/{checkpointId}/tag-assignments
+            - Method=POST
+          filters:
+            - RemoveRequestHeader=X-Internal-Key
 
         # ───────────────────────────────────────────────────────
         # IDENTITY SERVICE - Password Change Ticket

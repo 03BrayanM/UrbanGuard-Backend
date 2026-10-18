@@ -60,12 +60,54 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 @SpringBootTest(properties = {
-    "ACTIVATION_FIXED_CODE=0000"
+    "ACTIVATION_FIXED_CODE=0000",
+    "app.security.internal-key=test-internal-key"
 })
 @AutoConfigureMockMvc
 @Testcontainers
 @ActiveProfiles("prototype")
 class OnboardingPostgresTests {
+
+    @Test
+    void internalCheckpointAuthorizationRequiresJwtKeyAndLocalAdmin() throws Exception {
+        ResidentialComplex complex = complexes.save(new ResidentialComplex("NFC Test", "Calle NFC", "Popayán", 10));
+        String path = "/internal/complexes/" + complex.getId() + "/membership-authorizations";
+        String body = "{\"requiredRole\":\"ADMIN\"}";
+        mvc.perform(post(path).header("X-Internal-Key", "test-internal-key")
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isUnauthorized());
+        mvc.perform(post(path).header("Authorization", "Bearer " + TOKEN)
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isForbidden());
+        mvc.perform(post(path).header("Authorization", "Bearer " + TOKEN)
+                .header("X-Internal-Key", "wrong").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isForbidden());
+        when(identityClient.currentUserId(TOKEN)).thenReturn(USER_ID);
+        mvc.perform(post(path).header("Authorization", "Bearer " + TOKEN)
+                .header("X-Internal-Key", "test-internal-key").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.authorized").value(false));
+        UUID resident = UUID.randomUUID();
+        memberships.saveAndFlush(new Membership(resident, complex, MembershipRole.RESIDENT, "Apto 1"));
+        when(identityClient.currentUserId(TOKEN)).thenReturn(resident);
+        mvc.perform(post(path).header("Authorization", "Bearer " + TOKEN)
+                .header("X-Internal-Key", "test-internal-key").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.authorized").value(false));
+        UUID guard = UUID.randomUUID();
+        memberships.saveAndFlush(new Membership(guard, complex, MembershipRole.GUARD, null));
+        when(identityClient.currentUserId(TOKEN)).thenReturn(guard);
+        mvc.perform(post(path).header("Authorization", "Bearer " + TOKEN)
+                .header("X-Internal-Key", "test-internal-key").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.authorized").value(false));
+        ResidentialComplex other = complexes.save(new ResidentialComplex("Other NFC", "Calle 2", "Cali", 10));
+        memberships.saveAndFlush(new Membership(USER_ID, other, MembershipRole.ADMIN, null));
+        when(identityClient.currentUserId(TOKEN)).thenReturn(USER_ID);
+        mvc.perform(post(path).header("Authorization", "Bearer " + TOKEN)
+                .header("X-Internal-Key", "test-internal-key").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.authorized").value(false));
+        memberships.saveAndFlush(new Membership(USER_ID, complex, MembershipRole.ADMIN, null));
+        mvc.perform(post(path).header("Authorization", "Bearer " + TOKEN)
+                .header("X-Internal-Key", "test-internal-key").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.authorized").value(true))
+                .andExpect(jsonPath("$.actorUserId").value(USER_ID.toString()));
+    }
 
     private static final UUID USER_ID = UUID.fromString("e0c12a7d-2906-4d46-9d08-380d0f18f097");
     private static final String TOKEN = "original-jwt";

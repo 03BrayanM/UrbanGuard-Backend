@@ -1,5 +1,8 @@
 package co.edu.unicauca.security_service;
 
+import co.edu.unicauca.security_service.service.CheckpointStore;
+import co.edu.unicauca.security_service.client.CommunityAuthorizationClient;
+
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -32,6 +35,7 @@ import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 @SpringBootTest(properties = {
     "spring.autoconfigure.exclude="
@@ -42,6 +46,8 @@ import org.springframework.test.web.servlet.MockMvc;
 })
 @AutoConfigureMockMvc
 class JwtSecurityTests {
+    @MockitoBean CheckpointStore checkpointStore;
+    @MockitoBean CommunityAuthorizationClient communityAuthorizationClient;
     private static final String ISSUER = "https://issuer.test/";
     private static final String AUDIENCE = "urbanguard-test";
     private static final KeyPair KEY = keyPair();

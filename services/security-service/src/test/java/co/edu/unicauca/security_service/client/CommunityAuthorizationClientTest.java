@@ -1,0 +1,82 @@
+package co.edu.unicauca.security_service.client;
+
+import co.edu.unicauca.security_service.exception.CheckpointApiException;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import com.sun.net.httpserver.HttpServer;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
+
+class CommunityAuthorizationClientTest {
+    private static HttpServer server;
+    private static final AtomicInteger status = new AtomicInteger(200);
+    private static final AtomicReference<String> response = new AtomicReference<>();
+    private static final AtomicReference<String> received = new AtomicReference<>();
+    private static final UUID ACTOR = UUID.randomUUID();
+
+    @BeforeAll
+    static void start() throws Exception {
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/internal/complexes", exchange -> {
+            String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            received.set(exchange.getRequestMethod() + " " + exchange.getRequestURI() + " "
+                    + exchange.getRequestHeaders().getFirst("Authorization") + " "
+                    + exchange.getRequestHeaders().getFirst("X-Internal-Key") + " " + body);
+            byte[] bytes = response.get().getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(status.get(), bytes.length);
+            try (var out = exchange.getResponseBody()) { out.write(bytes); }
+        });
+        server.start();
+    }
+
+    @AfterAll
+    static void stop() { server.stop(0); }
+
+    private CommunityAuthorizationClient client() {
+        return new CommunityAuthorizationClient("http://127.0.0.1:" + server.getAddress().getPort(), "test-key");
+    }
+
+    @Test
+    void sendsOriginalBearerAndInternalKeyAndRequiresAdmin() {
+        status.set(200);
+        response.set("{\"actorUserId\":\"" + ACTOR + "\",\"authorized\":true}");
+        UUID complex = UUID.randomUUID();
+        assertThat(client().requireAdmin(complex, "Bearer original-token")).isEqualTo(ACTOR);
+        assertThat(received.get()).contains(complex.toString(), "Bearer original-token", "test-key", "ADMIN");
+    }
+
+    @Test
+    void failsClosedForDenialMalformedAndUpstreamErrors() {
+        UUID complex = UUID.randomUUID();
+        status.set(200);
+        response.set("{\"actorUserId\":\"" + ACTOR + "\",\"authorized\":false}");
+        assertThatThrownBy(() -> client().requireAdmin(complex, "Bearer t"))
+                .isInstanceOfSatisfying(CheckpointApiException.class, ex -> assertThat(ex.status()).isEqualTo(HttpStatus.FORBIDDEN));
+        response.set("{}");
+        assertThatThrownBy(() -> client().requireAdmin(complex, "Bearer t"))
+                .isInstanceOfSatisfying(CheckpointApiException.class, ex -> assertThat(ex.status()).isEqualTo(HttpStatus.BAD_GATEWAY));
+        status.set(401);
+        assertThatThrownBy(() -> client().requireAdmin(complex, "Bearer t"))
+                .isInstanceOfSatisfying(CheckpointApiException.class, ex -> assertThat(ex.status()).isEqualTo(HttpStatus.UNAUTHORIZED));
+        status.set(500);
+        assertThatThrownBy(() -> client().requireAdmin(complex, "Bearer t"))
+                .isInstanceOfSatisfying(CheckpointApiException.class, ex -> assertThat(ex.status()).isEqualTo(HttpStatus.BAD_GATEWAY));
+    }
+
+    @Test
+    void refusesMissingInternalKey() {
+        assertThatThrownBy(() -> new CommunityAuthorizationClient("http://localhost:1", "")
+                .requireAdmin(UUID.randomUUID(), "Bearer t"))
+                .isInstanceOfSatisfying(CheckpointApiException.class, ex -> assertThat(ex.status()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE));
+    }
+}
