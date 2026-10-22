@@ -1,6 +1,7 @@
 package co.edu.unicauca.security_service;
 
 import co.edu.unicauca.security_service.service.CheckpointStore;
+import co.edu.unicauca.security_service.service.PatrolRouteStore;
 import co.edu.unicauca.security_service.client.CommunityAuthorizationClient;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -47,6 +48,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 @AutoConfigureMockMvc
 class JwtSecurityTests {
     @MockitoBean CheckpointStore checkpointStore;
+    @MockitoBean PatrolRouteStore patrolRouteStore;
     @MockitoBean CommunityAuthorizationClient communityAuthorizationClient;
     private static final String ISSUER = "https://issuer.test/";
     private static final String AUDIENCE = "urbanguard-test";

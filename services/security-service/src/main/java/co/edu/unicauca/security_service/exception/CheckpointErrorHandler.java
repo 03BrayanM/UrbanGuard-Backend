@@ -21,6 +21,8 @@ public class CheckpointErrorHandler {
     ResponseEntity<Map<String, String>> integrity(DataIntegrityViolationException ex) {
         for (Throwable cause = ex; cause != null; cause = cause.getCause()) {
             String message = cause.getMessage();
+            if (message != null && message.contains("ux_patrol_route_complex_normalized_name"))
+                return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("message", "Nombre de recorrido ya registrado"));
             if (message != null && (message.contains("ux_tag_active_uid") || message.contains("ux_tag_active_checkpoint")))
                 return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("message", "UID ya asignado"));
         }
