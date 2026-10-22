@@ -49,6 +49,9 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 class JwtSecurityTests {
     @MockitoBean CheckpointStore checkpointStore;
     @MockitoBean PatrolRouteStore patrolRouteStore;
+    @MockitoBean co.edu.unicauca.security_service.service.PatrolOccurrenceStore patrolOccurrenceStore;
+    @MockitoBean co.edu.unicauca.security_service.service.PatrolExecutionStore patrolExecutionStore;
+    @MockitoBean co.edu.unicauca.security_service.repository.PatrolJdbcRepository patrolJdbcRepository;
     @MockitoBean CommunityAuthorizationClient communityAuthorizationClient;
     private static final String ISSUER = "https://issuer.test/";
     private static final String AUDIENCE = "urbanguard-test";

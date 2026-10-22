@@ -50,12 +50,12 @@ public class MembershipAuthorizationController {
             throw new ApiException(HttpStatus.FORBIDDEN, "Acceso denegado");
         }
         MembershipAuthorizationRequest request = parser.parse(body, MembershipAuthorizationRequest.class);
-        if (!"ADMIN".equals(request.requiredRole())) {
+        if (!"ADMIN".equals(request.requiredRole()) && !"GUARD".equals(request.requiredRole())) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "Rol requerido inválido");
         }
         UUID actorId = identity.currentUserId(jwt.getTokenValue());
         boolean authorized = memberships.existsByUserIdAndComplex_IdAndRole(
-                actorId, complexId, MembershipRole.ADMIN);
+                actorId, complexId, MembershipRole.valueOf(request.requiredRole()));
         return new MembershipAuthorizationResponse(actorId, authorized);
     }
 }

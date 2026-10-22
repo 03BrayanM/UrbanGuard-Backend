@@ -62,6 +62,7 @@ spring:
               - X-Correlation-ID
               - X-User-Id
               - X-User-Roles
+              - Idempotency-Key
             allow-credentials: false
             max-age: 3600
 
@@ -70,6 +71,55 @@ spring:
       # uri usa localhost para ejecución directa o nombres DNS de Compose.
       # ─────────────────────────────────────────────────────────
       routes:
+        - id: security-service-patrol-occurrence-batches
+          uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
+          predicates:
+            - Path=/api/complexes/{complexId}/patrol-occurrences/batches
+            - Method=POST
+          filters:
+            - RemoveRequestHeader=X-Internal-Key
+        - id: security-service-patrol-occurrence-available
+          uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
+          predicates:
+            - Path=/api/complexes/{complexId}/patrol-occurrences/available
+            - Method=GET
+          filters:
+            - RemoveRequestHeader=X-Internal-Key
+        - id: security-service-patrol-occurrence-collection
+          uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
+          predicates:
+            - Path=/api/complexes/{complexId}/patrol-occurrences
+            - Method=GET
+          filters:
+            - RemoveRequestHeader=X-Internal-Key
+        - id: security-service-patrol-occurrence-start
+          uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
+          predicates:
+            - Path=/api/complexes/{complexId}/patrol-occurrences/{occurrenceId}/start
+            - Method=POST
+          filters:
+            - RemoveRequestHeader=X-Internal-Key
+        - id: security-service-patrol-execution-active
+          uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
+          predicates:
+            - Path=/api/complexes/{complexId}/patrol-executions/active
+            - Method=GET
+          filters:
+            - RemoveRequestHeader=X-Internal-Key
+        - id: security-service-patrol-execution-detail
+          uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
+          predicates:
+            - Path=/api/complexes/{complexId}/patrol-executions/{executionId}
+            - Method=GET
+          filters:
+            - RemoveRequestHeader=X-Internal-Key
+        - id: security-service-patrol-execution-scan
+          uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
+          predicates:
+            - Path=/api/complexes/{complexId}/patrol-executions/{executionId}/scans
+            - Method=POST
+          filters:
+            - RemoveRequestHeader=X-Internal-Key
         - id: security-service-patrol-route-collection
           uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
           predicates:

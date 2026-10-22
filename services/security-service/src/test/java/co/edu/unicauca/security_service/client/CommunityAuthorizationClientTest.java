@@ -56,6 +56,15 @@ class CommunityAuthorizationClientTest {
     }
 
     @Test
+    void sendsOriginalBearerAndInternalKeyAndRequiresGuard() {
+        status.set(200);
+        response.set("{\"actorUserId\":\"" + ACTOR + "\",\"authorized\":true}");
+        UUID complex = UUID.randomUUID();
+        assertThat(client().requireGuard(complex, "Bearer original-token")).isEqualTo(ACTOR);
+        assertThat(received.get()).contains(complex.toString(), "Bearer original-token", "test-key", "GUARD");
+    }
+
+    @Test
     void failsClosedForDenialMalformedAndUpstreamErrors() {
         UUID complex = UUID.randomUUID();
         status.set(200);
@@ -64,6 +73,12 @@ class CommunityAuthorizationClientTest {
                 .isInstanceOfSatisfying(CheckpointApiException.class, ex -> assertThat(ex.status()).isEqualTo(HttpStatus.FORBIDDEN));
         response.set("{}");
         assertThatThrownBy(() -> client().requireAdmin(complex, "Bearer t"))
+                .isInstanceOfSatisfying(CheckpointApiException.class, ex -> assertThat(ex.status()).isEqualTo(HttpStatus.BAD_GATEWAY));
+        response.set("{\"actorUserId\":\"" + ACTOR + "\"}");
+        assertThatThrownBy(() -> client().requireGuard(complex, "Bearer t"))
+                .isInstanceOfSatisfying(CheckpointApiException.class, ex -> assertThat(ex.status()).isEqualTo(HttpStatus.BAD_GATEWAY));
+        response.set("not-json");
+        assertThatThrownBy(() -> client().requireGuard(complex, "Bearer t"))
                 .isInstanceOfSatisfying(CheckpointApiException.class, ex -> assertThat(ex.status()).isEqualTo(HttpStatus.BAD_GATEWAY));
         status.set(401);
         assertThatThrownBy(() -> client().requireAdmin(complex, "Bearer t"))
@@ -78,5 +93,13 @@ class CommunityAuthorizationClientTest {
         assertThatThrownBy(() -> new CommunityAuthorizationClient("http://localhost:1", "")
                 .requireAdmin(UUID.randomUUID(), "Bearer t"))
                 .isInstanceOfSatisfying(CheckpointApiException.class, ex -> assertThat(ex.status()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE));
+    }
+
+    @Test
+    void failsClosedWhenCommunityCannotBeReached() {
+        assertThatThrownBy(() -> new CommunityAuthorizationClient("http://127.0.0.1:1", "test-key")
+                .requireGuard(UUID.randomUUID(), "Bearer t"))
+                .isInstanceOfSatisfying(CheckpointApiException.class,
+                        ex -> assertThat(ex.status()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE));
     }
 }

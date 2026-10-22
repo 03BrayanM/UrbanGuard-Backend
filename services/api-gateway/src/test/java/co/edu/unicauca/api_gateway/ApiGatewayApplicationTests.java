@@ -69,6 +69,7 @@ class ApiGatewayApplicationTests {
     private static final AtomicReference<String> lastSecurityBody = new AtomicReference<>();
     private static final AtomicReference<String> lastSecurityQuery = new AtomicReference<>();
     private static final AtomicReference<String> lastSecurityInternalKey = new AtomicReference<>();
+    private static final AtomicReference<String> lastSecurityIdempotencyKey = new AtomicReference<>();
     private static final AtomicInteger securityStatus = new AtomicInteger(200);
     private static final AtomicBoolean failSecurity = new AtomicBoolean();
     private static final AtomicReference<ForwardedRequest> lastCommunityForwarded = new AtomicReference<>();
@@ -168,6 +169,52 @@ class ApiGatewayApplicationTests {
         webTestClient.post().uri(collection).header("Authorization", bearer).bodyValue(body)
                 .exchange().expectStatus().is5xxServerError();
         assertThat(securityCalls.get()).isEqualTo(before + 1);
+    }
+
+    @Test
+    void patrolOccurrenceAndExecutionRoutesForwardOnlyDeclaredOperations() {
+        String bearer = "Bearer " + token(ISSUER, AUDIENCE, SIGNING_KEY, Instant.now().plusSeconds(300));
+        String base = "/api/complexes/" + COMPLEX_ID;
+        Map<String, String> routes = Map.of(
+                "POST " + base + "/patrol-occurrences/batches", "{\"weekStartDate\":\"2026-10-19\"}",
+                "GET " + base + "/patrol-occurrences?from=2026-10-19&to=2026-10-25", "",
+                "GET " + base + "/patrol-occurrences/available?from=2026-10-19", "",
+                "POST " + base + "/patrol-occurrences/" + INVITATION_ID + "/start", "",
+                "GET " + base + "/patrol-executions/active", "",
+                "GET " + base + "/patrol-executions/" + INVITATION_ID, "",
+                "POST " + base + "/patrol-executions/" + INVITATION_ID + "/scans", "{\"uid\":\"01020304\"}");
+        for (var route : routes.entrySet()) {
+            String method = route.getKey().substring(0, route.getKey().indexOf(' '));
+            String path = route.getKey().substring(method.length() + 1);
+            int before = securityCalls.get();
+            var request = webTestClient.method(org.springframework.http.HttpMethod.valueOf(method))
+                    .uri(path).header("Authorization", bearer).header("X-Internal-Key", "untrusted")
+                    .header("Idempotency-Key", "scan-key");
+            if (route.getValue().isEmpty()) request.exchange().expectStatus().isOk();
+            else request.bodyValue(route.getValue()).exchange().expectStatus().isOk();
+            assertThat(securityCalls.get()).isEqualTo(before + 1);
+            assertThat(lastSecurityForwarded.get()).isEqualTo(new ForwardedRequest(method,
+                    path.split("\\?")[0], bearer));
+            assertThat(lastSecurityQuery.get()).isEqualTo(path.contains("?") ? path.substring(path.indexOf('?') + 1) : null);
+            assertThat(lastSecurityBody.get()).isEqualTo(route.getValue());
+            assertThat(lastSecurityInternalKey.get()).isNull();
+            assertThat(lastSecurityIdempotencyKey.get()).isEqualTo("scan-key");
+        }
+        for (String path : new String[] {base + "/patrol-occurrences/batches",
+                base + "/patrol-occurrences/" + INVITATION_ID + "/start",
+                base + "/patrol-executions/" + INVITATION_ID + "/scans"}) {
+            int before = securityCalls.get();
+            securityStatus.set(503);
+            webTestClient.post().uri(path).header("Authorization", bearer).bodyValue("{}")
+                    .exchange().expectStatus().isEqualTo(503);
+            assertThat(securityCalls.get()).isEqualTo(before + 1);
+        }
+        int before = securityCalls.get();
+        webTestClient.get().uri(base + "/patrol-executions/active").exchange().expectStatus().isUnauthorized();
+        webTestClient.put().uri(base + "/patrol-occurrences").header("Authorization", bearer)
+                .exchange().expectStatus().isNotFound();
+        assertThat(securityCalls.get()).isEqualTo(before);
+        assertThat(gatewayCors.getCorsConfigurations().get("/**").getAllowedHeaders()).contains("Idempotency-Key");
     }
 
     @Test
@@ -857,6 +904,7 @@ class ApiGatewayApplicationTests {
                 lastSecurityBody.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
                 lastSecurityQuery.set(exchange.getRequestURI().getRawQuery());
                 lastSecurityInternalKey.set(exchange.getRequestHeaders().getFirst("X-Internal-Key"));
+                lastSecurityIdempotencyKey.set(exchange.getRequestHeaders().getFirst("Idempotency-Key"));
                 lastSecurityForwarded.set(new ForwardedRequest(exchange.getRequestMethod(),
                         exchange.getRequestURI().getRawPath(), exchange.getRequestHeaders().getFirst("Authorization")));
                 if (failSecurity.get()) { exchange.close(); return; }

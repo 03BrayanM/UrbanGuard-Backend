@@ -58,8 +58,17 @@ class MembershipAuthorizationControllerTest {
     }
 
     @Test
-    void rejectsRoleOtherThanAdmin() {
+    void authorizesGuardFromLocalMembership() {
         when(parser.parse("{}", MembershipAuthorizationRequest.class)).thenReturn(new MembershipAuthorizationRequest("GUARD"));
+        when(identity.currentUserId("original-jwt")).thenReturn(actor);
+        when(memberships.existsByUserIdAndComplex_IdAndRole(actor, complex, MembershipRole.GUARD)).thenReturn(true);
+        assertThat(controller.authorize(complex, "shared-test-key", "{}", jwt).authorized()).isTrue();
+        verify(memberships).existsByUserIdAndComplex_IdAndRole(actor, complex, MembershipRole.GUARD);
+    }
+
+    @Test
+    void rejectsRoleOutsideAllowlist() {
+        when(parser.parse("{}", MembershipAuthorizationRequest.class)).thenReturn(new MembershipAuthorizationRequest("RESIDENT"));
         assertThatThrownBy(() -> controller.authorize(complex, "shared-test-key", "{}", jwt))
                 .isInstanceOfSatisfying(ApiException.class, ex -> assertThat(ex.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST));
     }

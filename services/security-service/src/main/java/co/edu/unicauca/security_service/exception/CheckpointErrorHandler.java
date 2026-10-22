@@ -1,6 +1,7 @@
 package co.edu.unicauca.security_service.exception;
 
 import java.util.Map;
+import java.util.LinkedHashMap;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -12,6 +13,14 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 
 @RestControllerAdvice
 public class CheckpointErrorHandler {
+    @ExceptionHandler(PatrolApiException.class)
+    ResponseEntity<Map<String, Object>> patrol(PatrolApiException ex) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("code", ex.code());
+        body.put("message", ex.getMessage());
+        if (ex.details() != null) body.put("details", ex.details());
+        return ResponseEntity.status(ex.status()).body(body);
+    }
     @ExceptionHandler(CheckpointApiException.class)
     ResponseEntity<Map<String, String>> api(CheckpointApiException ex) {
         return ResponseEntity.status(ex.status()).body(Map.of("message", ex.getMessage()));

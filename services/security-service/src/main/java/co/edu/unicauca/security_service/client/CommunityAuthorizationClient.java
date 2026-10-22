@@ -34,6 +34,14 @@ public class CommunityAuthorizationClient {
     }
 
     public UUID requireAdmin(UUID complexId, String bearer) {
+        return requireRole(complexId, bearer, "ADMIN");
+    }
+
+    public UUID requireGuard(UUID complexId, String bearer) {
+        return requireRole(complexId, bearer, "GUARD");
+    }
+
+    private UUID requireRole(UUID complexId, String bearer, String role) {
         if (key == null || key.isBlank()) throw new CheckpointApiException(HttpStatus.SERVICE_UNAVAILABLE, "Autorización no disponible");
         try {
             Authorization response = client.post()
@@ -41,7 +49,7 @@ public class CommunityAuthorizationClient {
                     .header(HttpHeaders.AUTHORIZATION, bearer)
                     .header("X-Internal-Key", key)
                     .contentType(MediaType.APPLICATION_JSON)
-                    .body(Map.of("requiredRole", "ADMIN"))
+                    .body(Map.of("requiredRole", role))
                     .retrieve().body(Authorization.class);
             if (response == null || response.actorUserId() == null || response.authorized() == null)
                 throw new CheckpointApiException(HttpStatus.BAD_GATEWAY, "Autorización inválida");
