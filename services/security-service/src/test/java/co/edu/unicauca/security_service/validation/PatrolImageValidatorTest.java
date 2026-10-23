@@ -64,10 +64,18 @@ class PatrolImageValidatorTest {
         byte[] original = {11, 22, 33};
         var first = new PatrolImageValidator.Validated(original, "digest", "png", 2, 3);
         var same = new PatrolImageValidator.Validated(new byte[]{11, 22, 33}, "digest", "png", 2, 3);
+        var third = new PatrolImageValidator.Validated(new byte[]{11, 22, 33}, "digest", "png", 2, 3);
         var different = new PatrolImageValidator.Validated(new byte[]{11, 22, 34}, "digest", "png", 2, 3);
+        var differentDimensions = new PatrolImageValidator.Validated(new byte[]{11, 22, 33},
+                "digest", "png", 3, 2);
+        var differentMetadata = new PatrolImageValidator.Validated(new byte[]{11, 22, 33},
+                "digest", "jpg", 2, 3);
 
-        assertThat(first).isEqualTo(same).hasSameHashCodeAs(same);
-        assertThat(first).isNotEqualTo(different).isNotEqualTo(null).isNotEqualTo("image");
+        assertThat(first).isEqualTo(first).isEqualTo(same).isEqualTo(third).hasSameHashCodeAs(same);
+        assertThat(same).isEqualTo(first).isEqualTo(third);
+        assertThat(first).isEqualTo(same);
+        assertThat(first).isNotEqualTo(different).isNotEqualTo(differentDimensions)
+                .isNotEqualTo(differentMetadata).isNotEqualTo(null);
         assertThat(first.toString()).contains("bytesLength=3", "format=png")
                 .doesNotContain("[11, 22, 33]");
 
