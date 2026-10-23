@@ -71,6 +71,43 @@ spring:
       # uri usa localhost para ejecución directa o nombres DNS de Compose.
       # ─────────────────────────────────────────────────────────
       routes:
+        - id: security-service-patrol-report-create
+          uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
+          predicates:
+            - Path=/api/complexes/{complexId}/patrol-reports
+            - Method=POST
+          metadata:
+            response-timeout: 60000
+          filters:
+            - RemoveRequestHeader=X-Internal-Key
+        - id: security-service-patrol-report-mine
+          uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
+          predicates:
+            - Path=/api/complexes/{complexId}/patrol-reports/mine
+            - Method=GET
+          filters:
+            - RemoveRequestHeader=X-Internal-Key
+        - id: security-service-patrol-report-collection
+          uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
+          predicates:
+            - Path=/api/complexes/{complexId}/patrol-reports
+            - Method=GET
+          filters:
+            - RemoveRequestHeader=X-Internal-Key
+        - id: security-service-patrol-report-image-access
+          uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
+          predicates:
+            - Path=/api/complexes/{complexId}/patrol-reports/{reportId}/image-access
+            - Method=GET
+          filters:
+            - RemoveRequestHeader=X-Internal-Key
+        - id: security-service-patrol-report-detail
+          uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
+          predicates:
+            - Path=/api/complexes/{complexId}/patrol-reports/{reportId}
+            - Method=GET
+          filters:
+            - RemoveRequestHeader=X-Internal-Key
         - id: security-service-patrol-compliance-collection
           uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
           predicates:
