@@ -52,6 +52,17 @@ public class PatrolRouteController {
         return store.detail(complexId, routeId);
     }
 
+    @org.springframework.web.bind.annotation.PutMapping("/{routeId}")
+    public PatrolRouteView update(@PathVariable UUID complexId, @PathVariable UUID routeId,
+            @Valid @RequestBody co.edu.unicauca.security_service.dto.request.UpdatePatrolRouteRequest request) {
+        return store.update(complexId, routeId, request);
+    }
+
+    @org.springframework.web.bind.annotation.DeleteMapping("/{routeId}")
+    public PatrolRouteView deactivate(@PathVariable UUID complexId, @PathVariable UUID routeId) {
+        return store.deactivate(complexId, routeId);
+    }
+
     @ModelAttribute
     public void authorize(@PathVariable UUID complexId, @RequestHeader(HttpHeaders.AUTHORIZATION) String bearer,
             @AuthenticationPrincipal Jwt jwt, HttpServletRequest request) {

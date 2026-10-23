@@ -137,15 +137,26 @@ public class PatrolOccurrenceStore {
                 ? execution.id() : null;
         return new PatrolOccurrenceView(occurrence.id(), occurrence.routeId(), occurrence.routeName(),
                 occurrence.scheduledAt(), occurrence.earliestStartAt(), occurrence.deadlineAt(),
-                db.points(occurrence.id()).size(), status, available, visibleExecution);
+                db.points(occurrence.id()).size(), status, available, visibleExecution, now);
     }
 
     public static String effectiveStatus(PatrolOccurrence occurrence, PatrolExecution execution, Instant now) {
-        String status;
-        if (execution != null && execution.completedAt() != null) status = "COMPLETED";
-        else if (!now.isBefore(occurrence.deadlineAt())) status = execution == null ? "NOT_PERFORMED" : "INCOMPLETE";
-        else status = execution == null ? "SCHEDULED" : "IN_PROGRESS";
-        return status;
+        if (execution != null) {
+            if (execution.completedAt() != null) {
+                if ("POINTS_MISSING".equals(execution.completionReason())) {
+                    return "INCOMPLETE";
+                }
+                return "COMPLETED";
+            }
+            if (!now.isBefore(occurrence.deadlineAt())) {
+                return "INCOMPLETE";
+            }
+            return "IN_PROGRESS";
+        }
+        if (!now.isBefore(occurrence.deadlineAt())) {
+            return "NOT_PERFORMED";
+        }
+        return "SCHEDULED";
     }
 
     private static PatrolApiException bad() {

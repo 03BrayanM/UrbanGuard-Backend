@@ -16,7 +16,7 @@ import org.springframework.stereotype.Repository;
 public class PatrolComplianceRepository {
     private static final String RANGE_SQL = """
             WITH selected AS (
-                SELECT o.*, e.id AS execution_id, e.guard_id, e.started_at, e.completed_at
+                SELECT o.*, e.id AS execution_id, e.guard_id, e.started_at, e.completed_at, e.completion_reason
                 FROM patrol_occurrences o
                 LEFT JOIN patrol_executions e ON e.occurrence_id = o.id AND e.complex_id = o.complex_id
                 WHERE o.complex_id = ? AND o.scheduled_at >= ? AND o.scheduled_at < ?
@@ -40,7 +40,7 @@ public class PatrolComplianceRepository {
             """;
     private static final String RANGE_BY_ROUTE_SQL = """
             WITH selected AS (
-                SELECT o.*, e.id AS execution_id, e.guard_id, e.started_at, e.completed_at
+                SELECT o.*, e.id AS execution_id, e.guard_id, e.started_at, e.completed_at, e.completion_reason
                 FROM patrol_occurrences o
                 LEFT JOIN patrol_executions e ON e.occurrence_id = o.id AND e.complex_id = o.complex_id
                 WHERE o.complex_id = ? AND o.scheduled_at >= ? AND o.scheduled_at < ? AND o.route_id = ?
@@ -64,7 +64,7 @@ public class PatrolComplianceRepository {
             """;
     private static final String DETAIL_SQL = """
             WITH selected AS (
-                SELECT o.*, e.id AS execution_id, e.guard_id, e.started_at, e.completed_at
+                SELECT o.*, e.id AS execution_id, e.guard_id, e.started_at, e.completed_at, e.completion_reason
                 FROM patrol_occurrences o
                 LEFT JOIN patrol_executions e ON e.occurrence_id = o.id AND e.complex_id = o.complex_id
                 WHERE o.complex_id = ? AND o.id = ?
@@ -134,7 +134,7 @@ public class PatrolComplianceRepository {
         UUID executionId = uuid(rs, "execution_id");
         PatrolExecution execution = executionId == null ? null : new PatrolExecution(executionId,
                 occurrence.id(), complexId, uuid(rs, "guard_id"), instant(rs, "started_at"),
-                instant(rs, "completed_at"));
+                instant(rs, "completed_at"), rs.getString("completion_reason"));
         return new SummaryFacts(occurrence, execution, rs.getInt("points_expected"),
                 rs.getInt("points_completed"));
     }

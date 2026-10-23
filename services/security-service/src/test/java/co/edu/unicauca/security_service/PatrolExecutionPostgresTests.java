@@ -540,4 +540,72 @@ class PatrolExecutionPostgresTests {
                     .isZero();
         }
     }
+
+    @Test void finishClosesExecutionWithPointsMissingWhenIncomplete() throws Exception {
+        UUID complex = UUID.randomUUID(); authorized(complex, GUARD);
+        Fixture route = route(complex, "Finish Incomplete", 2);
+        create(complex, batch(entry(route.route(), "2026-10-19T10:00:00-05:00")));
+        UUID occurrence = occurrence(complex, "2026-10-19T10:00:00-05:00");
+        time("2026-10-19T14:50:00Z");
+        executionStore.start(complex, occurrence, GUARD);
+        UUID execution = execution(occurrence);
+
+        // Scan only first point
+        mvc.perform(post("/api/complexes/{complexId}/patrol-executions/{executionId}/scans", complex, execution)
+                .with(jwt().jwt(jwt -> jwt.tokenValue(TOKEN)))
+                .header("Idempotency-Key", "key-1")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"uid\":\"" + route.uids().getFirst() + "\"}"))
+                .andExpect(status().isOk());
+
+        // Call finish
+        mvc.perform(post("/api/complexes/{complexId}/patrol-executions/{executionId}/finish", complex, execution)
+                .with(jwt().jwt(jwt -> jwt.tokenValue(TOKEN))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("INCOMPLETE"))
+                .andExpect(jsonPath("$.completionReason").value("POINTS_MISSING"))
+                .andExpect(jsonPath("$.serverTime").isNotEmpty());
+
+        // Check database
+        assertThat(jdbc.queryForObject("select completion_reason from patrol_executions where id=?", String.class, execution))
+                .isEqualTo("POINTS_MISSING");
+        // Claim released
+        assertThat(jdbc.queryForObject("select count(*) from guard_active_claims where guard_id=?", Integer.class, GUARD))
+                .isZero();
+
+        // Idempotency: calling finish again returns same result
+        mvc.perform(post("/api/complexes/{complexId}/patrol-executions/{executionId}/finish", complex, execution)
+                .with(jwt().jwt(jwt -> jwt.tokenValue(TOKEN))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("INCOMPLETE"))
+                .andExpect(jsonPath("$.completionReason").value("POINTS_MISSING"));
+    }
+
+    @Test void finishClosesExecutionWithCompletedWhenAllPointsScanned() throws Exception {
+        UUID complex = UUID.randomUUID(); authorized(complex, GUARD);
+        Fixture route = route(complex, "Finish Completed", 1);
+        create(complex, batch(entry(route.route(), "2026-10-19T10:00:00-05:00")));
+        UUID occurrence = occurrence(complex, "2026-10-19T10:00:00-05:00");
+        time("2026-10-19T14:50:00Z");
+        executionStore.start(complex, occurrence, GUARD);
+        UUID execution = execution(occurrence);
+
+        // Call finish without scan -> finishes with POINTS_MISSING
+        // Let's test with all points scanned first:
+        mvc.perform(post("/api/complexes/{complexId}/patrol-executions/{executionId}/scans", complex, execution)
+                .with(jwt().jwt(jwt -> jwt.tokenValue(TOKEN)))
+                .header("Idempotency-Key", "key-all")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"uid\":\"" + route.uids().getFirst() + "\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("COMPLETED"))
+                .andExpect(jsonPath("$.completionReason").value("COMPLETED"));
+
+        // Idempotent finish call on already completed execution
+        mvc.perform(post("/api/complexes/{complexId}/patrol-executions/{executionId}/finish", complex, execution)
+                .with(jwt().jwt(jwt -> jwt.tokenValue(TOKEN))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("COMPLETED"))
+                .andExpect(jsonPath("$.completionReason").value("COMPLETED"));
+    }
 }

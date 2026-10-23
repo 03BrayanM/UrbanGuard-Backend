@@ -42,7 +42,8 @@ public class PatrolJdbcRepository {
     }
     private static PatrolExecution execution(ResultSet rs, int row) throws SQLException {
         return new PatrolExecution(uuid(rs, "id"), uuid(rs, "occurrence_id"), uuid(rs, "complex_id"),
-                uuid(rs, "guard_id"), instant(rs, "started_at"), instant(rs, "completed_at"));
+                uuid(rs, "guard_id"), instant(rs, "started_at"), instant(rs, "completed_at"),
+                rs.getString("completion_reason"));
     }
 
     public void lockCalendar(UUID complexId) {
@@ -96,12 +97,15 @@ public class PatrolJdbcRepository {
                 PatrolJdbcRepository::execution, complexId, executionId).stream().findFirst();
     }
     public void insertExecution(PatrolExecution value) {
-        db.update("INSERT INTO patrol_executions(id,occurrence_id,complex_id,guard_id,started_at,completed_at) VALUES (?,?,?,?,?,NULL)",
+        db.update("INSERT INTO patrol_executions(id,occurrence_id,complex_id,guard_id,started_at,completed_at,completion_reason) VALUES (?,?,?,?,?,NULL,NULL)",
                 value.id(), value.occurrenceId(), value.complexId(), value.guardId(), Timestamp.from(value.startedAt()));
     }
     public void complete(UUID executionId, Instant at) {
-        db.update("UPDATE patrol_executions SET completed_at=? WHERE id=? AND completed_at IS NULL",
-                Timestamp.from(at), executionId);
+        complete(executionId, at, "COMPLETED");
+    }
+    public void complete(UUID executionId, Instant at, String reason) {
+        db.update("UPDATE patrol_executions SET completed_at=?, completion_reason=? WHERE id=? AND completed_at IS NULL",
+                Timestamp.from(at), reason, executionId);
     }
     public Optional<UUID> lockedClaim(UUID guardId) {
         return db.query("SELECT execution_id FROM guard_active_claims WHERE guard_id=? FOR UPDATE",

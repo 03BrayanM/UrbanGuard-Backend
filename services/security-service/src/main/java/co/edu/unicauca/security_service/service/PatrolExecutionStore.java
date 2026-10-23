@@ -55,10 +55,24 @@ public class PatrolExecutionStore {
                         "position", point.position()));
         }
         Instant now = clock.instant();
-        if (now.isBefore(occurrence.earliestStartAt()))
-            throw conflict("TOO_EARLY", "El recorrido aún no se puede iniciar");
-        if (!now.isBefore(occurrence.deadlineAt()))
-            throw conflict("OCCURRENCE_EXPIRED", "El recorrido ya venció");
+        if (now.isBefore(occurrence.earliestStartAt())) {
+            Map<String, Object> details = Map.of(
+                    "serverTime", now,
+                    "earliestStartAt", occurrence.earliestStartAt(),
+                    "deadlineAt", occurrence.deadlineAt(),
+                    "scheduledAt", occurrence.scheduledAt()
+            );
+            throw new PatrolApiException(HttpStatus.CONFLICT, "TOO_EARLY", "El recorrido aún no se puede iniciar", details);
+        }
+        if (!now.isBefore(occurrence.deadlineAt())) {
+            Map<String, Object> details = Map.of(
+                    "serverTime", now,
+                    "earliestStartAt", occurrence.earliestStartAt(),
+                    "deadlineAt", occurrence.deadlineAt(),
+                    "scheduledAt", occurrence.scheduledAt()
+            );
+            throw new PatrolApiException(HttpStatus.CONFLICT, "OCCURRENCE_EXPIRED", "El recorrido ya venció", details);
+        }
         if (db.byOccurrence(occurrenceId).isPresent())
             throw conflict("OCCURRENCE_ALREADY_STARTED", "El recorrido ya fue iniciado");
         boolean replaceClaim = priorClaim.isPresent();
@@ -73,7 +87,7 @@ public class PatrolExecutionStore {
         if (!inactive.isEmpty())
             throw new PatrolApiException(HttpStatus.CONFLICT, "ROUTE_HAS_INACTIVE_CHECKPOINTS",
                     "No se puede iniciar el recorrido porque contiene puntos de control inactivos.", inactive);
-        PatrolExecution execution = new PatrolExecution(UUID.randomUUID(), occurrenceId, complexId, guardId, now, null);
+        PatrolExecution execution = new PatrolExecution(UUID.randomUUID(), occurrenceId, complexId, guardId, now, null, null);
         try {
             db.insertExecution(execution);
             db.claim(guardId, execution.id(), replaceClaim);
@@ -151,14 +165,45 @@ public class PatrolExecutionStore {
         db.insertScan(scanId, execution, expected, now, tag.orElseThrow().assignmentId());
         boolean last = scans.size() + 1 == points.size();
         if (last) {
-            db.complete(executionId, now);
+            db.complete(executionId, now, "COMPLETED");
             db.releaseClaim(guardId, executionId);
             execution = new PatrolExecution(execution.id(), execution.occurrenceId(), complexId,
-                    guardId, execution.startedAt(), now);
+                    guardId, execution.startedAt(), now, "COMPLETED");
         }
         String body = serialize(view(execution, occurrence, points, now));
         db.insertAttempt(executionId, key, uid, 200, body, scanId);
         return new ScanResult(200, body);
+    }
+
+    @Transactional
+    public PatrolExecutionView finish(UUID complexId, UUID executionId, UUID guardId) {
+        // Lock claim and execution for safe concurrent close
+        db.lockedClaim(guardId);
+        PatrolExecution execution = owned(complexId, executionId, guardId, true);
+        PatrolOccurrence occurrence = db.occurrence(complexId, execution.occurrenceId(), false)
+                .orElseThrow(PatrolExecutionStore::notFound);
+        Instant now = clock.instant();
+
+        // Idempotency: if already completed, return existing view
+        if (execution.completedAt() != null) {
+            return view(execution, occurrence, db.points(occurrence.id()), now);
+        }
+
+        // Validate expiration
+        if (!now.isBefore(occurrence.deadlineAt())) {
+            throw conflict("OCCURRENCE_EXPIRED", "El recorrido ya venció");
+        }
+
+        List<OccurrenceCheckpoint> points = db.points(occurrence.id());
+        List<CheckpointScan> scans = db.scans(executionId);
+
+        String reason = (scans.size() >= points.size()) ? "COMPLETED" : "POINTS_MISSING";
+        db.complete(executionId, now, reason);
+        db.releaseClaim(guardId, executionId);
+
+        PatrolExecution completedExecution = new PatrolExecution(execution.id(), execution.occurrenceId(),
+                complexId, guardId, execution.startedAt(), now, reason);
+        return view(completedExecution, occurrence, points, now);
     }
 
     private ScanResult rejected(UUID executionId, String key, String uid, String code, String message) {
@@ -196,7 +241,8 @@ public class PatrolExecutionStore {
         String status = occurrences.view(occurrence, execution, now, execution.guardId()).status();
         return new PatrolExecutionView(execution.id(), occurrence.id(), occurrence.routeId(),
                 occurrence.routeName(), occurrence.scheduledAt(), occurrence.earliestStartAt(),
-                occurrence.deadlineAt(), execution.startedAt(), execution.completedAt(), status,
+                occurrence.deadlineAt(), execution.startedAt(), execution.completedAt(),
+                execution.completionReason(), status, now,
                 accepted.size(), views.size(), next, views);
     }
 
