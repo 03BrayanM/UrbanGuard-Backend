@@ -54,6 +54,8 @@ class JwtSecurityTests {
     @MockitoBean co.edu.unicauca.security_service.service.PatrolComplianceService patrolComplianceService;
     @MockitoBean co.edu.unicauca.security_service.repository.PatrolJdbcRepository patrolJdbcRepository;
     @MockitoBean co.edu.unicauca.security_service.repository.PatrolComplianceRepository patrolComplianceRepository;
+    @MockitoBean co.edu.unicauca.security_service.repository.PatrolReportRepository patrolReportRepository;
+    @MockitoBean org.springframework.transaction.PlatformTransactionManager patrolReportTransactionManager;
     @MockitoBean CommunityAuthorizationClient communityAuthorizationClient;
     private static final String ISSUER = "https://issuer.test/";
     private static final String AUDIENCE = "urbanguard-test";
