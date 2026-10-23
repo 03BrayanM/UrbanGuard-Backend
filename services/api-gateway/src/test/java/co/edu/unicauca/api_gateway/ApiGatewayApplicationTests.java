@@ -218,6 +218,41 @@ class ApiGatewayApplicationTests {
     }
 
     @Test
+    void patrolComplianceGetRoutesPreserveBearerQueryAndStatusWithoutClientInternalKey() {
+        String bearer = "Bearer " + token(ISSUER, AUDIENCE, SIGNING_KEY, Instant.now().plusSeconds(300));
+        String collection = "/api/complexes/" + COMPLEX_ID + "/patrol-compliance";
+        String query = "from=2026-10-19&to=2026-10-25&routeId=" + INVITATION_ID + "&compliance=PENDING";
+        String detail = collection + "/" + INVITATION_ID;
+        for (String path : new String[] {collection + "?" + query, detail}) {
+            int before = securityCalls.get();
+            webTestClient.get().uri(path).header("Authorization", bearer)
+                    .header("X-Internal-Key", "untrusted-client-key")
+                    .exchange().expectStatus().isOk();
+            assertThat(securityCalls.get()).isEqualTo(before + 1);
+            assertThat(lastSecurityForwarded.get()).isEqualTo(new ForwardedRequest("GET",
+                    path.split("\\?")[0], bearer));
+            assertThat(lastSecurityQuery.get()).isEqualTo(path.contains("?") ? query : null);
+            assertThat(lastSecurityInternalKey.get()).isNull();
+        }
+        for (int downstream : new int[] {400, 401, 403, 404, 500, 503}) {
+            securityStatus.set(downstream);
+            int before = securityCalls.get();
+            webTestClient.get().uri(detail).header("Authorization", bearer)
+                    .exchange().expectStatus().isEqualTo(downstream);
+            assertThat(securityCalls.get()).isEqualTo(before + 1);
+        }
+        int before = securityCalls.get();
+        webTestClient.get().uri(collection).exchange().expectStatus().isUnauthorized();
+        webTestClient.get().uri(collection).header("Authorization", "Bearer malformed")
+                .exchange().expectStatus().isUnauthorized();
+        webTestClient.post().uri(collection).header("Authorization", bearer).bodyValue("{}")
+                .exchange().expectStatus().isNotFound();
+        webTestClient.put().uri(detail).header("Authorization", bearer)
+                .exchange().expectStatus().isNotFound();
+        assertThat(securityCalls.get()).isEqualTo(before);
+    }
+
+    @Test
     void checkpointRoutesPreserveMethodPathQueryBodyBearerAndStatusesWithoutPostRetry() {
         String bearer = "Bearer " + token(ISSUER, AUDIENCE, SIGNING_KEY, Instant.now().plusSeconds(300));
         String collection = "/api/complexes/" + COMPLEX_ID + "/checkpoints";

@@ -71,6 +71,20 @@ spring:
       # uri usa localhost para ejecución directa o nombres DNS de Compose.
       # ─────────────────────────────────────────────────────────
       routes:
+        - id: security-service-patrol-compliance-collection
+          uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
+          predicates:
+            - Path=/api/complexes/{complexId}/patrol-compliance
+            - Method=GET
+          filters:
+            - RemoveRequestHeader=X-Internal-Key
+        - id: security-service-patrol-compliance-detail
+          uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
+          predicates:
+            - Path=/api/complexes/{complexId}/patrol-compliance/{occurrenceId}
+            - Method=GET
+          filters:
+            - RemoveRequestHeader=X-Internal-Key
         - id: security-service-patrol-occurrence-batches
           uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
           predicates:
