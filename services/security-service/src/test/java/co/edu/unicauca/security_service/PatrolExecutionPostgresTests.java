@@ -551,16 +551,14 @@ class PatrolExecutionPostgresTests {
         UUID execution = execution(occurrence);
 
         // Scan only first point
-        mvc.perform(post("/api/complexes/{complexId}/patrol-executions/{executionId}/scans", complex, execution)
-                .with(jwt().jwt(jwt -> jwt.tokenValue(TOKEN)))
+        mvc.perform(secured(post("/api/complexes/{complexId}/patrol-executions/{executionId}/scans", complex, execution))
                 .header("Idempotency-Key", "key-1")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"uid\":\"" + route.uids().getFirst() + "\"}"))
                 .andExpect(status().isOk());
 
         // Call finish
-        mvc.perform(post("/api/complexes/{complexId}/patrol-executions/{executionId}/finish", complex, execution)
-                .with(jwt().jwt(jwt -> jwt.tokenValue(TOKEN))))
+        mvc.perform(secured(post("/api/complexes/{complexId}/patrol-executions/{executionId}/finish", complex, execution)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("INCOMPLETE"))
                 .andExpect(jsonPath("$.completionReason").value("POINTS_MISSING"))
@@ -574,8 +572,7 @@ class PatrolExecutionPostgresTests {
                 .isZero();
 
         // Idempotency: calling finish again returns same result
-        mvc.perform(post("/api/complexes/{complexId}/patrol-executions/{executionId}/finish", complex, execution)
-                .with(jwt().jwt(jwt -> jwt.tokenValue(TOKEN))))
+        mvc.perform(secured(post("/api/complexes/{complexId}/patrol-executions/{executionId}/finish", complex, execution)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("INCOMPLETE"))
                 .andExpect(jsonPath("$.completionReason").value("POINTS_MISSING"));
@@ -590,10 +587,8 @@ class PatrolExecutionPostgresTests {
         executionStore.start(complex, occurrence, GUARD);
         UUID execution = execution(occurrence);
 
-        // Call finish without scan -> finishes with POINTS_MISSING
-        // Let's test with all points scanned first:
-        mvc.perform(post("/api/complexes/{complexId}/patrol-executions/{executionId}/scans", complex, execution)
-                .with(jwt().jwt(jwt -> jwt.tokenValue(TOKEN)))
+        // Test with all points scanned first:
+        mvc.perform(secured(post("/api/complexes/{complexId}/patrol-executions/{executionId}/scans", complex, execution))
                 .header("Idempotency-Key", "key-all")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"uid\":\"" + route.uids().getFirst() + "\"}"))
@@ -602,8 +597,7 @@ class PatrolExecutionPostgresTests {
                 .andExpect(jsonPath("$.completionReason").value("COMPLETED"));
 
         // Idempotent finish call on already completed execution
-        mvc.perform(post("/api/complexes/{complexId}/patrol-executions/{executionId}/finish", complex, execution)
-                .with(jwt().jwt(jwt -> jwt.tokenValue(TOKEN))))
+        mvc.perform(secured(post("/api/complexes/{complexId}/patrol-executions/{executionId}/finish", complex, execution)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("COMPLETED"))
                 .andExpect(jsonPath("$.completionReason").value("COMPLETED"));
