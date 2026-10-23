@@ -64,6 +64,14 @@ class ApiGatewayApplicationTests {
     private static final AtomicInteger communityCalls = new AtomicInteger();
     private static final AtomicInteger identityCalls = new AtomicInteger();
     private static final AtomicInteger notificationCalls = new AtomicInteger();
+    private static final AtomicInteger securityCalls = new AtomicInteger();
+    private static final AtomicReference<ForwardedRequest> lastSecurityForwarded = new AtomicReference<>();
+    private static final AtomicReference<String> lastSecurityBody = new AtomicReference<>();
+    private static final AtomicReference<String> lastSecurityQuery = new AtomicReference<>();
+    private static final AtomicReference<String> lastSecurityInternalKey = new AtomicReference<>();
+    private static final AtomicReference<String> lastSecurityIdempotencyKey = new AtomicReference<>();
+    private static final AtomicInteger securityStatus = new AtomicInteger(200);
+    private static final AtomicBoolean failSecurity = new AtomicBoolean();
     private static final AtomicReference<ForwardedRequest> lastCommunityForwarded = new AtomicReference<>();
     private static final AtomicReference<ForwardedRequest> lastIdentityForwarded = new AtomicReference<>();
     private static final AtomicReference<ForwardedRequest> lastNotificationForwarded = new AtomicReference<>();
@@ -74,6 +82,7 @@ class ApiGatewayApplicationTests {
     private static final HttpServer communityDownstream = startCommunityDownstream();
     private static final HttpServer identityDownstream = startIdentityDownstream();
     private static final HttpServer notificationDownstream = startNotificationDownstream();
+    private static final HttpServer securityDownstream = startSecurityDownstream();
 
     @Autowired
     private WebTestClient webTestClient;
@@ -90,6 +99,8 @@ class ApiGatewayApplicationTests {
     @BeforeEach
     void allowExistingRateLimiterWithoutRedis() {
         failCommunity.set(false);
+        failSecurity.set(false);
+        securityStatus.set(200);
         communityResponse.set(null);
         when(redisRateLimiter.isAllowed(anyString(), anyString()))
                 .thenReturn(Mono.just(new RateLimiter.Response(true, Map.of())));
@@ -107,6 +118,8 @@ class ApiGatewayApplicationTests {
                 () -> "http://127.0.0.1:" + identityDownstream.getAddress().getPort());
         registry.add("NOTIFICATION_SERVICE_URI",
                 () -> "http://127.0.0.1:" + notificationDownstream.getAddress().getPort());
+        registry.add("SECURITY_SERVICE_URI",
+                () -> "http://127.0.0.1:" + securityDownstream.getAddress().getPort());
     }
 
     @AfterAll
@@ -114,6 +127,176 @@ class ApiGatewayApplicationTests {
         communityDownstream.stop(0);
         identityDownstream.stop(0);
         notificationDownstream.stop(0);
+        securityDownstream.stop(0);
+    }
+
+    @Test
+    void patrolRouteOperationsForwardBearerPathBodyAndRemoveClientKeyWithoutPostRetry() {
+        String bearer = "Bearer " + token(ISSUER, AUDIENCE, SIGNING_KEY, Instant.now().plusSeconds(300));
+        String collection = "/api/complexes/" + COMPLEX_ID + "/patrol-routes";
+        String detail = collection + "/" + INVITATION_ID;
+        String body = "{\"name\":\"North\",\"checkpointIds\":[\"" + INVITATION_ID + "\"]}";
+        for (String route : new String[] {"POST " + collection, "GET " + collection, "GET " + detail}) {
+            String method = route.substring(0, route.indexOf(' '));
+            String path = route.substring(method.length() + 1);
+            int before = securityCalls.get();
+            var request = webTestClient.method(org.springframework.http.HttpMethod.valueOf(method))
+                    .uri(path).header("Authorization", bearer).header("X-Internal-Key", "untrusted-client-key");
+            if (method.equals("POST")) request.bodyValue(body).exchange().expectStatus().isOk();
+            else request.exchange().expectStatus().isOk();
+            assertThat(securityCalls.get()).isEqualTo(before + 1);
+            assertThat(lastSecurityForwarded.get()).isEqualTo(new ForwardedRequest(method, path, bearer));
+            assertThat(lastSecurityBody.get()).isEqualTo(method.equals("POST") ? body : "");
+            assertThat(lastSecurityInternalKey.get()).isNull();
+        }
+        for (int status : new int[] {201, 400, 401, 403, 404, 409, 500}) {
+            securityStatus.set(status);
+            int before = securityCalls.get();
+            webTestClient.post().uri(collection).header("Authorization", bearer).bodyValue(body)
+                    .exchange().expectStatus().isEqualTo(status).expectBody().json("{\"ok\":true}");
+            assertThat(securityCalls.get()).isEqualTo(before + 1);
+        }
+        int before = securityCalls.get();
+        webTestClient.get().uri(collection).exchange().expectStatus().isUnauthorized();
+        webTestClient.get().uri(collection).header("Authorization", "Bearer malformed")
+                .exchange().expectStatus().isUnauthorized();
+        webTestClient.put().uri(detail).header("Authorization", bearer).exchange().expectStatus().isNotFound();
+        webTestClient.patch().uri(detail).header("Authorization", bearer).bodyValue("{}")
+                .exchange().expectStatus().isNotFound();
+        webTestClient.delete().uri(detail).header("Authorization", bearer).exchange().expectStatus().isNotFound();
+        assertThat(securityCalls.get()).isEqualTo(before);
+        failSecurity.set(true);
+        webTestClient.post().uri(collection).header("Authorization", bearer).bodyValue(body)
+                .exchange().expectStatus().is5xxServerError();
+        assertThat(securityCalls.get()).isEqualTo(before + 1);
+    }
+
+    @Test
+    void patrolOccurrenceAndExecutionRoutesForwardOnlyDeclaredOperations() {
+        String bearer = "Bearer " + token(ISSUER, AUDIENCE, SIGNING_KEY, Instant.now().plusSeconds(300));
+        String base = "/api/complexes/" + COMPLEX_ID;
+        Map<String, String> routes = Map.of(
+                "POST " + base + "/patrol-occurrences/batches", "{\"weekStartDate\":\"2026-10-19\"}",
+                "GET " + base + "/patrol-occurrences?from=2026-10-19&to=2026-10-25", "",
+                "GET " + base + "/patrol-occurrences/available?from=2026-10-19", "",
+                "POST " + base + "/patrol-occurrences/" + INVITATION_ID + "/start", "",
+                "GET " + base + "/patrol-executions/active", "",
+                "GET " + base + "/patrol-executions/" + INVITATION_ID, "",
+                "POST " + base + "/patrol-executions/" + INVITATION_ID + "/scans", "{\"uid\":\"01020304\"}");
+        for (var route : routes.entrySet()) {
+            String method = route.getKey().substring(0, route.getKey().indexOf(' '));
+            String path = route.getKey().substring(method.length() + 1);
+            int before = securityCalls.get();
+            var request = webTestClient.method(org.springframework.http.HttpMethod.valueOf(method))
+                    .uri(path).header("Authorization", bearer).header("X-Internal-Key", "untrusted")
+                    .header("Idempotency-Key", "scan-key");
+            if (route.getValue().isEmpty()) request.exchange().expectStatus().isOk();
+            else request.bodyValue(route.getValue()).exchange().expectStatus().isOk();
+            assertThat(securityCalls.get()).isEqualTo(before + 1);
+            assertThat(lastSecurityForwarded.get()).isEqualTo(new ForwardedRequest(method,
+                    path.split("\\?")[0], bearer));
+            assertThat(lastSecurityQuery.get()).isEqualTo(path.contains("?") ? path.substring(path.indexOf('?') + 1) : null);
+            assertThat(lastSecurityBody.get()).isEqualTo(route.getValue());
+            assertThat(lastSecurityInternalKey.get()).isNull();
+            assertThat(lastSecurityIdempotencyKey.get()).isEqualTo("scan-key");
+        }
+        for (String path : new String[] {base + "/patrol-occurrences/batches",
+                base + "/patrol-occurrences/" + INVITATION_ID + "/start",
+                base + "/patrol-executions/" + INVITATION_ID + "/scans"}) {
+            int before = securityCalls.get();
+            securityStatus.set(503);
+            webTestClient.post().uri(path).header("Authorization", bearer).bodyValue("{}")
+                    .exchange().expectStatus().isEqualTo(503);
+            assertThat(securityCalls.get()).isEqualTo(before + 1);
+        }
+        int before = securityCalls.get();
+        webTestClient.get().uri(base + "/patrol-executions/active").exchange().expectStatus().isUnauthorized();
+        webTestClient.put().uri(base + "/patrol-occurrences").header("Authorization", bearer)
+                .exchange().expectStatus().isNotFound();
+        assertThat(securityCalls.get()).isEqualTo(before);
+        assertThat(gatewayCors.getCorsConfigurations().get("/**").getAllowedHeaders()).contains("Idempotency-Key");
+    }
+
+    @Test
+    void patrolComplianceGetRoutesPreserveBearerQueryAndStatusWithoutClientInternalKey() {
+        String bearer = "Bearer " + token(ISSUER, AUDIENCE, SIGNING_KEY, Instant.now().plusSeconds(300));
+        String collection = "/api/complexes/" + COMPLEX_ID + "/patrol-compliance";
+        String query = "from=2026-10-19&to=2026-10-25&routeId=" + INVITATION_ID + "&compliance=PENDING";
+        String detail = collection + "/" + INVITATION_ID;
+        for (String path : new String[] {collection + "?" + query, detail}) {
+            int before = securityCalls.get();
+            webTestClient.get().uri(path).header("Authorization", bearer)
+                    .header("X-Internal-Key", "untrusted-client-key")
+                    .exchange().expectStatus().isOk();
+            assertThat(securityCalls.get()).isEqualTo(before + 1);
+            assertThat(lastSecurityForwarded.get()).isEqualTo(new ForwardedRequest("GET",
+                    path.split("\\?")[0], bearer));
+            assertThat(lastSecurityQuery.get()).isEqualTo(path.contains("?") ? query : null);
+            assertThat(lastSecurityInternalKey.get()).isNull();
+        }
+        for (int downstream : new int[] {400, 401, 403, 404, 500, 503}) {
+            securityStatus.set(downstream);
+            int before = securityCalls.get();
+            webTestClient.get().uri(detail).header("Authorization", bearer)
+                    .exchange().expectStatus().isEqualTo(downstream);
+            assertThat(securityCalls.get()).isEqualTo(before + 1);
+        }
+        int before = securityCalls.get();
+        webTestClient.get().uri(collection).exchange().expectStatus().isUnauthorized();
+        webTestClient.get().uri(collection).header("Authorization", "Bearer malformed")
+                .exchange().expectStatus().isUnauthorized();
+        webTestClient.post().uri(collection).header("Authorization", bearer).bodyValue("{}")
+                .exchange().expectStatus().isNotFound();
+        webTestClient.put().uri(detail).header("Authorization", bearer)
+                .exchange().expectStatus().isNotFound();
+        assertThat(securityCalls.get()).isEqualTo(before);
+    }
+
+    @Test
+    void checkpointRoutesPreserveMethodPathQueryBodyBearerAndStatusesWithoutPostRetry() {
+        String bearer = "Bearer " + token(ISSUER, AUDIENCE, SIGNING_KEY, Instant.now().plusSeconds(300));
+        String collection = "/api/complexes/" + COMPLEX_ID + "/checkpoints";
+        String detail = collection + "/" + INVITATION_ID;
+        Map<String, String> routes = Map.of(
+                "POST " + collection, "{\"name\":\"Gate\",\"uid\":\"01020304\"}",
+                "GET " + collection + "?active=false", "",
+                "GET " + detail, "",
+                "PATCH " + detail, "{\"active\":false}",
+                "POST " + detail + "/tag-assignments", "{\"uid\":\"01020304\"}");
+        for (var route : routes.entrySet()) {
+            String method = route.getKey().substring(0, route.getKey().indexOf(' '));
+            String path = route.getKey().substring(method.length() + 1);
+            int before = securityCalls.get();
+            var request = webTestClient.method(org.springframework.http.HttpMethod.valueOf(method))
+                    .uri(path).header("Authorization", bearer).header("X-Internal-Key", "untrusted-client-key");
+            if (!route.getValue().isEmpty())
+                request.bodyValue(route.getValue()).exchange().expectStatus().isOk().expectBody().json("{\"ok\":true}");
+            else
+                request.exchange().expectStatus().isOk().expectBody().json("{\"ok\":true}");
+            assertThat(securityCalls.get()).isEqualTo(before + 1);
+            assertThat(lastSecurityForwarded.get()).isEqualTo(new ForwardedRequest(method,
+                    path.split("\\?")[0], bearer));
+            assertThat(lastSecurityBody.get()).isEqualTo(route.getValue());
+            assertThat(lastSecurityQuery.get()).isEqualTo(path.contains("?") ? path.substring(path.indexOf('?') + 1) : null);
+            assertThat(lastSecurityInternalKey.get()).isNull();
+        }
+        for (int status : new int[] {201, 400, 403, 404, 409, 500}) {
+            securityStatus.set(status);
+            int before = securityCalls.get();
+            webTestClient.post().uri(collection).header("Authorization", bearer).bodyValue("{}")
+                    .exchange().expectStatus().isEqualTo(status).expectBody().json("{\"ok\":true}");
+            assertThat(securityCalls.get()).isEqualTo(before + 1);
+        }
+        int before = securityCalls.get();
+        webTestClient.post().uri(collection).bodyValue("{}").exchange().expectStatus().isUnauthorized();
+        assertThat(securityCalls.get()).isEqualTo(before);
+        webTestClient.get().uri(detail + "/tag-assignments").header("Authorization", bearer)
+                .exchange().expectStatus().isNotFound();
+        assertThat(securityCalls.get()).isEqualTo(before);
+        failSecurity.set(true);
+        webTestClient.post().uri(detail + "/tag-assignments").header("Authorization", bearer)
+                .bodyValue("{}").exchange().expectStatus().is5xxServerError();
+        assertThat(securityCalls.get()).isEqualTo(before + 1);
     }
 
     @Test
@@ -745,6 +928,30 @@ class ApiGatewayApplicationTests {
             return server;
         } catch (IOException exception) {
             throw new IllegalStateException("Could not start local notification downstream", exception);
+        }
+    }
+
+    private static HttpServer startSecurityDownstream() {
+        try {
+            HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+            server.createContext("/", exchange -> {
+                securityCalls.incrementAndGet();
+                lastSecurityBody.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+                lastSecurityQuery.set(exchange.getRequestURI().getRawQuery());
+                lastSecurityInternalKey.set(exchange.getRequestHeaders().getFirst("X-Internal-Key"));
+                lastSecurityIdempotencyKey.set(exchange.getRequestHeaders().getFirst("Idempotency-Key"));
+                lastSecurityForwarded.set(new ForwardedRequest(exchange.getRequestMethod(),
+                        exchange.getRequestURI().getRawPath(), exchange.getRequestHeaders().getFirst("Authorization")));
+                if (failSecurity.get()) { exchange.close(); return; }
+                byte[] body = "{\"ok\":true}".getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(securityStatus.get(), body.length);
+                try (var output = exchange.getResponseBody()) { output.write(body); }
+            });
+            server.start();
+            return server;
+        } catch (IOException exception) {
+            throw new IllegalStateException("Could not start local security downstream", exception);
         }
     }
 

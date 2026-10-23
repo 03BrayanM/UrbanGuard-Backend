@@ -1,0 +1,213 @@
+package co.edu.unicauca.security_service.service;
+
+import co.edu.unicauca.security_service.dto.response.PatrolExecutionView;
+import co.edu.unicauca.security_service.dto.response.PatrolPointView;
+import co.edu.unicauca.security_service.entity.CheckpointScan;
+import co.edu.unicauca.security_service.entity.OccurrenceCheckpoint;
+import co.edu.unicauca.security_service.entity.PatrolExecution;
+import co.edu.unicauca.security_service.entity.PatrolOccurrence;
+import co.edu.unicauca.security_service.exception.PatrolApiException;
+import co.edu.unicauca.security_service.repository.PatrolJdbcRepository;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
+import java.time.Clock;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+public class PatrolExecutionStore {
+    private final PatrolJdbcRepository db;
+    private final PatrolOccurrenceStore occurrences;
+    private final UidNormalizer uids;
+    private final Clock clock;
+    private final ObjectMapper json;
+
+    public PatrolExecutionStore(PatrolJdbcRepository db, PatrolOccurrenceStore occurrences,
+            UidNormalizer uids, Clock clock, ObjectMapper json) {
+        this.db = db;
+        this.occurrences = occurrences;
+        this.uids = uids;
+        this.clock = clock;
+        this.json = json;
+    }
+
+    @Transactional
+    public PatrolExecutionView start(UUID complexId, UUID occurrenceId, UUID guardId) {
+        var priorClaim = db.lockedClaim(guardId);
+        PatrolOccurrence occurrence = db.occurrence(complexId, occurrenceId, true)
+                .orElseThrow(PatrolExecutionStore::notFound);
+        List<OccurrenceCheckpoint> points = db.points(occurrenceId);
+        List<OccurrenceCheckpoint> sorted = points.stream()
+                .sorted(Comparator.comparing(OccurrenceCheckpoint::checkpointId)).toList();
+        List<Map<String, Object>> inactive = new ArrayList<>();
+        for (OccurrenceCheckpoint point : sorted) {
+            if (!db.lockCheckpoint(complexId, point.checkpointId()))
+                inactive.add(Map.of("checkpointId", point.checkpointId(), "name", point.name(),
+                        "position", point.position()));
+        }
+        Instant now = clock.instant();
+        if (now.isBefore(occurrence.earliestStartAt()))
+            throw conflict("TOO_EARLY", "El recorrido aún no se puede iniciar");
+        if (!now.isBefore(occurrence.deadlineAt()))
+            throw conflict("OCCURRENCE_EXPIRED", "El recorrido ya venció");
+        if (db.byOccurrence(occurrenceId).isPresent())
+            throw conflict("OCCURRENCE_ALREADY_STARTED", "El recorrido ya fue iniciado");
+        boolean replaceClaim = priorClaim.isPresent();
+        if (replaceClaim) {
+            PatrolExecution previous = db.executionById(priorClaim.orElseThrow())
+                    .orElseThrow(() -> new IllegalStateException("Reserva de GUARD inconsistente"));
+            PatrolOccurrence previousOccurrence = db.occurrence(previous.complexId(), previous.occurrenceId(), false)
+                    .orElseThrow(() -> new IllegalStateException("Occurrence de reserva inconsistente"));
+            if (previous.completedAt() == null && now.isBefore(previousOccurrence.deadlineAt()))
+                throw conflict("GUARD_ALREADY_HAS_ACTIVE_EXECUTION", "El vigilante ya tiene un recorrido en progreso");
+        }
+        if (!inactive.isEmpty())
+            throw new PatrolApiException(HttpStatus.CONFLICT, "ROUTE_HAS_INACTIVE_CHECKPOINTS",
+                    "No se puede iniciar el recorrido porque contiene puntos de control inactivos.", inactive);
+        PatrolExecution execution = new PatrolExecution(UUID.randomUUID(), occurrenceId, complexId, guardId, now, null);
+        try {
+            db.insertExecution(execution);
+            db.claim(guardId, execution.id(), replaceClaim);
+        } catch (DataIntegrityViolationException ex) {
+            if (ex.getMostSpecificCause().getMessage() != null
+                    && ex.getMostSpecificCause().getMessage().contains("guard_active_claims_pkey"))
+                throw conflict("GUARD_ALREADY_HAS_ACTIVE_EXECUTION", "El vigilante ya tiene un recorrido en progreso");
+            throw conflict("OCCURRENCE_ALREADY_STARTED", "El recorrido ya fue iniciado");
+        }
+        return view(execution, occurrence, points, now);
+    }
+
+    @Transactional(readOnly = true)
+    public PatrolExecutionView detail(UUID complexId, UUID executionId, UUID guardId) {
+        PatrolExecution execution = owned(complexId, executionId, guardId, false);
+        PatrolOccurrence occurrence = db.occurrence(complexId, execution.occurrenceId(), false).orElseThrow();
+        return view(execution, occurrence, db.points(occurrence.id()), clock.instant());
+    }
+
+    @Transactional(readOnly = true)
+    public PatrolExecutionView active(UUID complexId, UUID guardId) {
+        return db.activeExecution(guardId, clock.instant())
+                .filter(value -> value.complexId().equals(complexId))
+                .map(value -> detail(complexId, value.id(), guardId)).orElse(null);
+    }
+
+    public record ScanResult(int status, String json) {}
+
+    @Transactional
+    public ScanResult scan(UUID complexId, UUID executionId, UUID guardId, String uidInput, String key) {
+        if (key == null || key.isBlank() || key.length() > 120)
+            throw new PatrolApiException(HttpStatus.BAD_REQUEST, "INVALID_IDEMPOTENCY_KEY", "Clave de idempotencia inválida");
+        String uid = uids.normalize(uidInput);
+        // The claim is locked before the execution, matching start/completion lock order.
+        db.lockedClaim(guardId);
+        PatrolExecution execution = owned(complexId, executionId, guardId, true);
+        var previous = db.attempt(executionId, key);
+        if (previous.isPresent()) {
+            if (!previous.orElseThrow().uid().equals(uid))
+                throw conflict("IDEMPOTENCY_CONFLICT", "Clave de idempotencia reutilizada con otro UID");
+            return new ScanResult(previous.orElseThrow().status(), previous.orElseThrow().responseJson());
+        }
+        PatrolOccurrence occurrence = db.occurrence(complexId, execution.occurrenceId(), false).orElseThrow();
+        Instant now = clock.instant();
+        if (execution.completedAt() != null)
+            return rejected(executionId, key, uid, "EXECUTION_ALREADY_COMPLETED", "El recorrido ya terminó");
+        if (!now.isBefore(occurrence.deadlineAt()))
+            return rejected(executionId, key, uid, "EXECUTION_INCOMPLETE", "El recorrido ya venció");
+        List<OccurrenceCheckpoint> points = db.points(occurrence.id());
+        List<CheckpointScan> scans = db.scans(executionId);
+        if (scans.size() >= points.size())
+            return rejected(executionId, key, uid, "EXECUTION_ALREADY_COMPLETED", "El recorrido ya terminó");
+        OccurrenceCheckpoint expected = points.get(scans.size());
+        var tag = db.activeTag(uid);
+        if (tag.isEmpty() || !tag.orElseThrow().complexId().equals(complexId))
+            return rejected(executionId, key, uid, "UNKNOWN_NFC_TAG", "Tag NFC no encontrado", HttpStatus.NOT_FOUND);
+        UUID scannedCheckpoint = tag.orElseThrow().checkpointId();
+        db.lockCheckpoint(complexId, scannedCheckpoint);
+        tag = db.activeTag(uid);
+        if (tag.isEmpty() || !tag.orElseThrow().checkpointId().equals(scannedCheckpoint))
+            return rejected(executionId, key, uid, "UNKNOWN_NFC_TAG", "Tag NFC no encontrado", HttpStatus.NOT_FOUND);
+        now = clock.instant();
+        if (!now.isBefore(occurrence.deadlineAt()))
+            return rejected(executionId, key, uid, "EXECUTION_INCOMPLETE", "El recorrido ya venció");
+        if (!expected.checkpointId().equals(scannedCheckpoint)) {
+            boolean inRoute = points.stream().anyMatch(p -> p.checkpointId().equals(scannedCheckpoint));
+            if (!inRoute) return rejected(executionId, key, uid, "UNKNOWN_NFC_TAG", "Tag NFC no encontrado", HttpStatus.NOT_FOUND);
+            Map<String, Object> details = Map.of("expectedCheckpoint",
+                    Map.of("checkpointId", expected.checkpointId(), "name", expected.name(),
+                            "position", expected.position()));
+            return rejected(executionId, key, uid, "CHECKPOINT_OUT_OF_ORDER",
+                    "El punto escaneado no es el siguiente punto esperado.", HttpStatus.CONFLICT, details);
+        }
+        UUID scanId = UUID.randomUUID();
+        db.insertScan(scanId, execution, expected, now, tag.orElseThrow().assignmentId());
+        boolean last = scans.size() + 1 == points.size();
+        if (last) {
+            db.complete(executionId, now);
+            db.releaseClaim(guardId, executionId);
+            execution = new PatrolExecution(execution.id(), execution.occurrenceId(), complexId,
+                    guardId, execution.startedAt(), now);
+        }
+        String body = serialize(view(execution, occurrence, points, now));
+        db.insertAttempt(executionId, key, uid, 200, body, scanId);
+        return new ScanResult(200, body);
+    }
+
+    private ScanResult rejected(UUID executionId, String key, String uid, String code, String message) {
+        return rejected(executionId, key, uid, code, message, HttpStatus.CONFLICT);
+    }
+    private ScanResult rejected(UUID executionId, String key, String uid, String code, String message, HttpStatus status) {
+        return rejected(executionId, key, uid, code, message, status, null);
+    }
+    private ScanResult rejected(UUID executionId, String key, String uid, String code,
+            String message, HttpStatus status, Object details) {
+        Map<String, Object> body = new HashMap<>();
+        body.put("code", code);
+        body.put("message", message);
+        if (details != null) body.put("details", details);
+        String content = serialize(body);
+        db.insertAttempt(executionId, key, uid, status.value(), content, null);
+        return new ScanResult(status.value(), content);
+    }
+
+    private PatrolExecution owned(UUID complexId, UUID executionId, UUID guardId, boolean lock) {
+        PatrolExecution execution = db.execution(complexId, executionId, lock).orElseThrow(PatrolExecutionStore::notFound);
+        if (!execution.guardId().equals(guardId)) throw notFound();
+        return execution;
+    }
+
+    private PatrolExecutionView view(PatrolExecution execution, PatrolOccurrence occurrence,
+            List<OccurrenceCheckpoint> points, Instant now) {
+        Map<UUID, Instant> accepted = new HashMap<>();
+        for (CheckpointScan scan : db.scans(execution.id()))
+            accepted.put(scan.checkpointId(), scan.scannedAt());
+        List<PatrolPointView> views = points.stream()
+                .map(point -> new PatrolPointView(point.checkpointId(), point.position(), point.name(),
+                        accepted.get(point.checkpointId()))).toList();
+        PatrolPointView next = views.stream().filter(point -> point.scannedAt() == null).findFirst().orElse(null);
+        String status = occurrences.view(occurrence, execution, now, execution.guardId()).status();
+        return new PatrolExecutionView(execution.id(), occurrence.id(), occurrence.routeId(),
+                occurrence.routeName(), occurrence.scheduledAt(), occurrence.earliestStartAt(),
+                occurrence.deadlineAt(), execution.startedAt(), execution.completedAt(), status,
+                accepted.size(), views.size(), next, views);
+    }
+
+    private String serialize(Object value) {
+        try { return json.writeValueAsString(value); }
+        catch (JacksonException ex) { throw new IllegalStateException("No se pudo serializar resultado", ex); }
+    }
+    private static PatrolApiException notFound() {
+        return new PatrolApiException(HttpStatus.NOT_FOUND, "NOT_FOUND", "Recurso no encontrado");
+    }
+    private static PatrolApiException conflict(String code, String message) {
+        return new PatrolApiException(HttpStatus.CONFLICT, code, message);
+    }
+}

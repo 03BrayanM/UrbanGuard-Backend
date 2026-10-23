@@ -53,6 +53,7 @@ spring:
               - GET
               - POST
               - PUT
+              - PATCH
               - DELETE
               - OPTIONS
             allowed-headers:
@@ -61,6 +62,7 @@ spring:
               - X-Correlation-ID
               - X-User-Id
               - X-User-Roles
+              - Idempotency-Key
             allow-credentials: false
             max-age: 3600
 
@@ -69,6 +71,104 @@ spring:
       # uri usa localhost para ejecución directa o nombres DNS de Compose.
       # ─────────────────────────────────────────────────────────
       routes:
+        - id: security-service-patrol-compliance-collection
+          uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
+          predicates:
+            - Path=/api/complexes/{complexId}/patrol-compliance
+            - Method=GET
+          filters:
+            - RemoveRequestHeader=X-Internal-Key
+        - id: security-service-patrol-compliance-detail
+          uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
+          predicates:
+            - Path=/api/complexes/{complexId}/patrol-compliance/{occurrenceId}
+            - Method=GET
+          filters:
+            - RemoveRequestHeader=X-Internal-Key
+        - id: security-service-patrol-occurrence-batches
+          uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
+          predicates:
+            - Path=/api/complexes/{complexId}/patrol-occurrences/batches
+            - Method=POST
+          filters:
+            - RemoveRequestHeader=X-Internal-Key
+        - id: security-service-patrol-occurrence-available
+          uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
+          predicates:
+            - Path=/api/complexes/{complexId}/patrol-occurrences/available
+            - Method=GET
+          filters:
+            - RemoveRequestHeader=X-Internal-Key
+        - id: security-service-patrol-occurrence-collection
+          uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
+          predicates:
+            - Path=/api/complexes/{complexId}/patrol-occurrences
+            - Method=GET
+          filters:
+            - RemoveRequestHeader=X-Internal-Key
+        - id: security-service-patrol-occurrence-start
+          uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
+          predicates:
+            - Path=/api/complexes/{complexId}/patrol-occurrences/{occurrenceId}/start
+            - Method=POST
+          filters:
+            - RemoveRequestHeader=X-Internal-Key
+        - id: security-service-patrol-execution-active
+          uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
+          predicates:
+            - Path=/api/complexes/{complexId}/patrol-executions/active
+            - Method=GET
+          filters:
+            - RemoveRequestHeader=X-Internal-Key
+        - id: security-service-patrol-execution-detail
+          uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
+          predicates:
+            - Path=/api/complexes/{complexId}/patrol-executions/{executionId}
+            - Method=GET
+          filters:
+            - RemoveRequestHeader=X-Internal-Key
+        - id: security-service-patrol-execution-scan
+          uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
+          predicates:
+            - Path=/api/complexes/{complexId}/patrol-executions/{executionId}/scans
+            - Method=POST
+          filters:
+            - RemoveRequestHeader=X-Internal-Key
+        - id: security-service-patrol-route-collection
+          uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
+          predicates:
+            - Path=/api/complexes/{complexId}/patrol-routes
+            - Method=GET,POST
+          filters:
+            - RemoveRequestHeader=X-Internal-Key
+        - id: security-service-patrol-route-detail
+          uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
+          predicates:
+            - Path=/api/complexes/{complexId}/patrol-routes/{routeId}
+            - Method=GET
+          filters:
+            - RemoveRequestHeader=X-Internal-Key
+        - id: security-service-checkpoint-collection
+          uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
+          predicates:
+            - Path=/api/complexes/{complexId}/checkpoints
+            - Method=GET,POST
+          filters:
+            - RemoveRequestHeader=X-Internal-Key
+        - id: security-service-checkpoint-detail
+          uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
+          predicates:
+            - Path=/api/complexes/{complexId}/checkpoints/{checkpointId}
+            - Method=GET,PATCH
+          filters:
+            - RemoveRequestHeader=X-Internal-Key
+        - id: security-service-checkpoint-tag-replacement
+          uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
+          predicates:
+            - Path=/api/complexes/{complexId}/checkpoints/{checkpointId}/tag-assignments
+            - Method=POST
+          filters:
+            - RemoveRequestHeader=X-Internal-Key
 
         # ───────────────────────────────────────────────────────
         # IDENTITY SERVICE - Password Change Ticket

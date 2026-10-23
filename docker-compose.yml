@@ -89,6 +89,7 @@ services:
       SECURITY_DB_USER: ${SECURITY_DB_USER:-security}
       AUTH0_ISSUER_URI: ${AUTH0_ISSUER_URI:-https://your-tenant.us.auth0.com/}
       AUTH0_AUDIENCE: ${AUTH0_AUDIENCE:-https://urbanguard.com}
+      COMMUNITY_SERVICE_BASE_URL: http://community-service:8082
       RABBITMQ_HOST: rabbitmq
       RABBITMQ_PORT: 5672
       RABBITMQ_USERNAME: ${RABBITMQ_USERNAME:-urbanguard}
@@ -97,8 +98,12 @@ services:
         target: spring.datasource.password
       - source: rabbitmq_password
         target: spring.rabbitmq.password
+      - source: internal_shared_secret
+        target: app.community.internal-key
     depends_on:
       postgres:
+        condition: service_healthy
+      community-service:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
@@ -222,6 +227,8 @@ services:
         target: spring.rabbitmq.password
       - source: internal_shared_secret
         target: app.identity.internal-key
+      - source: internal_shared_secret
+        target: app.security.internal-key
       - source: join_code_hmac_secret
         target: app.join-code.hmac-secret
       - source: activation_fixed_code
@@ -255,6 +262,7 @@ services:
       REDIS_HOST: redis
       REDIS_PORT: 6379
       IDENTITY_SERVICE_URI: http://identity-service:8081
+      SECURITY_SERVICE_URI: http://security-service:8083
       COMMUNITY_SERVICE_URI: http://community-service:8082
       NOTIFICATION_SERVICE_URI: http://notification-service:8084
       JWT_ISSUER_URI: ${JWT_ISSUER_URI:-https://your-tenant.us.auth0.com/}
@@ -266,6 +274,8 @@ services:
       identity-service:
         condition: service_healthy
       community-service:
+        condition: service_healthy
+      security-service:
         condition: service_healthy
       notification-service:
         condition: service_healthy

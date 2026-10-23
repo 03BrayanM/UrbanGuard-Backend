@@ -39,3 +39,8 @@ management:
 
 server:
   port: ${SERVER_PORT:8083}
+
+app:
+  community:
+    url: ${COMMUNITY_SERVICE_BASE_URL:http://localhost:8082}
+    internal-key: ${INTERNAL_SHARED_SECRET:}

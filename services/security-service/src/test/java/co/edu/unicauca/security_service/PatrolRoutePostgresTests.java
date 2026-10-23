@@ -1,0 +1,307 @@
+package co.edu.unicauca.security_service;
+
+import co.edu.unicauca.security_service.client.CommunityAuthorizationClient;
+import co.edu.unicauca.security_service.dto.request.CreatePatrolRouteRequest;
+import co.edu.unicauca.security_service.entity.Checkpoint;
+import co.edu.unicauca.security_service.exception.CheckpointApiException;
+import co.edu.unicauca.security_service.repository.CheckpointRepository;
+import co.edu.unicauca.security_service.repository.PatrolRouteRepository;
+import co.edu.unicauca.security_service.service.CheckpointStore;
+import co.edu.unicauca.security_service.service.PatrolRouteStore;
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.dao.DataAccessException;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.utility.DockerImageName;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.when;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@Testcontainers
+@SpringBootTest
+@AutoConfigureMockMvc
+class PatrolRoutePostgresTests {
+    @Container static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:17-alpine");
+    @Container static final GenericContainer<?> RABBIT = new GenericContainer<>(DockerImageName.parse("rabbitmq:4-alpine"))
+            .withExposedPorts(5672).withEnv("RABBITMQ_DEFAULT_USER", "test-user")
+            .withEnv("RABBITMQ_DEFAULT_PASS", "test-password");
+    @DynamicPropertySource static void properties(DynamicPropertyRegistry registry) {
+        registry.add("SECURITY_DB_URL", POSTGRES::getJdbcUrl);
+        registry.add("SECURITY_DB_USER", POSTGRES::getUsername);
+        registry.add("SECURITY_DB_PASSWORD", POSTGRES::getPassword);
+        registry.add("AUTH0_ISSUER_URI", () -> "https://issuer.test/");
+        registry.add("AUTH0_AUDIENCE", () -> "urbanguard-test");
+        registry.add("RABBITMQ_HOST", RABBIT::getHost);
+        registry.add("RABBITMQ_PORT", () -> RABBIT.getMappedPort(5672));
+        registry.add("RABBITMQ_USERNAME", () -> "test-user");
+        registry.add("RABBITMQ_PASSWORD", () -> "test-password");
+    }
+
+    private static final String TOKEN = "route-test-token";
+    private static final UUID ACTOR = UUID.fromString("00000000-0000-0000-0000-000000000123");
+    @MockitoBean JwtDecoder jwtDecoder;
+    @MockitoBean CommunityAuthorizationClient authorization;
+    @Autowired MockMvc mvc;
+    @Autowired CheckpointRepository checkpoints;
+    @Autowired PatrolRouteRepository routes;
+    @Autowired PatrolRouteStore store;
+    @Autowired CheckpointStore checkpointStore;
+    @Autowired JdbcTemplate jdbc;
+    @Autowired TransactionTemplate transactions;
+
+    private void admin(UUID complex) {
+        when(jwtDecoder.decode(TOKEN)).thenReturn(org.springframework.security.oauth2.jwt.Jwt.withTokenValue(TOKEN)
+                .header("alg", "none").claim("sub", "test-admin").build());
+        when(authorization.requireAdmin(complex, "Bearer " + TOKEN)).thenReturn(ACTOR);
+    }
+
+    private Checkpoint point(UUID complex, String name) {
+        return checkpoints.saveAndFlush(new Checkpoint(complex, name, null, null, ACTOR, Instant.now()));
+    }
+
+    private static CreatePatrolRouteRequest request(String name, UUID... ids) {
+        var request = new CreatePatrolRouteRequest();
+        request.setName(name);
+        request.setCheckpointIds(List.of(ids));
+        return request;
+    }
+
+    private static String body(String name, UUID... ids) {
+        String quoted = java.util.Arrays.stream(ids).map(id -> "\"" + id + "\"")
+                .collect(java.util.stream.Collectors.joining(","));
+        return "{\"name\":\"" + name + "\",\"checkpointIds\":[" + quoted + "]}";
+    }
+
+    private org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder postRoute(UUID complex, String content) {
+        return post("/api/complexes/" + complex + "/patrol-routes")
+                .with(jwt().jwt(j -> j.tokenValue(TOKEN)))
+                .header("Authorization", "Bearer " + TOKEN).contentType(MediaType.APPLICATION_JSON).content(content);
+    }
+
+    private org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder getRoute(UUID complex, String suffix) {
+        return get("/api/complexes/" + complex + "/patrol-routes" + suffix)
+                .with(jwt().jwt(j -> j.tokenValue(TOKEN))).header("Authorization", "Bearer " + TOKEN);
+    }
+
+    @Test void createsOrderedRoutesAndListsOnlyAuthorizedComplex() throws Exception {
+        UUID complex = UUID.randomUUID(), other = UUID.randomUUID();
+        admin(complex); admin(other);
+        var a = point(complex, "A"); var c = point(complex, "C"); var d = point(complex, "D");
+        var foreign = point(other, "Other");
+        mvc.perform(getRoute(complex, "")).andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+        mvc.perform(postRoute(complex, body(" North   Gate ", a.id, c.id, d.id)))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.name").value("North Gate"))
+                .andExpect(jsonPath("$.active").value(true))
+                .andExpect(jsonPath("$.createdBy").value(ACTOR.toString()))
+                .andExpect(jsonPath("$.checkpoints[0].checkpointId").value(a.id.toString()))
+                .andExpect(jsonPath("$.checkpoints[1].position").value(2))
+                .andExpect(jsonPath("$.checkpoints[2].name").value("D"));
+        UUID route = routes.findByComplexIdOrderByCreatedAtDescIdDesc(complex).getFirst().id;
+        assertThat(jdbc.queryForList("select checkpoint_id from route_checkpoints where route_id=? order by position", UUID.class, route))
+                .containsExactly(a.id, c.id, d.id);
+        mvc.perform(postRoute(complex, body("South Gate", a.id))).andExpect(status().isCreated());
+        mvc.perform(postRoute(other, body("North Gate", foreign.id))).andExpect(status().isCreated());
+        mvc.perform(getRoute(complex, "")).andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[0].name").value("South Gate"))
+                .andExpect(jsonPath("$[1].name").value("North Gate"));
+        mvc.perform(getRoute(complex, "/" + route)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.checkpoints[2].position").value(3));
+        mvc.perform(getRoute(other, "/" + route)).andExpect(status().isNotFound());
+        mvc.perform(getRoute(other, "/" + UUID.randomUUID())).andExpect(status().isNotFound());
+        jdbc.update("update checkpoints set active=false where id=?", a.id);
+        assertThat(jdbc.queryForObject("select count(*) from route_checkpoints where route_id=?", Integer.class, route)).isEqualTo(3);
+        mvc.perform(getRoute(complex, "/" + route)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.checkpoints[0].checkpointId").value(a.id.toString()));
+    }
+
+    @Test void rejectsInvalidBodiesAndLeavesNoRoute() throws Exception {
+        UUID complex = UUID.randomUUID(); admin(complex); UUID id = point(complex, "Valid").id;
+        String[] invalid = {
+                "{}", "{\"name\":\" \",\"checkpointIds\":[\"" + id + "\"]}",
+                body("x".repeat(121), id), "{\"name\":\"x\",\"description\":\"" + "d".repeat(501) + "\",\"checkpointIds\":[\"" + id + "\"]}",
+                "{\"name\":\"x\"}", "{\"name\":\"x\",\"checkpointIds\":[]}",
+                "{\"name\":\"x\",\"checkpointIds\":[null]}", body("x", id, id),
+                "{\"name\":\"x\",\"checkpointIds\":[\"" + id + "\"],\"extra\":1}",
+                "{\"name\":12,\"checkpointIds\":[\"" + id + "\"]}",
+                "{\"name\":\"x\",\"checkpointIds\":\"bad\"}",
+                "{\"name\":\"x\",\"checkpointIds\":[\"not-uuid\"]}", "{"};
+        for (String invalidBody : invalid) mvc.perform(postRoute(complex, invalidBody)).andExpect(status().isBadRequest());
+        assertThat(routes.findByComplexIdOrderByCreatedAtDescIdDesc(complex)).isEmpty();
+    }
+
+    @Test void rejectsForeignMissingAndInactivePointsAtomically() throws Exception {
+        UUID complex = UUID.randomUUID(), other = UUID.randomUUID(); admin(complex);
+        UUID valid = point(complex, "Valid").id, foreign = point(other, "Foreign").id;
+        mvc.perform(postRoute(complex, body("Missing", valid, UUID.randomUUID()))).andExpect(status().isNotFound());
+        mvc.perform(postRoute(complex, body("Foreign", valid, foreign))).andExpect(status().isNotFound());
+        transactions.executeWithoutResult(status -> {
+            Checkpoint checkpoint = checkpoints.findById(valid).orElseThrow();
+            checkpoint.active = false;
+            checkpoints.flush();
+        });
+        mvc.perform(postRoute(complex, body("Inactive", valid))).andExpect(status().isConflict());
+        assertThat(routes.findByComplexIdOrderByCreatedAtDescIdDesc(complex)).isEmpty();
+        assertThat(jdbc.queryForObject("select count(*) from route_checkpoints where complex_id=?", Integer.class, complex)).isZero();
+    }
+
+    @Test void rejectsDuplicateNormalizedNamesAndEnforcesDatabaseTenantConstraints() throws Exception {
+        UUID complex = UUID.randomUUID(), other = UUID.randomUUID(); admin(complex); admin(other);
+        UUID a = point(complex, "A").id, c = point(complex, "C").id, b = point(other, "B").id;
+        mvc.perform(postRoute(complex, body("North Gate", a))).andExpect(status().isCreated());
+        mvc.perform(postRoute(complex, body("  NORTH   GATE  ", a))).andExpect(status().isConflict());
+        mvc.perform(postRoute(other, body("North Gate", b))).andExpect(status().isCreated());
+        UUID route = routes.findByComplexIdOrderByCreatedAtDescIdDesc(complex).getFirst().id;
+        assertThatThrownBy(() -> jdbc.update("insert into route_checkpoints(route_id, checkpoint_id, complex_id, position) values(?,?,?,?)", route, b, complex, 2))
+                .isInstanceOf(DataAccessException.class);
+        assertThatThrownBy(() -> jdbc.update("insert into route_checkpoints(route_id, checkpoint_id, complex_id, position) values(?,?,?,?)", route, a, other, 2))
+                .isInstanceOf(DataAccessException.class);
+        assertThatThrownBy(() -> jdbc.update("insert into route_checkpoints(route_id, checkpoint_id, complex_id, position) values(?,?,?,?)", route, a, complex, 2))
+                .isInstanceOf(DataAccessException.class);
+        assertThatThrownBy(() -> jdbc.update("insert into route_checkpoints(route_id, checkpoint_id, complex_id, position) values(?,?,?,?)", route, a, complex, 1))
+                .isInstanceOf(DataAccessException.class);
+        assertThatThrownBy(() -> jdbc.update("insert into route_checkpoints(route_id, checkpoint_id, complex_id, position) values(?,?,?,?)", route, c, complex, 1))
+                .isInstanceOf(DataAccessException.class);
+        assertThatThrownBy(() -> jdbc.update("insert into route_checkpoints(route_id, checkpoint_id, complex_id, position) values(?,?,?,?)", UUID.randomUUID(), c, complex, 2))
+                .isInstanceOf(DataAccessException.class);
+        assertThatThrownBy(() -> jdbc.update("insert into route_checkpoints(route_id, checkpoint_id, complex_id, position) values(?,?,?,?)", route, UUID.randomUUID(), complex, 2))
+                .isInstanceOf(DataAccessException.class);
+        assertThatThrownBy(() -> jdbc.update("insert into route_checkpoints(route_id, checkpoint_id, complex_id, position) values(?,?,?,?)", route, a, complex, 0))
+                .isInstanceOf(DataAccessException.class);
+        assertThatThrownBy(() -> jdbc.update("insert into patrol_routes(id,complex_id,name,active,created_at,created_by) values(?,?,?,true,now(),?)", UUID.randomUUID(), complex, "\t\t", ACTOR))
+                .isInstanceOf(DataAccessException.class);
+    }
+
+    @Test void authorizationPrecedesBadBodyAndScopesAllMethods() throws Exception {
+        UUID complex = UUID.randomUUID(); admin(complex);
+        when(authorization.requireAdmin(complex, "Bearer " + TOKEN))
+                .thenThrow(new CheckpointApiException(HttpStatus.FORBIDDEN, "Acceso denegado"));
+        mvc.perform(postRoute(complex, "{")).andExpect(status().isForbidden());
+        mvc.perform(getRoute(complex, "")).andExpect(status().isForbidden());
+        mvc.perform(getRoute(complex, "/" + UUID.randomUUID())).andExpect(status().isForbidden());
+        mvc.perform(post("/api/complexes/" + complex + "/patrol-routes")
+                .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isUnauthorized());
+        when(jwtDecoder.decode("malformed")).thenThrow(new org.springframework.security.oauth2.jwt.BadJwtException("Invalid token"));
+        mvc.perform(get("/api/complexes/" + complex + "/patrol-routes")
+                .header("Authorization", "Bearer malformed"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test void residentGuardMissingMembershipAndAdminOfAnotherComplexCannotReadOrCreate() throws Exception {
+        UUID complex = UUID.randomUUID();
+        for (String role : List.of("resident", "guard", "without-membership", "admin-of-another-complex")) {
+            String token = role + "-token";
+            when(jwtDecoder.decode(token)).thenReturn(org.springframework.security.oauth2.jwt.Jwt.withTokenValue(token)
+                    .header("alg", "none").claim("sub", role).build());
+            when(authorization.requireAdmin(complex, "Bearer " + token))
+                    .thenThrow(new CheckpointApiException(HttpStatus.FORBIDDEN, "Acceso denegado"));
+            mvc.perform(get("/api/complexes/" + complex + "/patrol-routes")
+                    .with(jwt().jwt(j -> j.tokenValue(token))).header("Authorization", "Bearer " + token))
+                    .andExpect(status().isForbidden());
+            mvc.perform(post("/api/complexes/" + complex + "/patrol-routes")
+                    .with(jwt().jwt(j -> j.tokenValue(token))).header("Authorization", "Bearer " + token)
+                    .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                    .andExpect(status().isForbidden());
+        }
+        assertThat(routes.findByComplexIdOrderByCreatedAtDescIdDesc(complex)).isEmpty();
+    }
+
+    @Test void concurrentSameNameHasOneWinner() throws Exception {
+        UUID complex = UUID.randomUUID(), first = point(complex, "A").id, second = point(complex, "B").id;
+        CountDownLatch ready = new CountDownLatch(2), start = new CountDownLatch(1);
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var tasks = java.util.stream.IntStream.range(0, 2).mapToObj(i -> pool.submit(() -> {
+                ready.countDown(); start.await();
+                try { store.create(complex, request(i == 0 ? "North Gate" : " NORTH   GATE ", i == 0 ? first : second), ACTOR); return true; }
+                catch (DataAccessException ex) { return false; }
+            })).toList();
+            assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue(); start.countDown();
+            assertThat(tasks.get(0).get(15, TimeUnit.SECONDS) ^ tasks.get(1).get(15, TimeUnit.SECONDS)).isTrue();
+        }
+        assertThat(routes.findByComplexIdOrderByCreatedAtDescIdDesc(complex)).hasSize(1);
+    }
+
+    @Test void concurrentDeactivationWinsBeforeCreateChecksActive() throws Exception {
+        UUID complex = UUID.randomUUID(), point = point(complex, "A").id;
+        CountDownLatch locked = new CountDownLatch(1), release = new CountDownLatch(1);
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var disable = pool.submit(() -> transactions.executeWithoutResult(status -> {
+                Checkpoint checkpoint = checkpoints.findLockedByIdAndComplexId(point, complex).orElseThrow();
+                checkpoint.active = false; checkpoints.flush(); locked.countDown();
+                try { if (!release.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("Timed out"); }
+                catch (InterruptedException ex) { Thread.currentThread().interrupt(); throw new IllegalStateException(ex); }
+            }));
+            assertThat(locked.await(5, TimeUnit.SECONDS)).isTrue();
+            CountDownLatch attempting = new CountDownLatch(1);
+            var create = pool.submit(() -> {
+                attempting.countDown();
+                try { store.create(complex, request("Route", point), ACTOR); return false; }
+                catch (CheckpointApiException ex) { return ex.status() == HttpStatus.CONFLICT; }
+            });
+            assertThat(attempting.await(5, TimeUnit.SECONDS)).isTrue();
+            awaitCheckpointLock();
+            release.countDown(); disable.get(15, TimeUnit.SECONDS);
+            assertThat(create.get(15, TimeUnit.SECONDS)).isTrue();
+        }
+        assertThat(routes.findByComplexIdOrderByCreatedAtDescIdDesc(complex)).isEmpty();
+    }
+
+    @Test void creationHoldingCheckpointLockCompletesBeforeConcurrentPatch() throws Exception {
+        UUID complex = UUID.randomUUID();
+        UUID point = checkpointStore.create(complex, "A", null, null, "EEFF0011", ACTOR).checkpointId();
+        CountDownLatch created = new CountDownLatch(1), release = new CountDownLatch(1);
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var create = pool.submit(() -> transactions.executeWithoutResult(status -> {
+                store.create(complex, request("Route", point), ACTOR);
+                created.countDown();
+                try { if (!release.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("Timed out"); }
+                catch (InterruptedException ex) { Thread.currentThread().interrupt(); throw new IllegalStateException(ex); }
+            }));
+            assertThat(created.await(5, TimeUnit.SECONDS)).isTrue();
+            var disable = pool.submit(() -> checkpointStore.patch(complex, point, false, null,
+                    false, null, false, null, true, false));
+            awaitCheckpointLock();
+            release.countDown(); create.get(15, TimeUnit.SECONDS); disable.get(15, TimeUnit.SECONDS);
+        }
+        assertThat(checkpoints.findById(point).orElseThrow().active).isFalse();
+        UUID route = routes.findByComplexIdOrderByCreatedAtDescIdDesc(complex).getFirst().id;
+        assertThat(jdbc.queryForObject("select count(*) from route_checkpoints where route_id=? and checkpoint_id=?", Integer.class, route, point))
+                .isEqualTo(1);
+    }
+
+    private void awaitCheckpointLock() throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (System.nanoTime() < deadline) {
+            Integer waiting = jdbc.queryForObject("select count(*) from pg_stat_activity where wait_event_type='Lock' and query like '%checkpoints%'", Integer.class);
+            if (waiting != null && waiting > 0) return;
+            Thread.sleep(20);
+        }
+        throw new AssertionError("No transaction waited for the checkpoint lock");
+    }
+}
