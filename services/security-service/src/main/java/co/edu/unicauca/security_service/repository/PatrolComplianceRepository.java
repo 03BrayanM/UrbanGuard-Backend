@@ -6,7 +6,6 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -15,12 +14,12 @@ import org.springframework.stereotype.Repository;
 
 @Repository
 public class PatrolComplianceRepository {
-    private static final String SUMMARY_SQL = """
+    private static final String RANGE_SQL = """
             WITH selected AS (
                 SELECT o.*, e.id AS execution_id, e.guard_id, e.started_at, e.completed_at
                 FROM patrol_occurrences o
                 LEFT JOIN patrol_executions e ON e.occurrence_id = o.id AND e.complex_id = o.complex_id
-                WHERE o.complex_id = ? %s
+                WHERE o.complex_id = ? AND o.scheduled_at >= ? AND o.scheduled_at < ?
             ), expected AS (
                 SELECT p.occurrence_id, count(*) AS total
                 FROM occurrence_checkpoints p
@@ -37,7 +36,54 @@ public class PatrolComplianceRepository {
             FROM selected s
             LEFT JOIN expected ON expected.occurrence_id = s.id
             LEFT JOIN completed ON completed.occurrence_id = s.id
-            %s
+            ORDER BY s.scheduled_at DESC, s.id ASC
+            """;
+    private static final String RANGE_BY_ROUTE_SQL = """
+            WITH selected AS (
+                SELECT o.*, e.id AS execution_id, e.guard_id, e.started_at, e.completed_at
+                FROM patrol_occurrences o
+                LEFT JOIN patrol_executions e ON e.occurrence_id = o.id AND e.complex_id = o.complex_id
+                WHERE o.complex_id = ? AND o.scheduled_at >= ? AND o.scheduled_at < ? AND o.route_id = ?
+            ), expected AS (
+                SELECT p.occurrence_id, count(*) AS total
+                FROM occurrence_checkpoints p
+                JOIN selected x ON x.id = p.occurrence_id AND x.complex_id = p.complex_id
+                GROUP BY p.occurrence_id
+            ), completed AS (
+                SELECT sc.occurrence_id, count(*) AS total
+                FROM checkpoint_scans sc
+                JOIN selected x ON x.execution_id = sc.execution_id AND x.id = sc.occurrence_id
+                GROUP BY sc.occurrence_id
+            )
+            SELECT s.*, coalesce(expected.total, 0) AS points_expected,
+                   coalesce(completed.total, 0) AS points_completed
+            FROM selected s
+            LEFT JOIN expected ON expected.occurrence_id = s.id
+            LEFT JOIN completed ON completed.occurrence_id = s.id
+            ORDER BY s.scheduled_at DESC, s.id ASC
+            """;
+    private static final String DETAIL_SQL = """
+            WITH selected AS (
+                SELECT o.*, e.id AS execution_id, e.guard_id, e.started_at, e.completed_at
+                FROM patrol_occurrences o
+                LEFT JOIN patrol_executions e ON e.occurrence_id = o.id AND e.complex_id = o.complex_id
+                WHERE o.complex_id = ? AND o.id = ?
+            ), expected AS (
+                SELECT p.occurrence_id, count(*) AS total
+                FROM occurrence_checkpoints p
+                JOIN selected x ON x.id = p.occurrence_id AND x.complex_id = p.complex_id
+                GROUP BY p.occurrence_id
+            ), completed AS (
+                SELECT sc.occurrence_id, count(*) AS total
+                FROM checkpoint_scans sc
+                JOIN selected x ON x.execution_id = sc.execution_id AND x.id = sc.occurrence_id
+                GROUP BY sc.occurrence_id
+            )
+            SELECT s.*, coalesce(expected.total, 0) AS points_expected,
+                   coalesce(completed.total, 0) AS points_completed
+            FROM selected s
+            LEFT JOIN expected ON expected.occurrence_id = s.id
+            LEFT JOIN completed ON completed.occurrence_id = s.id
             """;
 
     private final JdbcTemplate jdbc;
@@ -52,19 +98,15 @@ public class PatrolComplianceRepository {
     public record CheckpointFacts(UUID checkpointId, int position, String name, Instant scannedAt) {}
 
     public List<SummaryFacts> range(UUID complexId, Instant from, Instant to, UUID routeId) {
-        String where = "AND o.scheduled_at >= ? AND o.scheduled_at < ?";
-        List<Object> args = new ArrayList<>(List.of(complexId, Timestamp.from(from), Timestamp.from(to)));
-        if (routeId != null) {
-            where += " AND o.route_id = ?";
-            args.add(routeId);
-        }
-        String sql = SUMMARY_SQL.formatted(where, "ORDER BY s.scheduled_at DESC, s.id ASC");
-        return jdbc.query(sql, PatrolComplianceRepository::summary, args.toArray());
+        if (routeId != null)
+            return jdbc.query(RANGE_BY_ROUTE_SQL, PatrolComplianceRepository::summary,
+                    complexId, Timestamp.from(from), Timestamp.from(to), routeId);
+        return jdbc.query(RANGE_SQL, PatrolComplianceRepository::summary,
+                complexId, Timestamp.from(from), Timestamp.from(to));
     }
 
     public Optional<SummaryFacts> detail(UUID complexId, UUID occurrenceId) {
-        String sql = SUMMARY_SQL.formatted("AND o.id = ?", "");
-        return jdbc.query(sql, PatrolComplianceRepository::summary, complexId, occurrenceId)
+        return jdbc.query(DETAIL_SQL, PatrolComplianceRepository::summary, complexId, occurrenceId)
                 .stream().findFirst();
     }
 

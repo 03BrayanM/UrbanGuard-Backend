@@ -51,7 +51,7 @@ public class PatrolOccurrenceStore {
     @Transactional
     public List<PatrolOccurrenceView> create(UUID complexId, UUID actor, CreatePatrolBatchRequest request) {
         LocalDate week = request.getWeekStartDate();
-        if (week.getDayOfWeek() != DayOfWeek.MONDAY) throw bad();
+        if (!DayOfWeek.MONDAY.equals(week.getDayOfWeek())) throw bad();
         db.lockCalendar(complexId);
         Instant now = clock.instant();
         List<PatrolOccurrence> existing = db.allForUpdate(complexId);

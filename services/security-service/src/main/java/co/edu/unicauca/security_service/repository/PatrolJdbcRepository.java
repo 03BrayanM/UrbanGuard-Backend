@@ -16,6 +16,14 @@ import org.springframework.stereotype.Repository;
 
 @Repository
 public class PatrolJdbcRepository {
+    private static final String FIND_OCCURRENCE =
+            "SELECT * FROM patrol_occurrences WHERE complex_id=? AND id=?";
+    private static final String FIND_OCCURRENCE_FOR_UPDATE =
+            "SELECT * FROM patrol_occurrences WHERE complex_id=? AND id=? FOR UPDATE";
+    private static final String FIND_EXECUTION =
+            "SELECT * FROM patrol_executions WHERE complex_id=? AND id=?";
+    private static final String FIND_EXECUTION_FOR_UPDATE =
+            "SELECT * FROM patrol_executions WHERE complex_id=? AND id=? FOR UPDATE";
     private final JdbcTemplate db;
     public PatrolJdbcRepository(JdbcTemplate db) { this.db = db; }
 
@@ -51,8 +59,7 @@ public class PatrolJdbcRepository {
                 PatrolJdbcRepository::occurrence, complexId, Timestamp.from(from), Timestamp.from(to));
     }
     public Optional<PatrolOccurrence> occurrence(UUID complexId, UUID id, boolean lock) {
-        List<PatrolOccurrence> rows = db.query(
-                "SELECT * FROM patrol_occurrences WHERE complex_id=? AND id=?" + (lock ? " FOR UPDATE" : ""),
+        List<PatrolOccurrence> rows = db.query(lock ? FIND_OCCURRENCE_FOR_UPDATE : FIND_OCCURRENCE,
                 PatrolJdbcRepository::occurrence, complexId, id);
         return rows.stream().findFirst();
     }
@@ -85,7 +92,7 @@ public class PatrolJdbcRepository {
                 PatrolJdbcRepository::execution, occurrenceId).stream().findFirst();
     }
     public Optional<PatrolExecution> execution(UUID complexId, UUID executionId, boolean lock) {
-        return db.query("SELECT * FROM patrol_executions WHERE complex_id=? AND id=?" + (lock ? " FOR UPDATE" : ""),
+        return db.query(lock ? FIND_EXECUTION_FOR_UPDATE : FIND_EXECUTION,
                 PatrolJdbcRepository::execution, complexId, executionId).stream().findFirst();
     }
     public void insertExecution(PatrolExecution value) {
