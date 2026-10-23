@@ -56,7 +56,6 @@ public class PatrolReportService {
         PatrolImageValidator.Validated validated = images.validate(image);
         String hash = fingerprint(request, validated.sha256());
         Reserved reserved = transaction.execute(status -> reserve(complexId, guardId, request, key, hash));
-        if (reserved == null) throw new IllegalStateException("Reserva vacía");
         if (reserved.replay() != null) return reserved.replay();
         var reservation = reserved.value();
         MediaStorage.Asset asset = null;

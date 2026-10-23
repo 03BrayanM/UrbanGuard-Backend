@@ -16,8 +16,10 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.assertj.core.api.Assertions.assertThat;
 
 class PatrolReportJobsTest {
     private static final Instant NOW = Instant.parse("2026-10-23T16:00:00Z");
@@ -74,5 +76,36 @@ class PatrolReportJobsTest {
         verify(media).delete("patrol-reports/orphan");
         verify(repository).resetAfterCleanup(eq(id), any(), eq(NOW));
         verify(repository).deleteExpired(NOW);
+    }
+
+    @Test void interruptedPublishReleasesClaimAndStopsCurrentBatch() {
+        var repository = mock(PatrolReportRepository.class);
+        var rabbit = mock(RabbitTemplate.class);
+        var publisher = new PatrolReportOutboxPublisher(repository, rabbit,
+                Clock.fixed(NOW, java.time.ZoneOffset.UTC), "urbanguard.events");
+        UUID first = UUID.randomUUID();
+        UUID second = UUID.randomUUID();
+        when(repository.claimOutbox(any(), eq(NOW), eq(NOW.plusSeconds(60))))
+                .thenAnswer(call -> List.of(
+                        new PatrolReportRepository.Outbox(first, "security.patrol-report.created", "{}",
+                                call.getArgument(0)),
+                        new PatrolReportRepository.Outbox(second, "security.patrol-report.created", "{}",
+                                call.getArgument(0))));
+        doAnswer(call -> {
+            Thread.currentThread().interrupt();
+            return null;
+        }).when(rabbit).convertAndSend(eq("urbanguard.events"),
+                eq("security.patrol-report.created"), eq("{}"), any(CorrelationData.class));
+
+        try {
+            publisher.publishPending();
+            assertThat(Thread.currentThread().isInterrupted()).isTrue();
+            verify(repository).releaseClaim(eq(first), any());
+            verify(repository, never()).markPublished(any(), any(), any());
+            verify(rabbit, times(1)).convertAndSend(eq("urbanguard.events"),
+                    eq("security.patrol-report.created"), eq("{}"), any(CorrelationData.class));
+        } finally {
+            Thread.interrupted();
+        }
     }
 }

@@ -12,6 +12,7 @@ import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
@@ -107,6 +108,8 @@ public class PatrolReportRepository {
     }
 
     public List<Reservation> claimStale(UUID token, Instant now, Instant until) {
+        Objects.requireNonNull(now, "now");
+        Objects.requireNonNull(until, "until");
         return db.query("""
                 WITH stale AS (
                     SELECT id FROM patrol_report_requests

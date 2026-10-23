@@ -7,9 +7,11 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.Iterator;
 import java.util.Locale;
+import java.util.Objects;
 import javax.imageio.ImageIO;
 import javax.imageio.ImageReader;
 import javax.imageio.ImageReadParam;
@@ -23,7 +25,35 @@ public class PatrolImageValidator {
     public static final int MAX_BYTES = 10 * 1024 * 1024;
     private static final long MAX_PIXELS = 64_000_000L;
 
-    public record Validated(byte[] bytes, String sha256, String format, int width, int height) { }
+    public record Validated(byte[] bytes, String sha256, String format, int width, int height) {
+        public Validated {
+            bytes = Objects.requireNonNull(bytes, "bytes").clone();
+        }
+
+        @Override public byte[] bytes() { return bytes.clone(); }
+
+        @Override public boolean equals(Object other) {
+            if (this == other) return true;
+            if (!(other instanceof Validated that)) return false;
+            return width == that.width && height == that.height
+                    && Arrays.equals(bytes, that.bytes)
+                    && Objects.equals(sha256, that.sha256)
+                    && Objects.equals(format, that.format);
+        }
+
+        @Override public int hashCode() {
+            int result = Arrays.hashCode(bytes);
+            result = 31 * result + Objects.hashCode(sha256);
+            result = 31 * result + Objects.hashCode(format);
+            result = 31 * result + width;
+            return 31 * result + height;
+        }
+
+        @Override public String toString() {
+            return "Validated[bytesLength=" + bytes.length + ", sha256=" + sha256
+                    + ", format=" + format + ", width=" + width + ", height=" + height + "]";
+        }
+    }
 
     public Validated validate(MultipartFile file) {
         if (file == null || file.isEmpty())

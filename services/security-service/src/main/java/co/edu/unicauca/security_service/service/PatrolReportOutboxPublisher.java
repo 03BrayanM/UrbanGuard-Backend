@@ -4,7 +4,9 @@ import co.edu.unicauca.security_service.repository.PatrolReportRepository;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.UUID;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.amqp.rabbit.connection.CorrelationData;
@@ -48,7 +50,14 @@ public class PatrolReportOutboxPublisher {
                 if (!confirm.isAck() || correlation.getReturned() != null)
                     throw new IllegalStateException("RabbitMQ no confirmó la ruta");
                 repository.markPublished(event.eventId(), claim, clock.instant());
-            } catch (Exception ex) {
+            } catch (InterruptedException ex) {
+                try {
+                    repository.releaseClaim(event.eventId(), claim);
+                } finally {
+                    Thread.currentThread().interrupt();
+                }
+                return;
+            } catch (TimeoutException | ExecutionException | RuntimeException ex) {
                 repository.releaseClaim(event.eventId(), claim);
                 log.warn("Publicación de reporte pendiente eventId={}", event.eventId());
             }
