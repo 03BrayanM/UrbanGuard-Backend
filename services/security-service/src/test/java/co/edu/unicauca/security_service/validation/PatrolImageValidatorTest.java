@@ -71,7 +71,8 @@ class PatrolImageValidatorTest {
         var differentMetadata = new PatrolImageValidator.Validated(new byte[]{11, 22, 33},
                 "digest", "jpg", 2, 3);
 
-        assertThat(first).isEqualTo(first).isEqualTo(same).isEqualTo(third).hasSameHashCodeAs(same);
+        assertThat(first.equals(first)).isTrue();
+        assertThat(first).isEqualTo(same).isEqualTo(third).hasSameHashCodeAs(same);
         assertThat(same).isEqualTo(first).isEqualTo(third);
         assertThat(first).isEqualTo(same);
         assertThat(first).isNotEqualTo(different).isNotEqualTo(differentDimensions)
