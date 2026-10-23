@@ -27,6 +27,14 @@ spring:
     port: ${RABBITMQ_PORT:5672}
     username: ${RABBITMQ_USERNAME}
     password: ${RABBITMQ_PASSWORD}
+    publisher-confirm-type: correlated
+    publisher-returns: true
+    template:
+      mandatory: true
+  servlet:
+    multipart:
+      max-file-size: 11MB
+      max-request-size: 12MB
 
 management:
   endpoints:
@@ -41,6 +49,12 @@ server:
   port: ${SERVER_PORT:8083}
 
 app:
+  rabbit:
+    exchange: ${RABBITMQ_EVENTS_EXCHANGE:urbanguard.events}
+  cloudinary:
+    cloud-name: ${CLOUDINARY_CLOUD_NAME:}
+    api-key: ${CLOUDINARY_API_KEY:}
+    api-secret: ${CLOUDINARY_API_SECRET:}
   community:
     url: ${COMMUNITY_SERVICE_BASE_URL:http://localhost:8082}
     internal-key: ${INTERNAL_SHARED_SECRET:}

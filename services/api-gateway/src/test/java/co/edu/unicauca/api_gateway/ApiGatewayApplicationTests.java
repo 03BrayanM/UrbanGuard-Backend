@@ -253,6 +253,40 @@ class ApiGatewayApplicationTests {
     }
 
     @Test
+    void patrolReportRoutesRequireJwtAndPreserveBearerWhileRemovingClientKey() {
+        String bearer = "Bearer " + token(ISSUER, AUDIENCE, SIGNING_KEY, Instant.now().plusSeconds(300));
+        String collection = "/api/complexes/" + COMPLEX_ID + "/patrol-reports";
+        String detail = collection + "/" + INVITATION_ID;
+        String[] paths = {collection, collection + "/mine?from=2026-10-23&to=2026-10-23",
+                collection + "?from=2026-10-23&to=2026-10-23", detail,
+                detail + "/image-access"};
+        for (int i = 0; i < paths.length; i++) {
+            String method = i == 0 ? "POST" : "GET";
+            int before = securityCalls.get();
+            var request = webTestClient.method(org.springframework.http.HttpMethod.valueOf(method))
+                    .uri(paths[i]).header("Authorization", bearer)
+                    .header("X-Internal-Key", "untrusted-client-key");
+            if (i == 0) request.header("Idempotency-Key", "report-1").bodyValue("image-payload")
+                    .exchange().expectStatus().isOk();
+            else request.exchange().expectStatus().isOk();
+            assertThat(securityCalls.get()).isEqualTo(before + 1);
+            assertThat(lastSecurityForwarded.get()).isEqualTo(new ForwardedRequest(method,
+                    paths[i].split("\\?")[0], bearer));
+            assertThat(lastSecurityInternalKey.get()).isNull();
+            if (i == 0) assertThat(lastSecurityIdempotencyKey.get()).isEqualTo("report-1");
+        }
+        int before = securityCalls.get();
+        webTestClient.post().uri(collection).bodyValue("image-payload").exchange().expectStatus().isUnauthorized();
+        webTestClient.put().uri(collection).header("Authorization", bearer)
+                .exchange().expectStatus().isNotFound();
+        assertThat(securityCalls.get()).isEqualTo(before);
+        failSecurity.set(true);
+        webTestClient.post().uri(collection).header("Authorization", bearer)
+                .bodyValue("image-payload").exchange().expectStatus().is5xxServerError();
+        assertThat(securityCalls.get()).isEqualTo(before + 1);
+    }
+
+    @Test
     void checkpointRoutesPreserveMethodPathQueryBodyBearerAndStatusesWithoutPostRetry() {
         String bearer = "Bearer " + token(ISSUER, AUDIENCE, SIGNING_KEY, Instant.now().plusSeconds(300));
         String collection = "/api/complexes/" + COMPLEX_ID + "/checkpoints";
