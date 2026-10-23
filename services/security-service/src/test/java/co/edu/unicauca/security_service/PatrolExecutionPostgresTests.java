@@ -195,6 +195,8 @@ class PatrolExecutionPostgresTests {
         assertThat(jdbc.queryForObject("select count(*) from patrol_occurrences where complex_id=?",
                 Integer.class, complex)).isEqualTo(3);
         for (String bad : List.of("{}", batch(entry(a.route(), "2026-10-19T16:00:00Z")),
+                "{\"weekStartDate\":\"2026-10-20\",\"occurrences\":["
+                        + entry(a.route(), "2026-10-20T16:00:00-05:00") + "]}",
                 "{\"weekStartDate\":\"2026-10-19\",\"occurrences\":[],\"extra\":1}")) {
             mvc.perform(secured(post(root(complex) + "/patrol-occurrences/batches"))
                     .contentType(MediaType.APPLICATION_JSON).content(bad)).andExpect(status().isBadRequest());

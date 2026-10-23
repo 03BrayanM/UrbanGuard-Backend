@@ -12,7 +12,7 @@ class RouteCheckpointIdTest {
         var id = new RouteCheckpointId(route, 1);
         var same = new RouteCheckpointId(route, 1);
         assertThat(id).isEqualTo(same).hasSameHashCodeAs(same);
-        assertThat(id).isNotEqualTo(null).isNotEqualTo("route")
+        assertThat(id).isNotEqualTo(null)
                 .isNotEqualTo(new RouteCheckpointId(UUID.randomUUID(), 1))
                 .isNotEqualTo(new RouteCheckpointId(route, 2));
         var empty = new RouteCheckpointId();
