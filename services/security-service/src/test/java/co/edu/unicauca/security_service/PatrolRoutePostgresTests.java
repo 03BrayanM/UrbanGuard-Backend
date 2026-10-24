@@ -2,10 +2,12 @@ package co.edu.unicauca.security_service;
 
 import co.edu.unicauca.security_service.client.CommunityAuthorizationClient;
 import co.edu.unicauca.security_service.dto.request.CreatePatrolRouteRequest;
+import co.edu.unicauca.security_service.dto.request.RouteScheduleRequest;
 import co.edu.unicauca.security_service.entity.Checkpoint;
 import co.edu.unicauca.security_service.exception.CheckpointApiException;
 import co.edu.unicauca.security_service.repository.CheckpointRepository;
 import co.edu.unicauca.security_service.repository.PatrolRouteRepository;
+import co.edu.unicauca.security_service.repository.PatrolRouteScheduleRepository;
 import co.edu.unicauca.security_service.service.CheckpointStore;
 import co.edu.unicauca.security_service.service.PatrolRouteStore;
 import java.time.Instant;
@@ -72,6 +74,7 @@ class PatrolRoutePostgresTests {
     @Autowired PatrolRouteRepository routes;
     @Autowired PatrolRouteStore store;
     @Autowired CheckpointStore checkpointStore;
+    @Autowired PatrolRouteScheduleRepository scheduleRepo;
     @Autowired JdbcTemplate jdbc;
     @Autowired TransactionTemplate transactions;
 
@@ -333,6 +336,92 @@ class PatrolRoutePostgresTests {
                 .andExpect(status().isNoContent());
 
         assertThat(routes.findById(routeId)).isEmpty();
+    }
+
+    @Test void createsRouteWithSchedulesAndListsThem() throws Exception {
+        UUID complex = UUID.randomUUID(); admin(complex);
+        var p1 = point(complex, "Sched-A"); var p2 = point(complex, "Sched-B");
+        String bodyWithSchedules = "{\"name\":\"Scheduled Route\",\"checkpointIds\":[\"" + p1.id + "\",\"" + p2.id + "\"],"
+                + "\"schedules\":[{\"time\":\"08:00\",\"days\":[1,2,3]},{\"time\":\"20:00\",\"days\":[5,6]}]}";
+        mvc.perform(postRoute(complex, bodyWithSchedules))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.schedules.length()").value(2))
+                .andExpect(jsonPath("$.schedules[0].time").value("08:00"))
+                .andExpect(jsonPath("$.schedules[0].days.length()").value(3))
+                .andExpect(jsonPath("$.schedules[1].time").value("20:00"))
+                .andExpect(jsonPath("$.schedules[1].days.length()").value(2));
+        UUID routeId = routes.findByComplexIdOrderByCreatedAtDescIdDesc(complex).getFirst().id;
+        assertThat(scheduleRepo.findByRouteId(routeId)).hasSize(2);
+        mvc.perform(getRoute(complex, "/" + routeId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.schedules.length()").value(2));
+        mvc.perform(getRoute(complex, ""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].schedules.length()").value(2));
+    }
+
+    @Test void updateRouteReplacesSchedules() throws Exception {
+        UUID complex = UUID.randomUUID(); admin(complex);
+        var p1 = point(complex, "Upd-A"); var p2 = point(complex, "Upd-B");
+        String createBody = "{\"name\":\"Route To Update\",\"checkpointIds\":[\"" + p1.id + "\"],"
+                + "\"schedules\":[{\"time\":\"07:00\",\"days\":[1,2]}]}";
+        mvc.perform(postRoute(complex, createBody)).andExpect(status().isCreated());
+        UUID routeId = routes.findByComplexIdOrderByCreatedAtDescIdDesc(complex).getFirst().id;
+        assertThat(scheduleRepo.findByRouteId(routeId)).hasSize(1);
+
+        // Update: replace schedule with 3 new ones
+        String updateBody = "{\"name\":\"Route Updated\",\"checkpointIds\":[\"" + p1.id + "\",\"" + p2.id + "\"],"
+                + "\"schedules\":[{\"time\":\"09:00\",\"days\":[3]},{\"time\":\"14:00\",\"days\":[4,5]},{\"time\":\"22:30\",\"days\":[6,7]}]}";
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                .put("/api/complexes/" + complex + "/patrol-routes/" + routeId)
+                .with(jwt().jwt(j -> j.tokenValue(TOKEN)))
+                .header("Authorization", "Bearer " + TOKEN)
+                .contentType(MediaType.APPLICATION_JSON).content(updateBody))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.schedules.length()").value(3));
+        assertThat(scheduleRepo.findByRouteId(routeId)).hasSize(3);
+
+        // Update again with no schedules: old ones must be removed
+        String noScheduleBody = "{\"name\":\"Route No Schedule\",\"checkpointIds\":[\"" + p1.id + "\"]}";
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                .put("/api/complexes/" + complex + "/patrol-routes/" + routeId)
+                .with(jwt().jwt(j -> j.tokenValue(TOKEN)))
+                .header("Authorization", "Bearer " + TOKEN)
+                .contentType(MediaType.APPLICATION_JSON).content(noScheduleBody))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.schedules.length()").value(0));
+        assertThat(scheduleRepo.findByRouteId(routeId)).isEmpty();
+    }
+
+    @Test void deleteRouteAlsoCleansUpSchedules() throws Exception {
+        UUID complex = UUID.randomUUID(); admin(complex);
+        var p1 = point(complex, "Del-A");
+        String bodyWithSchedules = "{\"name\":\"Route To Delete\",\"checkpointIds\":[\"" + p1.id + "\"],"
+                + "\"schedules\":[{\"time\":\"06:00\",\"days\":[1]},{\"time\":\"18:00\",\"days\":[2,3]}]}";
+        mvc.perform(postRoute(complex, bodyWithSchedules)).andExpect(status().isCreated());
+        UUID routeId = routes.findByComplexIdOrderByCreatedAtDescIdDesc(complex).getFirst().id;
+        assertThat(scheduleRepo.findByRouteId(routeId)).hasSize(2);
+
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                .delete("/api/complexes/" + complex + "/patrol-routes/" + routeId)
+                .with(jwt().jwt(j -> j.tokenValue(TOKEN)))
+                .header("Authorization", "Bearer " + TOKEN))
+                .andExpect(status().isNoContent());
+
+        assertThat(routes.findById(routeId)).isEmpty();
+        assertThat(scheduleRepo.findByRouteId(routeId)).isEmpty();
+    }
+
+    @Test void createRouteWithEmptyScheduleListReturnsNoSchedules() throws Exception {
+        UUID complex = UUID.randomUUID(); admin(complex);
+        var p1 = point(complex, "Empty-Sched");
+        String bodyEmptySchedules = "{\"name\":\"Route Empty Sched\",\"checkpointIds\":[\"" + p1.id + "\"],"
+                + "\"schedules\":[]}";
+        mvc.perform(postRoute(complex, bodyEmptySchedules))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.schedules.length()").value(0));
+        UUID routeId = routes.findByComplexIdOrderByCreatedAtDescIdDesc(complex).getFirst().id;
+        assertThat(scheduleRepo.findByRouteId(routeId)).isEmpty();
     }
 
     private void awaitCheckpointLock() throws InterruptedException {

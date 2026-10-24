@@ -4,12 +4,14 @@ import co.edu.unicauca.security_service.dto.request.CreatePatrolRouteRequest;
 import co.edu.unicauca.security_service.dto.request.UpdatePatrolRouteRequest;
 import co.edu.unicauca.security_service.dto.response.PatrolRouteView;
 import co.edu.unicauca.security_service.dto.response.RouteCheckpointView;
+import co.edu.unicauca.security_service.dto.response.RouteScheduleView;
 import co.edu.unicauca.security_service.entity.Checkpoint;
 import co.edu.unicauca.security_service.entity.PatrolRoute;
 import co.edu.unicauca.security_service.entity.RouteCheckpoint;
 import co.edu.unicauca.security_service.exception.CheckpointApiException;
 import co.edu.unicauca.security_service.repository.CheckpointRepository;
 import co.edu.unicauca.security_service.repository.PatrolRouteRepository;
+import co.edu.unicauca.security_service.repository.PatrolRouteScheduleRepository;
 import co.edu.unicauca.security_service.repository.RouteCheckpointRepository;
 import java.time.Clock;
 import java.util.ArrayList;
@@ -28,13 +30,15 @@ public class PatrolRouteStore {
     private final PatrolRouteRepository routes;
     private final RouteCheckpointRepository links;
     private final CheckpointRepository checkpoints;
+    private final PatrolRouteScheduleRepository scheduleRepository;
     private final Clock clock;
 
     public PatrolRouteStore(PatrolRouteRepository routes, RouteCheckpointRepository links,
-            CheckpointRepository checkpoints, Clock clock) {
+            CheckpointRepository checkpoints, PatrolRouteScheduleRepository scheduleRepository, Clock clock) {
         this.routes = routes;
         this.links = links;
         this.checkpoints = checkpoints;
+        this.scheduleRepository = scheduleRepository;
         this.clock = clock;
     }
 
@@ -44,19 +48,20 @@ public class PatrolRouteStore {
         String name = normalizeName(request.getName());
         PatrolRoute route = routes.saveAndFlush(new PatrolRoute(complexId, name, request.getDescription(), actor, clock.instant()));
         List<RouteCheckpointView> views = replaceRouteCheckpoints(complexId, route.id, request.getCheckpointIds(), locked);
-        return view(route, views);
+        List<RouteScheduleView> scheduleViews = replaceRouteSchedules(complexId, route.id, request.getSchedules());
+        return view(route, views, scheduleViews);
     }
 
     @Transactional(readOnly = true)
     public List<PatrolRouteView> list(UUID complexId) {
         return routes.findByComplexIdOrderByCreatedAtDescIdDesc(complexId).stream()
-                .map(route -> view(route, linkedCheckpoints(route))).toList();
+                .map(route -> view(route, linkedCheckpoints(route), linkedSchedules(route.id))).toList();
     }
 
     @Transactional(readOnly = true)
     public PatrolRouteView detail(UUID complexId, UUID routeId) {
         PatrolRoute route = routes.findByIdAndComplexId(routeId, complexId).orElseThrow(PatrolRouteStore::routeNotFound);
-        return view(route, linkedCheckpoints(route));
+        return view(route, linkedCheckpoints(route), linkedSchedules(route.id));
     }
 
     @Transactional
@@ -73,11 +78,41 @@ public class PatrolRouteStore {
 
         links.deleteAll(links.findByRouteIdOrderByPositionAsc(route.id));
         List<RouteCheckpointView> views = replaceRouteCheckpoints(complexId, route.id, request.getCheckpointIds(), locked);
-        return view(route, views);
+        List<RouteScheduleView> scheduleViews = replaceRouteSchedules(complexId, route.id, request.getSchedules());
+        return view(route, views, scheduleViews);
     }
 
     private static String normalizeName(String raw) {
         return raw.strip().replaceAll("[\\p{javaWhitespace}]+", " ");
+    }
+
+    private List<RouteScheduleView> replaceRouteSchedules(UUID complexId, UUID routeId,
+            List<co.edu.unicauca.security_service.dto.request.RouteScheduleRequest> schedules) {
+        scheduleRepository.deleteByRouteId(routeId);
+        if (schedules == null || schedules.isEmpty()) return List.of();
+        List<co.edu.unicauca.security_service.entity.PatrolRouteSchedule> entities = new ArrayList<>();
+        List<RouteScheduleView> views = new ArrayList<>();
+        for (var req : schedules) {
+            if (req.time() != null && req.days() != null) {
+                java.time.LocalTime time = java.time.LocalTime.parse(req.time());
+                String daysStr = String.join(",", req.days().stream().map(String::valueOf).toList());
+                entities.add(new co.edu.unicauca.security_service.entity.PatrolRouteSchedule(routeId, complexId, time, daysStr));
+                views.add(new RouteScheduleView(req.time(), req.days()));
+            }
+        }
+        scheduleRepository.saveAllAndFlush(entities);
+        return views;
+    }
+
+    private List<RouteScheduleView> linkedSchedules(UUID routeId) {
+        return scheduleRepository.findByRouteId(routeId).stream().map(s -> {
+            List<Integer> days = java.util.Arrays.stream(s.daysOfWeek.split(","))
+                    .filter(str -> !str.isBlank())
+                    .map(Integer::parseInt)
+                    .toList();
+            String timeStr = s.scheduleTime.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"));
+            return new RouteScheduleView(timeStr, days);
+        }).toList();
     }
 
     private Map<UUID, Checkpoint> validateAndLockCheckpoints(UUID complexId, List<UUID> ids) {
@@ -111,7 +146,7 @@ public class PatrolRouteStore {
                 .orElseThrow(PatrolRouteStore::routeNotFound);
         route.active = active;
         routes.saveAndFlush(route);
-        return view(route, linkedCheckpoints(route));
+        return view(route, linkedCheckpoints(route), linkedSchedules(route.id));
     }
 
     @Transactional
@@ -123,6 +158,7 @@ public class PatrolRouteStore {
     public void delete(UUID complexId, UUID routeId) {
         PatrolRoute route = routes.findByIdAndComplexId(routeId, complexId)
                 .orElseThrow(PatrolRouteStore::routeNotFound);
+        scheduleRepository.deleteByRouteId(route.id);
         links.deleteAll(links.findByRouteIdOrderByPositionAsc(route.id));
         routes.delete(route);
     }
@@ -135,9 +171,10 @@ public class PatrolRouteStore {
         }).toList();
     }
 
-    private static PatrolRouteView view(PatrolRoute route, List<RouteCheckpointView> checkpoints) {
+    private static PatrolRouteView view(PatrolRoute route, List<RouteCheckpointView> checkpoints,
+            List<RouteScheduleView> schedules) {
         return new PatrolRouteView(route.id, route.complexId, route.name, route.description,
-                route.active, checkpoints, route.createdAt, route.createdBy);
+                route.active, checkpoints, schedules, route.createdAt, route.createdBy);
     }
 
     private static CheckpointApiException badRequest() {
