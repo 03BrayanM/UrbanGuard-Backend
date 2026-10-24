@@ -40,27 +40,10 @@ public class PatrolRouteStore {
 
     @Transactional
     public PatrolRouteView create(UUID complexId, CreatePatrolRouteRequest request, UUID actor) {
-        List<UUID> ids = request.getCheckpointIds();
-        if (new HashSet<>(ids).size() != ids.size()) throw badRequest();
-
-        Map<UUID, Checkpoint> locked = new HashMap<>();
-        for (UUID id : ids.stream().sorted(Comparator.naturalOrder()).toList()) {
-            Checkpoint checkpoint = checkpoints.findLockedByIdAndComplexId(id, complexId)
-                    .orElseThrow(PatrolRouteStore::checkpointNotFound);
-            if (!checkpoint.active) throw new CheckpointApiException(HttpStatus.CONFLICT, "Checkpoint inactivo");
-            locked.put(id, checkpoint);
-        }
-
-        String name = request.getName().strip().replaceAll("[\\p{javaWhitespace}]+", " ");
+        Map<UUID, Checkpoint> locked = validateAndLockCheckpoints(complexId, request.getCheckpointIds());
+        String name = normalizeName(request.getName());
         PatrolRoute route = routes.saveAndFlush(new PatrolRoute(complexId, name, request.getDescription(), actor, clock.instant()));
-        List<RouteCheckpoint> persisted = new ArrayList<>();
-        List<RouteCheckpointView> views = new ArrayList<>();
-        for (int i = 0; i < ids.size(); i++) {
-            UUID id = ids.get(i);
-            persisted.add(new RouteCheckpoint(route.id, id, complexId, i + 1));
-            views.add(new RouteCheckpointView(id, i + 1, locked.get(id).name));
-        }
-        links.saveAllAndFlush(persisted);
+        List<RouteCheckpointView> views = replaceRouteCheckpoints(complexId, route.id, request.getCheckpointIds(), locked);
         return view(route, views);
     }
 
@@ -80,10 +63,25 @@ public class PatrolRouteStore {
     public PatrolRouteView update(UUID complexId, UUID routeId, UpdatePatrolRouteRequest request) {
         PatrolRoute route = routes.findByIdAndComplexId(routeId, complexId)
                 .orElseThrow(PatrolRouteStore::routeNotFound);
+        Map<UUID, Checkpoint> locked = validateAndLockCheckpoints(complexId, request.getCheckpointIds());
+        route.name = normalizeName(request.getName());
+        route.description = request.getDescription();
+        if (request.getActive() != null) {
+            route.active = request.getActive();
+        }
+        routes.saveAndFlush(route);
 
-        List<UUID> ids = request.getCheckpointIds();
+        links.deleteAll(links.findByRouteIdOrderByPositionAsc(route.id));
+        List<RouteCheckpointView> views = replaceRouteCheckpoints(complexId, route.id, request.getCheckpointIds(), locked);
+        return view(route, views);
+    }
+
+    private static String normalizeName(String raw) {
+        return raw.strip().replaceAll("[\\p{javaWhitespace}]+", " ");
+    }
+
+    private Map<UUID, Checkpoint> validateAndLockCheckpoints(UUID complexId, List<UUID> ids) {
         if (new HashSet<>(ids).size() != ids.size()) throw badRequest();
-
         Map<UUID, Checkpoint> locked = new HashMap<>();
         for (UUID id : ids.stream().sorted(Comparator.naturalOrder()).toList()) {
             Checkpoint checkpoint = checkpoints.findLockedByIdAndComplexId(id, complexId)
@@ -91,27 +89,20 @@ public class PatrolRouteStore {
             if (!checkpoint.active) throw new CheckpointApiException(HttpStatus.CONFLICT, "Checkpoint inactivo");
             locked.put(id, checkpoint);
         }
+        return locked;
+    }
 
-        String name = request.getName().strip().replaceAll("[\\p{javaWhitespace}]+", " ");
-        route.name = name;
-        route.description = request.getDescription();
-        if (request.getActive() != null) {
-            route.active = request.getActive();
-        }
-        routes.saveAndFlush(route);
-
-        // Delete existing checkpoints and replace with new sequence
-        links.deleteAll(links.findByRouteIdOrderByPositionAsc(route.id));
+    private List<RouteCheckpointView> replaceRouteCheckpoints(UUID complexId, UUID routeId,
+            List<UUID> ids, Map<UUID, Checkpoint> locked) {
         List<RouteCheckpoint> persisted = new ArrayList<>();
         List<RouteCheckpointView> views = new ArrayList<>();
         for (int i = 0; i < ids.size(); i++) {
             UUID id = ids.get(i);
-            persisted.add(new RouteCheckpoint(route.id, id, complexId, i + 1));
+            persisted.add(new RouteCheckpoint(routeId, id, complexId, i + 1));
             views.add(new RouteCheckpointView(id, i + 1, locked.get(id).name));
         }
         links.saveAllAndFlush(persisted);
-
-        return view(route, views);
+        return views;
     }
 
     @Transactional
