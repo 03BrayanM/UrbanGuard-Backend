@@ -106,12 +106,25 @@ public class PatrolRouteStore {
     }
 
     @Transactional
-    public PatrolRouteView deactivate(UUID complexId, UUID routeId) {
+    public PatrolRouteView toggleActive(UUID complexId, UUID routeId, boolean active) {
         PatrolRoute route = routes.findByIdAndComplexId(routeId, complexId)
                 .orElseThrow(PatrolRouteStore::routeNotFound);
-        route.active = false;
+        route.active = active;
         routes.saveAndFlush(route);
         return view(route, linkedCheckpoints(route));
+    }
+
+    @Transactional
+    public PatrolRouteView deactivate(UUID complexId, UUID routeId) {
+        return toggleActive(complexId, routeId, false);
+    }
+
+    @Transactional
+    public void delete(UUID complexId, UUID routeId) {
+        PatrolRoute route = routes.findByIdAndComplexId(routeId, complexId)
+                .orElseThrow(PatrolRouteStore::routeNotFound);
+        links.deleteAll(links.findByRouteIdOrderByPositionAsc(route.id));
+        routes.delete(route);
     }
 
     private List<RouteCheckpointView> linkedCheckpoints(PatrolRoute route) {

@@ -58,9 +58,20 @@ public class PatrolRouteController {
         return store.update(complexId, routeId, request);
     }
 
+    @org.springframework.web.bind.annotation.PatchMapping("/{routeId}")
+    public PatrolRouteView patch(@PathVariable UUID complexId, @PathVariable UUID routeId,
+            @RequestBody java.util.Map<String, Object> body) {
+        if (body.containsKey("active")) {
+            boolean active = Boolean.parseBoolean(String.valueOf(body.get("active")));
+            return store.toggleActive(complexId, routeId, active);
+        }
+        return store.detail(complexId, routeId);
+    }
+
     @org.springframework.web.bind.annotation.DeleteMapping("/{routeId}")
-    public PatrolRouteView deactivate(@PathVariable UUID complexId, @PathVariable UUID routeId) {
-        return store.deactivate(complexId, routeId);
+    @org.springframework.web.bind.annotation.ResponseStatus(HttpStatus.NO_CONTENT)
+    public void delete(@PathVariable UUID complexId, @PathVariable UUID routeId) {
+        store.delete(complexId, routeId);
     }
 
     @ModelAttribute

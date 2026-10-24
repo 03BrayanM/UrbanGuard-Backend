@@ -56,7 +56,7 @@ public class PatrolJdbcRepository {
                 PatrolJdbcRepository::occurrence, complexId);
     }
     public List<PatrolOccurrence> range(UUID complexId, Instant from, Instant to) {
-        return db.query("SELECT * FROM patrol_occurrences WHERE complex_id=? AND scheduled_at>=? AND scheduled_at<? ORDER BY scheduled_at,id",
+        return db.query("SELECT o.* FROM patrol_occurrences o JOIN patrol_routes r ON r.id = o.route_id WHERE o.complex_id=? AND r.active=TRUE AND o.scheduled_at>=? AND o.scheduled_at<? ORDER BY o.scheduled_at,o.id",
                 PatrolJdbcRepository::occurrence, complexId, Timestamp.from(from), Timestamp.from(to));
     }
     public Optional<PatrolOccurrence> occurrence(UUID complexId, UUID id, boolean lock) {
