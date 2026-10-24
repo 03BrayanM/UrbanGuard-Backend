@@ -17,10 +17,15 @@ public abstract class BasePatrolRouteRequest {
     protected String description;
     @NotEmpty
     protected List<@NotNull UUID> checkpointIds;
+    protected List<RouteScheduleRequest> schedules;
 
     public String getName() { return name; }
     public String getDescription() { return description; }
     public List<UUID> getCheckpointIds() { return checkpointIds; }
+    public List<RouteScheduleRequest> getSchedules() { return schedules; }
+
+    @JsonSetter("schedules")
+    public void setSchedules(List<RouteScheduleRequest> value) { schedules = value; }
 
     @JsonSetter("name")
     public void setName(Object value) { name = text(value); }
