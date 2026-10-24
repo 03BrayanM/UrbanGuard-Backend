@@ -602,4 +602,20 @@ class PatrolExecutionPostgresTests {
                 .andExpect(jsonPath("$.status").value("COMPLETED"))
                 .andExpect(jsonPath("$.completionReason").value("COMPLETED"));
     }
+
+    @Test void finishRejectsExpiredExecution() throws Exception {
+        UUID complex = UUID.randomUUID(); authorized(complex, GUARD);
+        Fixture route = route(complex, "Finish Expired", 1);
+        create(complex, batch(entry(route.route(), "2026-10-19T10:00:00-05:00")));
+        UUID occurrence = occurrence(complex, "2026-10-19T10:00:00-05:00");
+        time("2026-10-19T14:50:00Z");
+        executionStore.start(complex, occurrence, GUARD);
+        UUID execution = execution(occurrence);
+
+        // Advance time past deadline
+        time("2026-10-19T19:00:00Z");
+        mvc.perform(secured(post("/api/complexes/{complexId}/patrol-executions/{executionId}/finish", complex, execution)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("OCCURRENCE_EXPIRED"));
+    }
 }

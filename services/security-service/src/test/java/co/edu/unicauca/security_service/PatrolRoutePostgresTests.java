@@ -295,6 +295,36 @@ class PatrolRoutePostgresTests {
                 .isEqualTo(1);
     }
 
+    @Test void updatesRouteAndDeactivatesRoute() throws Exception {
+        UUID complex = UUID.randomUUID(); admin(complex);
+        var p1 = point(complex, "P1"); var p2 = point(complex, "P2"); var p3 = point(complex, "P3");
+        mvc.perform(postRoute(complex, body("Original Route", p1.id, p2.id))).andExpect(status().isCreated());
+        UUID routeId = routes.findByComplexIdOrderByCreatedAtDescIdDesc(complex).getFirst().id;
+
+        // Update route name and checkpoints
+        String updateBody = "{\"name\":\"Updated Route\",\"description\":\"Updated Desc\",\"active\":true,\"checkpointIds\":[\""
+                + p2.id + "\",\"" + p3.id + "\"]}";
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put("/api/complexes/" + complex + "/patrol-routes/" + routeId)
+                .with(jwt().jwt(j -> j.tokenValue(TOKEN)))
+                .header("Authorization", "Bearer " + TOKEN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(updateBody))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.name").value("Updated Route"))
+                .andExpect(jsonPath("$.description").value("Updated Desc"))
+                .andExpect(jsonPath("$.checkpoints[0].checkpointId").value(p2.id.toString()))
+                .andExpect(jsonPath("$.checkpoints[1].checkpointId").value(p3.id.toString()));
+
+        // Deactivate route
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete("/api/complexes/" + complex + "/patrol-routes/" + routeId)
+                .with(jwt().jwt(j -> j.tokenValue(TOKEN)))
+                .header("Authorization", "Bearer " + TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.active").value(false));
+
+        assertThat(routes.findById(routeId).orElseThrow().active).isFalse();
+    }
+
     private void awaitCheckpointLock() throws InterruptedException {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
         while (System.nanoTime() < deadline) {
