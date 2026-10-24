@@ -315,14 +315,24 @@ class PatrolRoutePostgresTests {
                 .andExpect(jsonPath("$.checkpoints[0].checkpointId").value(p2.id.toString()))
                 .andExpect(jsonPath("$.checkpoints[1].checkpointId").value(p3.id.toString()));
 
-        // Deactivate route
-        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete("/api/complexes/" + complex + "/patrol-routes/" + routeId)
+        // Deactivate route via PATCH
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch("/api/complexes/" + complex + "/patrol-routes/" + routeId)
                 .with(jwt().jwt(j -> j.tokenValue(TOKEN)))
-                .header("Authorization", "Bearer " + TOKEN))
+                .header("Authorization", "Bearer " + TOKEN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"active\":false}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.active").value(false));
 
         assertThat(routes.findById(routeId).orElseThrow().active).isFalse();
+
+        // Delete route via DELETE
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete("/api/complexes/" + complex + "/patrol-routes/" + routeId)
+                .with(jwt().jwt(j -> j.tokenValue(TOKEN)))
+                .header("Authorization", "Bearer " + TOKEN))
+                .andExpect(status().isNoContent());
+
+        assertThat(routes.findById(routeId)).isEmpty();
     }
 
     private void awaitCheckpointLock() throws InterruptedException {
