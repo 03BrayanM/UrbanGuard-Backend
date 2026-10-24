@@ -52,6 +52,11 @@ public class PatrolExecutionController {
         var result = store.scan(complexId, executionId, guard, body.getUid(), key);
         return ResponseEntity.status(result.status()).contentType(MediaType.APPLICATION_JSON).body(result.json());
     }
+    @PostMapping("/{executionId}/finish")
+    public PatrolExecutionView finish(@PathVariable UUID complexId, @PathVariable UUID executionId,
+            @RequestAttribute("patrolGuardActor") UUID guard) {
+        return store.finish(complexId, executionId, guard);
+    }
     @ModelAttribute
     public void authorize(@PathVariable UUID complexId, @RequestHeader(HttpHeaders.AUTHORIZATION) String bearer,
             @AuthenticationPrincipal Jwt jwt, HttpServletRequest request) {
