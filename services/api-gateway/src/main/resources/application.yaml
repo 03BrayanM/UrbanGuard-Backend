@@ -182,7 +182,7 @@ spring:
           uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
           predicates:
             - Path=/api/complexes/{complexId}/patrol-routes/{routeId}
-            - Method=GET
+            - Method=GET,PUT,PATCH,DELETE
           filters:
             - RemoveRequestHeader=X-Internal-Key
         - id: security-service-checkpoint-collection

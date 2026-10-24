@@ -156,14 +156,26 @@ class ApiGatewayApplicationTests {
                     .exchange().expectStatus().isEqualTo(status).expectBody().json("{\"ok\":true}");
             assertThat(securityCalls.get()).isEqualTo(before + 1);
         }
+        // PUT, PATCH and DELETE on the detail resource are now routed to security-service;
+        // they must forward the bearer and strip X-Internal-Key (same contract as GET/POST).
+        securityStatus.set(200);
+        for (String route : new String[] {"PUT " + detail, "PATCH " + detail, "DELETE " + detail}) {
+            String method = route.substring(0, route.indexOf(' '));
+            String path = route.substring(method.length() + 1);
+            int before = securityCalls.get();
+            var request = webTestClient.method(org.springframework.http.HttpMethod.valueOf(method))
+                    .uri(path).header("Authorization", bearer).header("X-Internal-Key", "untrusted-client-key");
+            if (!method.equals("DELETE")) request.bodyValue("{}").exchange().expectStatus().isOk();
+            else request.exchange().expectStatus().isOk();
+            assertThat(securityCalls.get()).isEqualTo(before + 1);
+            assertThat(lastSecurityForwarded.get()).isEqualTo(new ForwardedRequest(method, path, bearer));
+            assertThat(lastSecurityInternalKey.get()).isNull();
+        }
+        // Unauthenticated requests are rejected by the gateway before reaching the downstream
         int before = securityCalls.get();
         webTestClient.get().uri(collection).exchange().expectStatus().isUnauthorized();
         webTestClient.get().uri(collection).header("Authorization", "Bearer malformed")
                 .exchange().expectStatus().isUnauthorized();
-        webTestClient.put().uri(detail).header("Authorization", bearer).exchange().expectStatus().isNotFound();
-        webTestClient.patch().uri(detail).header("Authorization", bearer).bodyValue("{}")
-                .exchange().expectStatus().isNotFound();
-        webTestClient.delete().uri(detail).header("Authorization", bearer).exchange().expectStatus().isNotFound();
         assertThat(securityCalls.get()).isEqualTo(before);
         failSecurity.set(true);
         webTestClient.post().uri(collection).header("Authorization", bearer).bodyValue(body)
