@@ -216,7 +216,7 @@ public class PatrolReportRepository {
 
     private static PatrolReport report(ResultSet rs, int row) throws SQLException {
         return new PatrolReport(id(rs,"id"),id(rs,"complex_id"),id(rs,"guard_id"),
-                rs.getString("description"),time(rs,"reported_at"),idOrNull(rs,"execution_id"),
+                rs.getString("category"),rs.getString("description"),time(rs,"reported_at"),idOrNull(rs,"execution_id"),
                 idOrNull(rs,"occurrence_id"),idOrNull(rs,"checkpoint_id"),rs.getString("asset_id"),
                 rs.getString("public_id"),rs.getString("resource_type"),rs.getString("delivery_type"),
                 rs.getString("format"),rs.getLong("bytes"),rs.getInt("width"),rs.getInt("height"));

@@ -89,7 +89,7 @@ class BootstrapPostgresTests {
             assertThat(connection.getCatalog()).isEqualTo(POSTGRES.getDatabaseName());
             assertThat(connection.getMetaData().getDatabaseProductName()).isEqualTo("PostgreSQL");
         }
-        assertThat(flyway.info().applied()).hasSize(6);
+        assertThat(flyway.info().applied()).hasSize(7);
     }
 
     @Test

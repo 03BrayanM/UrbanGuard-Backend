@@ -74,7 +74,8 @@ public class PatrolReportService {
                     confirmed.assetId(), clock.instant())))
                 throw new IllegalStateException("Reserva reemplazada durante upload");
             PatrolReport report = new PatrolReport(reservation.reportId(), complexId, guardId,
-                    request.description(), reservation.reportedAt(), request.executionId(),
+                    request.category() == null ? "OTHER" : request.category(), request.description(),
+                    reservation.reportedAt(), request.executionId(),
                     reserved.occurrenceId(), request.checkpointId(), confirmed.assetId(), confirmed.publicId(),
                     confirmed.resourceType(), confirmed.deliveryType(), confirmed.format(), confirmed.bytes(),
                     confirmed.width(), confirmed.height());
@@ -220,6 +221,9 @@ public class PatrolReportService {
         if (request == null || request.description() == null || request.description().isBlank()
                 || request.description().length() > 1000)
             throw new PatrolApiException(HttpStatus.BAD_REQUEST, "INVALID_REPORT", "Descripción inválida");
+        if (request.category() != null && !request.category().matches(
+                "SECURITY|INFRASTRUCTURE|LIGHTING|CLEANING|OTHER"))
+            throw new PatrolApiException(HttpStatus.BAD_REQUEST, "INVALID_REPORT", "Categoría inválida");
         if (request.checkpointId() != null && request.executionId() == null)
             throw new PatrolApiException(HttpStatus.BAD_REQUEST, "INVALID_REPORT", "El punto requiere recorrido");
         if (key == null || key.isBlank() || key.length() > 120)
@@ -234,6 +238,7 @@ public class PatrolReportService {
             byte[] description = request.description().getBytes(StandardCharsets.UTF_8);
             out.writeInt(description.length);
             out.write(description);
+            out.writeUTF(request.category() == null ? "OTHER" : request.category());
             out.writeUTF(request.executionId() == null ? "" : request.executionId().toString());
             out.writeUTF(request.checkpointId() == null ? "" : request.checkpointId().toString());
             out.writeUTF(imageHash);

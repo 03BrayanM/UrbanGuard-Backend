@@ -13,6 +13,7 @@ public class PatrolReportEntity {
     @Id public UUID id;
     @Column(name = "complex_id", nullable = false) public UUID complexId;
     @Column(name = "guard_id", nullable = false) public UUID guardId;
+    @Column(nullable = false, length = 24) public String category;
     @Column(nullable = false, length = 1000) public String description;
     @Column(name = "reported_at", nullable = false) public Instant reportedAt;
     @Column(name = "execution_id") public UUID executionId;
@@ -31,7 +32,7 @@ public class PatrolReportEntity {
 
     public PatrolReportEntity(PatrolReport value) {
         id = value.id(); complexId = value.complexId(); guardId = value.guardId();
-        description = value.description(); reportedAt = value.reportedAt();
+        category = value.category(); description = value.description(); reportedAt = value.reportedAt();
         executionId = value.executionId(); occurrenceId = value.occurrenceId();
         checkpointId = value.checkpointId(); assetId = value.assetId(); publicId = value.publicId();
         resourceType = value.resourceType(); deliveryType = value.deliveryType(); format = value.format();
@@ -39,7 +40,7 @@ public class PatrolReportEntity {
     }
 
     public PatrolReport toDomain() {
-        return new PatrolReport(id, complexId, guardId, description, reportedAt, executionId,
+        return new PatrolReport(id, complexId, guardId, category, description, reportedAt, executionId,
                 occurrenceId, checkpointId, assetId, publicId, resourceType, deliveryType,
                 format, bytes, width, height);
     }

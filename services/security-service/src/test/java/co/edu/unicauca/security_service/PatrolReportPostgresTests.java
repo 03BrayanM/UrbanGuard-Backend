@@ -283,7 +283,8 @@ class PatrolReportPostgresTests {
     @Test void httpRequiresJwtGuardAndExactMultipartAndRestrictsReads() throws Exception {
         String base = "/api/complexes/" + complex + "/patrol-reports";
         var metadata = new MockMultipartFile("metadata", "metadata.json", "application/json; charset=UTF-8",
-                "{\"description\":\"Broken gate\"}".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                "{\"description\":\"Broken gate\",\"category\":\"SECURITY\"}"
+                        .getBytes(java.nio.charset.StandardCharsets.UTF_8));
         mvc.perform(multipart(base).file(metadata).file(image).header("Idempotency-Key", "http-1"))
                 .andExpect(status().isUnauthorized());
         when(authorization.requireGuard(complex, "Bearer report-token")).thenReturn(guard);
@@ -294,7 +295,8 @@ class PatrolReportPostgresTests {
         assertThat(((org.springframework.mock.web.MockMultipartHttpServletRequest) action.andReturn().getRequest())
                 .getMultiFileMap().keySet()).containsExactlyInAnyOrder("metadata", "image");
         action.andExpect(status().isCreated())
-                .andExpect(jsonPath("$.description").value("Broken gate"));
+                .andExpect(jsonPath("$.description").value("Broken gate"))
+                .andExpect(jsonPath("$.category").value("SECURITY"));
         MockPart jsonPart = new MockPart("metadata", "{\"description\":\"Part without filename\"}"
                 .getBytes(java.nio.charset.StandardCharsets.UTF_8));
         jsonPart.getHeaders().setContentType(org.springframework.http.MediaType.parseMediaType(
