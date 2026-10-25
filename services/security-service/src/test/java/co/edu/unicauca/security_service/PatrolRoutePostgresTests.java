@@ -386,7 +386,8 @@ class PatrolRoutePostgresTests {
         assertThat(scheduleRepo.findByRouteId(routeId)).hasSize(3);
 
         // Update again with no schedules: old ones must be removed
-        String noScheduleBody = "{\"name\":\"Route No Schedule\",\"checkpointIds\":[\"" + p1.id + "\"]}";
+        String noScheduleBody = "{\"name\":\"Route No Schedule\",\"checkpointIds\":[\"" + p1.id
+                + "\"],\"schedules\":[]}";
         mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
                 .put("/api/complexes/" + complex + "/patrol-routes/" + routeId)
                 .with(jwt().jwt(j -> j.tokenValue(TOKEN)))
