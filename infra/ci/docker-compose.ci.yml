@@ -1,0 +1,92 @@
+services:
+  postgres:
+    restart: "no"
+    ports: !reset []
+    mem_limit: 512m
+
+  redis:
+    restart: "no"
+    mem_limit: 128m
+
+  rabbitmq:
+    restart: "no"
+    ports: !reset []
+    mem_limit: 384m
+
+  identity-service:
+    restart: "no"
+    ports: !reset []
+    mem_limit: 512m
+    depends_on:
+      mock-oauth:
+        condition: service_healthy
+
+  community-service:
+    restart: "no"
+    ports: !reset []
+    mem_limit: 512m
+    depends_on:
+      mock-oauth:
+        condition: service_healthy
+
+  security-service:
+    restart: "no"
+    mem_limit: 512m
+    depends_on:
+      mock-oauth:
+        condition: service_healthy
+
+  notification-service:
+    restart: "no"
+    mem_limit: 512m
+    depends_on:
+      mock-oauth:
+        condition: service_healthy
+
+  api-gateway:
+    restart: "no"
+    mem_limit: 384m
+    depends_on:
+      mock-oauth:
+        condition: service_healthy
+
+  mock-oauth:
+    image: nginx:1.27-alpine
+    restart: "no"
+    mem_limit: 64m
+    volumes:
+      - ./infra/ci/.generated/mock-oauth/openid-configuration.json:/usr/share/nginx/html/openid-configuration.json:ro
+      - ./infra/ci/.generated/mock-oauth/jwks.json:/usr/share/nginx/html/jwks.json:ro
+      - ./infra/ci/.generated/mock-oauth/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8484/healthz || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+
+secrets:
+  postgres_admin_password:
+    file: ./infra/ci/.generated/secrets/postgres_admin_password
+  identity_db_password:
+    file: ./infra/ci/.generated/secrets/identity_db_password
+  community_db_password:
+    file: ./infra/ci/.generated/secrets/community_db_password
+  security_db_password:
+    file: ./infra/ci/.generated/secrets/security_db_password
+  notification_db_password:
+    file: ./infra/ci/.generated/secrets/notification_db_password
+  rabbitmq_password:
+    file: ./infra/ci/.generated/secrets/rabbitmq_password
+  internal_shared_secret:
+    file: ./infra/ci/.generated/secrets/internal_shared_secret
+  auth0_client_secret:
+    file: ./infra/ci/.generated/secrets/auth0_client_secret
+  join_code_hmac_secret:
+    file: ./infra/ci/.generated/secrets/join_code_hmac_secret
+  activation_fixed_code:
+    file: ./infra/ci/.generated/secrets/activation_fixed_code
+  visitor_token_encryption_key:
+    file: ./infra/ci/.generated/secrets/visitor_token_encryption_key
+  fcm_service_account:
+    file: ./infra/ci/.generated/secrets/fcm_service_account.json

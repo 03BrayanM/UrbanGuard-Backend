@@ -14,6 +14,9 @@
 **/*.class
 **/*.jar
 
+# Generated CI assets
+infra/ci/.generated/
+
 # IDE and local tooling state
 .idea/
 .vscode/

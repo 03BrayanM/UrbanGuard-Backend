@@ -1,0 +1,170 @@
+env:
+  contexts:
+    - name: gateway
+      urls:
+        - http://localhost:8080
+      includePaths:
+        - http://localhost:8080.*
+      excludePaths:
+        - http://localhost:8080/api/users/me/password-change.*
+        - http://localhost:8080/api/complexes/.*/guards.*
+        - http://localhost:8080/api/complexes/.*/patrol-reports/.*/image-access.*
+        - http://localhost:8080/api/community/solicitudes-vinculacion/.*/(aprobar|rechazar).*
+  parameters:
+    failOnError: true
+    failOnWarning: false
+    progressToStdout: true
+jobs:
+  - type: replacer
+    parameters:
+      deleteAllRules: true
+    rules:
+      - description: Bearer token
+        matchType: req_header
+        matchString: Authorization
+        matchRegex: false
+        replacementString: Bearer ${ZAP_TOKEN}
+  - type: requestor
+    requests:
+      - url: http://localhost:8080/api/complexes/11111111-1111-4111-8111-111111111111/checkpoints
+        method: GET
+        headers:
+          - "Authorization: Bearer ${ZAP_TOKEN}"
+      - url: http://localhost:8080/api/complexes/11111111-1111-4111-8111-111111111111/checkpoints/55555555-5555-4555-8555-555555555555
+        method: GET
+        headers:
+          - "Authorization: Bearer ${ZAP_TOKEN}"
+      - url: http://localhost:8080/api/complexes/11111111-1111-4111-8111-111111111111/checkpoints
+        method: POST
+        headers:
+          - "Content-Type: application/json"
+          - "Authorization: Bearer ${ZAP_TOKEN}"
+        data: '{"name":"Punto ZAP ${ZAP_ROLE}","description":"Checkpoint DAST","location":"Entrada ZAP","uid":"A1B2C3D4"}'
+      - url: http://localhost:8080/api/complexes/11111111-1111-4111-8111-111111111111/checkpoints/55555555-5555-4555-8555-555555555555
+        method: PATCH
+        headers:
+          - "Content-Type: application/json"
+          - "Authorization: Bearer ${ZAP_TOKEN}"
+        data: '{"active":true}'
+      - url: http://localhost:8080/api/complexes/11111111-1111-4111-8111-111111111111/checkpoints/55555555-5555-4555-8555-555555555555/tag-assignments
+        method: POST
+        headers:
+          - "Content-Type: application/json"
+          - "Authorization: Bearer ${ZAP_TOKEN}"
+        data: '{"uid":"B1C2D3E4"}'
+      - url: http://localhost:8080/api/complexes/11111111-1111-4111-8111-111111111111/patrol-routes
+        method: GET
+        headers:
+          - "Authorization: Bearer ${ZAP_TOKEN}"
+      - url: http://localhost:8080/api/complexes/11111111-1111-4111-8111-111111111111/patrol-routes/66666666-6666-4666-8666-666666666666
+        method: GET
+        headers:
+          - "Authorization: Bearer ${ZAP_TOKEN}"
+      - url: http://localhost:8080/api/complexes/11111111-1111-4111-8111-111111111111/patrol-routes
+        method: POST
+        headers:
+          - "Content-Type: application/json"
+          - "Authorization: Bearer ${ZAP_TOKEN}"
+        data: '{"name":"Ruta DAST ${ZAP_ROLE}","description":"Ruta ZAP","checkpointIds":["55555555-5555-4555-8555-555555555555"]}'
+      - url: http://localhost:8080/api/complexes/11111111-1111-4111-8111-111111111111/patrol-occurrences?from=2030-01-01&to=2030-01-08
+        method: GET
+        headers:
+          - "Authorization: Bearer ${ZAP_TOKEN}"
+      - url: http://localhost:8080/api/complexes/11111111-1111-4111-8111-111111111111/patrol-occurrences/available
+        method: GET
+        headers:
+          - "Authorization: Bearer ${ZAP_TOKEN}"
+      - url: http://localhost:8080/api/complexes/11111111-1111-4111-8111-111111111111/patrol-executions/active
+        method: GET
+        headers:
+          - "Authorization: Bearer ${ZAP_TOKEN}"
+      - url: http://localhost:8080/api/complexes/11111111-1111-4111-8111-111111111111/patrol-reports/mine
+        method: GET
+        headers:
+          - "Authorization: Bearer ${ZAP_TOKEN}"
+      - url: http://localhost:8080/api/users/me
+        method: GET
+        headers:
+          - "Authorization: Bearer ${ZAP_TOKEN}"
+      - url: http://localhost:8080/api/complexes
+        method: GET
+        headers:
+          - "Authorization: Bearer ${ZAP_TOKEN}"
+      - url: http://localhost:8080/api/community/me
+        method: GET
+        headers:
+          - "Authorization: Bearer ${ZAP_TOKEN}"
+      - url: http://localhost:8080/api/community/conjuntos/codigo/ABC123
+        method: GET
+        headers:
+          - "Authorization: Bearer ${ZAP_TOKEN}"
+      - url: http://localhost:8080/api/community/solicitudes-vinculacion
+        method: GET
+        headers:
+          - "Authorization: Bearer ${ZAP_TOKEN}"
+      - url: http://localhost:8080/api/community/solicitudes-vinculacion
+        method: POST
+        headers:
+          - "Content-Type: application/json"
+          - "Authorization: Bearer ${ZAP_TOKEN}"
+        data: '{"complexId":"11111111-1111-4111-8111-111111111111","unitId":"22222222-2222-4222-8222-222222222222"}'
+      - url: http://localhost:8080/api/activations/verification-requests
+        method: POST
+        headers:
+          - "Authorization: Bearer ${ZAP_TOKEN}"
+      - url: http://localhost:8080/api/activations/verifications
+        method: POST
+        headers:
+          - "Content-Type: application/json"
+          - "Authorization: Bearer ${ZAP_TOKEN}"
+        data: '{"code":"123456"}'
+      - url: http://localhost:8080/api/complexes/11111111-1111-4111-8111-111111111111/visitor-invitations
+        method: GET
+        headers:
+          - "Authorization: Bearer ${ZAP_TOKEN}"
+      - url: http://localhost:8080/api/complexes/11111111-1111-4111-8111-111111111111/visitor-invitations
+        method: POST
+        headers:
+          - "Content-Type: application/json"
+          - "Authorization: Bearer ${ZAP_TOKEN}"
+        data: '{"visitorName":"Visitante ZAP","guestCount":1,"visitDate":"2030-01-01"}'
+      - url: http://localhost:8080/api/complexes/11111111-1111-4111-8111-111111111111/visitor-invitations/validation
+        method: POST
+        headers:
+          - "Content-Type: application/json"
+          - "Authorization: Bearer ${ZAP_TOKEN}"
+        data: '{"code":"INVALID"}'
+      - url: http://localhost:8080/api/notifications/device-token
+        method: POST
+        headers:
+          - "Content-Type: application/json"
+          - "Authorization: Bearer ${ZAP_TOKEN}"
+        data: '{"fcmToken":"zap-ci-token","deviceId":"zap-ci-device","conjuntoId":"11111111-1111-4111-8111-111111111111"}'
+      - url: http://localhost:8080/api/notifications/device-token
+        method: DELETE
+        headers:
+          - "Content-Type: application/json"
+          - "Authorization: Bearer ${ZAP_TOKEN}"
+        data: '{"fcmToken":"zap-ci-token"}'
+  - type: passiveScan-wait
+    parameters:
+      maxDuration: 3
+  - type: activeScan
+    parameters:
+      context: gateway
+      threadPerHost: 1
+      delayInMs: 100
+      maxScanDurationInMins: 8
+      maxRuleDurationInMins: 2
+    policyDefinition:
+      defaultStrength: Medium
+      defaultThreshold: Low
+  - type: passiveScan-wait
+    parameters:
+      maxDuration: 3
+  - type: report
+    parameters:
+      template: traditional-json
+      reportDir: /zap/wrk/reports
+      reportFile: zap-${ZAP_ROLE}.json
+      reportTitle: UrbanGuard DAST ${ZAP_ROLE}

@@ -1,0 +1,56 @@
+name: ZAP DAST
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - services/**
+      - infra/ci/**
+      - .zap/**
+      - .github/workflows/zap.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: zap-${{ github.ref }}
+
+jobs:
+  zap:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Prepare
+        run: bash infra/ci/prepare.sh
+
+      - name: Build services
+        run: bash infra/ci/compose.sh build
+
+      - name: Start stack
+        run: bash infra/ci/compose.sh up -d --wait --wait-timeout 600
+
+      - name: Seed data
+        run: bash infra/ci/seed.sh
+
+      - name: Run ZAP
+        run: bash infra/ci/run-zap.sh
+
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zap-reports
+          path: infra/ci/.generated/zap-reports
+          if-no-files-found: warn
+
+      - name: Show logs
+        if: failure()
+        run: bash infra/ci/compose.sh logs --no-color --tail=300
+
+      - name: Stop stack
+        if: always()
+        run: bash infra/ci/compose.sh down -v --remove-orphans
