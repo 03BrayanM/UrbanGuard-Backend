@@ -168,6 +168,29 @@ class PatrolRouteStoreArchivingTest {
     }
 
     @Test
+    void updateWithoutSchedulesPreservesBatchManagedOccurrences() {
+        PatrolRouteRepository routes = mock(PatrolRouteRepository.class);
+        PatrolOccurrenceStore occurrences = mock(PatrolOccurrenceStore.class);
+        RouteCheckpointRepository links = mock(RouteCheckpointRepository.class);
+        PatrolRouteScheduleRepository schedules = mock(PatrolRouteScheduleRepository.class);
+        PatrolRoute route = route();
+        when(routes.findByIdAndComplexId(route.id, route.complexId)).thenReturn(Optional.of(route));
+        when(links.findByRouteIdOrderByPositionAsc(route.id)).thenReturn(List.of());
+        when(schedules.findByRouteId(route.id)).thenReturn(List.of());
+        UpdatePatrolRouteRequest request = new UpdatePatrolRouteRequest();
+        request.setName("Updated");
+        request.setCheckpointIds(List.of());
+
+        store(routes, occurrences, links, mock(CheckpointRepository.class), schedules)
+                .update(route.complexId, route.id, request);
+
+        verify(schedules, never()).deleteByRouteId(route.id);
+        verify(occurrences, never()).ensureScheduled(
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyList(),
+                org.mockito.ArgumentMatchers.anyInt());
+    }
+
+    @Test
     void rejectsEditBeforePersistingAnyRouteChangesWhenAnOccurrenceIsOpen() {
         PatrolRouteRepository routes = mock(PatrolRouteRepository.class);
         PatrolOccurrenceStore occurrences = mock(PatrolOccurrenceStore.class);

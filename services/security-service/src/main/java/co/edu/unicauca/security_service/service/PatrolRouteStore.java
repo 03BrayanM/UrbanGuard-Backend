@@ -85,8 +85,13 @@ public class PatrolRouteStore {
 
         links.deleteAll(links.findByRouteIdOrderByPositionAsc(route.id));
         List<RouteCheckpointView> views = replaceRouteCheckpoints(complexId, route.id, request.getCheckpointIds(), locked);
-        List<RouteScheduleView> scheduleViews = replaceRouteSchedules(complexId, route.id, request.getSchedules());
-        if (route.active) synchronizeOccurrences(route);
+        List<RouteScheduleView> scheduleViews;
+        if (request.getSchedules() == null) {
+            scheduleViews = linkedSchedules(route.id);
+        } else {
+            scheduleViews = replaceRouteSchedules(complexId, route.id, request.getSchedules());
+            if (route.active) synchronizeOccurrences(route);
+        }
         return view(route, views, scheduleViews);
     }
 
