@@ -49,7 +49,11 @@ jobs:
 
       - name: Show logs
         if: failure()
-        run: bash infra/ci/compose.sh logs --no-color --tail=300
+        run: |
+          ls -la infra/ci/.generated/secrets/ || true
+          docker ps -a || true
+          bash infra/ci/compose.sh logs --no-color --tail=100 postgres
+          bash infra/ci/compose.sh logs --no-color --tail=40 mock-oauth rabbitmq redis
 
       - name: Stop stack
         if: always()
