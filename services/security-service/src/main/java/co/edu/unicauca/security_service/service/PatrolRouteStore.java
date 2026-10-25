@@ -54,6 +54,7 @@ public class PatrolRouteStore {
         routes.saveAndFlush(route);
         List<RouteCheckpointView> views = replaceRouteCheckpoints(complexId, route.id, request.getCheckpointIds(), locked);
         List<RouteScheduleView> scheduleViews = replaceRouteSchedules(complexId, route.id, request.getSchedules());
+        if (route.active && !scheduleViews.isEmpty()) synchronizeOccurrences(route);
         return view(route, views, scheduleViews);
     }
 
@@ -72,6 +73,7 @@ public class PatrolRouteStore {
     @Transactional
     public PatrolRouteView update(UUID complexId, UUID routeId, UpdatePatrolRouteRequest request) {
         PatrolRoute route = activeRecord(complexId, routeId);
+        occurrences.lockAndValidateRouteEditable(complexId, routeId);
         Map<UUID, Checkpoint> locked = validateAndLockCheckpoints(complexId, request.getCheckpointIds());
         route.name = normalizeName(request.getName());
         route.description = request.getDescription();
@@ -83,8 +85,18 @@ public class PatrolRouteStore {
 
         links.deleteAll(links.findByRouteIdOrderByPositionAsc(route.id));
         List<RouteCheckpointView> views = replaceRouteCheckpoints(complexId, route.id, request.getCheckpointIds(), locked);
-        List<RouteScheduleView> scheduleViews = replaceRouteSchedules(complexId, route.id, request.getSchedules());
+        List<RouteScheduleView> scheduleViews;
+        if (request.getSchedules() == null) {
+            scheduleViews = linkedSchedules(route.id);
+        } else {
+            scheduleViews = replaceRouteSchedules(complexId, route.id, request.getSchedules());
+            if (route.active) synchronizeOccurrences(route);
+        }
         return view(route, views, scheduleViews);
+    }
+
+    private void synchronizeOccurrences(PatrolRoute route) {
+        occurrences.ensureScheduled(route, scheduleRepository.findByRouteId(route.id), 4);
     }
 
     private static String normalizeName(String raw) {
@@ -148,6 +160,7 @@ public class PatrolRouteStore {
     @Transactional
     public PatrolRouteView toggleActive(UUID complexId, UUID routeId, boolean active) {
         PatrolRoute route = activeRecord(complexId, routeId);
+        if (!active) occurrences.lockAndValidateRouteEditable(complexId, routeId);
         route.active = active;
         routes.saveAndFlush(route);
         if (!active) occurrences.cancelUnstartedForRoute(complexId, route.id);
@@ -163,6 +176,7 @@ public class PatrolRouteStore {
     public void delete(UUID complexId, UUID routeId) {
         PatrolRoute route = routes.findByIdAndComplexId(routeId, complexId)
                 .orElseThrow(PatrolRouteStore::routeNotFound);
+        occurrences.lockAndValidateRouteDeletable(complexId, routeId);
         route.active = false;
         route.archived = true;
         routes.saveAndFlush(route);
