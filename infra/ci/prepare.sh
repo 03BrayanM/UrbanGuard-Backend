@@ -89,6 +89,8 @@ fi
 chmod 644 "$MOCK_DIR"/*.json "$MOCK_DIR/nginx.conf" "$MOCK_DIR/rsa_public.pem"
 chmod 600 "$MOCK_DIR/rsa_private.pem"
 chmod 700 "$SECRETS_DIR" "$TOKENS_DIR"
+chmod 755 "$SECRETS_DIR"
+chmod 644 "$SECRETS_DIR"/*
 
 "$PYTHON_BIN" - "$GENERATED_DIR" "$ISSUER" "$AUDIENCE" <<'PY'
 import pathlib
