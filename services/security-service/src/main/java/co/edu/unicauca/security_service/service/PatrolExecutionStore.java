@@ -114,6 +114,21 @@ public class PatrolExecutionStore {
                 .map(value -> detail(complexId, value.id(), guardId)).orElse(null);
     }
 
+    @Transactional(readOnly = true)
+    public List<PatrolExecutionView> mine(UUID complexId, UUID guardId) {
+        Instant now = clock.instant();
+        return db.executionsForGuard(complexId, guardId, 20).stream()
+                .map(execution -> {
+                    PatrolOccurrence occurrence = db.occurrence(
+                            complexId, execution.occurrenceId(), false
+                    ).orElseThrow(() -> new IllegalStateException(
+                            "La ejecución no tiene una ocurrencia asociada"
+                    ));
+                    return view(execution, occurrence, db.points(occurrence.id()), now);
+                })
+                .toList();
+    }
+
     public record ScanResult(int status, String json) {}
 
     @Transactional

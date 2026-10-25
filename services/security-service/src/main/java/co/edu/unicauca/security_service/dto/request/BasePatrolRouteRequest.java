@@ -18,11 +18,13 @@ public abstract class BasePatrolRouteRequest {
     @NotEmpty
     protected List<@NotNull UUID> checkpointIds;
     protected List<RouteScheduleRequest> schedules;
+    protected Boolean active = Boolean.TRUE;
 
     public String getName() { return name; }
     public String getDescription() { return description; }
     public List<UUID> getCheckpointIds() { return checkpointIds; }
     public List<RouteScheduleRequest> getSchedules() { return schedules; }
+    public Boolean getActive() { return active; }
 
     @JsonSetter("schedules")
     public void setSchedules(List<RouteScheduleRequest> value) { schedules = value; }
@@ -33,6 +35,8 @@ public abstract class BasePatrolRouteRequest {
     public void setDescription(Object value) { description = text(value); }
     @JsonSetter("checkpointIds")
     public void setCheckpointIds(List<UUID> value) { checkpointIds = value; }
+    @JsonSetter("active")
+    public void setActive(Boolean value) { active = value; }
     @JsonAnySetter
     public void unknown(String name, Object value) { throw StrictRequestValue.bad(); }
 

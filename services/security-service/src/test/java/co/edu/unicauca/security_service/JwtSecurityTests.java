@@ -49,6 +49,8 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 class JwtSecurityTests {
     @MockitoBean CheckpointStore checkpointStore;
     @MockitoBean PatrolRouteStore patrolRouteStore;
+    @MockitoBean co.edu.unicauca.security_service.repository.PatrolRouteRepository patrolRouteRepository;
+    @MockitoBean co.edu.unicauca.security_service.repository.PatrolRouteScheduleRepository patrolRouteScheduleRepository;
     @MockitoBean co.edu.unicauca.security_service.service.PatrolOccurrenceStore patrolOccurrenceStore;
     @MockitoBean co.edu.unicauca.security_service.service.PatrolExecutionStore patrolExecutionStore;
     @MockitoBean co.edu.unicauca.security_service.service.PatrolComplianceService patrolComplianceService;

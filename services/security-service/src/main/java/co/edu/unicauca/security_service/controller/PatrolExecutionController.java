@@ -39,6 +39,11 @@ public class PatrolExecutionController {
         PatrolExecutionView value = store.active(complexId, guard);
         return value == null ? ResponseEntity.noContent().build() : ResponseEntity.ok(value);
     }
+    @GetMapping("/mine")
+    public java.util.List<PatrolExecutionView> mine(@PathVariable UUID complexId,
+            @RequestAttribute("patrolGuardActor") UUID guard) {
+        return store.mine(complexId, guard);
+    }
     @GetMapping("/{executionId}")
     public PatrolExecutionView detail(@PathVariable UUID complexId, @PathVariable UUID executionId,
             @RequestAttribute("patrolGuardActor") UUID guard) {

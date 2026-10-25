@@ -45,6 +45,8 @@ import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -159,6 +161,10 @@ class PatrolExecutionPostgresTests {
         Fixture other = route(foreign, "Other", 1);
         create(complex, batch(entry(a.route(), "2026-10-19T16:00:00-05:00"),
                 entry(b.route(), "2026-10-19T20:00:00-05:00")));
+        create(complex, batch(entry(a.route(), "2026-10-19T16:00:00-05:00"),
+                entry(b.route(), "2026-10-19T20:00:00-05:00")));
+        assertThat(jdbc.queryForObject("select count(*) from patrol_occurrences where complex_id=?",
+                Integer.class, complex)).isEqualTo(2);
         UUID first = occurrence(complex, "2026-10-19T16:00:00-05:00");
         assertThat(jdbc.queryForObject("select deadline_at from patrol_occurrences where id=?", Timestamp.class, first).toInstant())
                 .isEqualTo(Instant.parse("2026-10-20T01:00:00Z"));
@@ -176,6 +182,49 @@ class PatrolExecutionPostgresTests {
                 .andExpect(status().isNotFound());
         assertThat(jdbc.queryForObject("select count(*) from patrol_occurrences where complex_id=?",
                 Integer.class, complex)).isEqualTo(2);
+    }
+
+    @Test void routeScheduleBatchIsIdempotentAndReconcilesFutureOccurrences() throws Exception {
+        UUID complex = UUID.randomUUID(); authorized(complex, GUARD);
+        Fixture route = route(complex, "Reconcile", 1);
+        String firstEntry = entry(route.route(), "2026-10-19T16:00:00-05:00");
+        String firstBatch = "{\"weekStartDate\":\"2026-10-19\",\"routeIds\":[\"" + route.route()
+                + "\"],\"occurrences\":[" + firstEntry + "]}";
+        create(complex, firstBatch);
+        create(complex, firstBatch);
+        assertThat(jdbc.queryForObject("select count(*) from patrol_occurrences where route_id=?",
+                Integer.class, route.route())).isEqualTo(1);
+        UUID occurrence = occurrence(complex, "2026-10-19T16:00:00-05:00");
+
+        Checkpoint replacementPoint = checkpoints.saveAndFlush(new Checkpoint(
+                complex, "Replacement", null, null, ADMIN, current.get()));
+        String updateBody = "{\"name\":\"Reconciled route\",\"active\":true,\"checkpointIds\":[\""
+                + replacementPoint.id + "\"]}";
+        mvc.perform(secured(put(root(complex) + "/patrol-routes/" + route.route())
+                .contentType(MediaType.APPLICATION_JSON).content(updateBody)))
+                .andExpect(status().isOk());
+        create(complex, firstBatch);
+        assertThat(jdbc.queryForObject(
+                "select checkpoint_id from occurrence_checkpoints where occurrence_id=?",
+                UUID.class, occurrence)).isEqualTo(replacementPoint.id);
+        assertThat(jdbc.queryForObject(
+                "select route_name_snapshot from patrol_occurrences where id=?",
+                String.class, occurrence)).isEqualTo("Reconciled route");
+
+        String replacement = "{\"weekStartDate\":\"2026-10-19\",\"routeIds\":[\"" + route.route()
+                + "\"],\"occurrences\":[" + entry(route.route(), "2026-10-19T18:00:00-05:00") + "]}";
+        create(complex, replacement);
+        assertThat(jdbc.queryForObject("select count(*) from patrol_occurrences where route_id=?",
+                Integer.class, route.route())).isEqualTo(1);
+        assertThat(jdbc.queryForObject("select scheduled_at from patrol_occurrences where route_id=?",
+                Timestamp.class, route.route()).toInstant())
+                .isEqualTo(Instant.parse("2026-10-19T23:00:00Z"));
+
+        String cancel = "{\"weekStartDate\":\"2026-10-19\",\"routeIds\":[\"" + route.route()
+                + "\"],\"occurrences\":[]}";
+        create(complex, cancel);
+        assertThat(jdbc.queryForObject("select count(*) from patrol_occurrences where route_id=?",
+                Integer.class, route.route())).isZero();
     }
 
     @Test void recomputesUnfrozenButRejectsWholeBatchAfterFreezeAndInvalidBodies() throws Exception {
@@ -206,7 +255,8 @@ class PatrolExecutionPostgresTests {
     @Test void startScansOrderReplacementIdempotencyAndCompletion() throws Exception {
         UUID complex = UUID.randomUUID(); authorized(complex, GUARD);
         Fixture route = route(complex, "Perimeter", 2);
-        create(complex, batch(entry(route.route(), "2026-10-19T10:00:00-05:00")));
+        create(complex, batch(entry(route.route(), "2026-10-19T10:00:00-05:00"),
+                entry(route.route(), "2026-10-19T12:00:00-05:00")));
         UUID occurrence = occurrence(complex, "2026-10-19T10:00:00-05:00");
         String start = root(complex) + "/patrol-occurrences/" + occurrence + "/start";
         mvc.perform(secured(post(start))).andExpect(status().isConflict())
@@ -247,6 +297,18 @@ class PatrolExecutionPostgresTests {
                 Integer.class, execution)).isEqualTo(2);
         mvc.perform(secured(get(root(complex) + "/patrol-executions/" + execution)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.completedAt").exists());
+        mvc.perform(secured(get(root(complex) + "/patrol-executions/mine")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].routeName").value("Perimeter"))
+                .andExpect(jsonPath("$[0].status").value("COMPLETED"));
+        mvc.perform(secured(delete(root(complex) + "/patrol-routes/" + route.route())))
+                .andExpect(status().isNoContent());
+        assertThat(routes.findById(route.route()).orElseThrow().active).isFalse();
+        assertThat(routes.findById(route.route()).orElseThrow().archived).isTrue();
+        assertThat(jdbc.queryForObject("select count(*) from patrol_occurrences where route_id=?",
+                Integer.class, route.route())).isEqualTo(1);
+        mvc.perform(secured(get(root(complex) + "/patrol-executions/mine")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1));
         mvc.perform(secured(get(root(complex) + "/patrol-executions/active"))).andExpect(status().isNoContent());
     }
 

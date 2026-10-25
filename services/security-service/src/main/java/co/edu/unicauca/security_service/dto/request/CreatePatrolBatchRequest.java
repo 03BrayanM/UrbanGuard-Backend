@@ -11,11 +11,14 @@ import java.util.UUID;
 
 public final class CreatePatrolBatchRequest {
     @NotNull private LocalDate weekStartDate;
-    @NotEmpty private List<@NotNull @Valid Entry> occurrences;
+    private List<@NotNull @Valid Entry> occurrences = List.of();
+    private List<@NotNull UUID> routeIds = List.of();
     public LocalDate getWeekStartDate() { return weekStartDate; }
     public void setWeekStartDate(LocalDate value) { weekStartDate = value; }
     public List<Entry> getOccurrences() { return occurrences; }
     public void setOccurrences(List<Entry> value) { occurrences = value; }
+    public List<UUID> getRouteIds() { return routeIds; }
+    public void setRouteIds(List<UUID> value) { routeIds = value; }
     @JsonAnySetter public void unknown(String name, Object value) { throw StrictRequestValue.bad(); }
 
     public static final class Entry {

@@ -55,6 +55,25 @@ public class PatrolJdbcRepository {
         return db.query("SELECT * FROM patrol_occurrences WHERE complex_id=? ORDER BY scheduled_at,id FOR UPDATE",
                 PatrolJdbcRepository::occurrence, complexId);
     }
+    public void deleteOccurrence(UUID occurrenceId) {
+        db.update("DELETE FROM patrol_occurrences WHERE id=?", occurrenceId);
+    }
+    public void updateOccurrenceRouteName(UUID occurrenceId, String routeName) {
+        db.update("UPDATE patrol_occurrences SET route_name_snapshot=? WHERE id=?", routeName, occurrenceId);
+    }
+    public void deleteOccurrencePoints(UUID occurrenceId) {
+        db.update("DELETE FROM occurrence_checkpoints WHERE occurrence_id=?", occurrenceId);
+    }
+    public void deleteUnstartedForRoute(UUID routeId, Instant now) {
+        db.update("DELETE FROM patrol_occurrences o WHERE o.route_id=? AND o.deadline_at>? "
+                + "AND NOT EXISTS (SELECT 1 FROM patrol_executions e WHERE e.occurrence_id=o.id)",
+                routeId, Timestamp.from(now));
+    }
+    public List<PatrolExecution> executionsForGuard(UUID complexId, UUID guardId, int limit) {
+        return db.query("SELECT * FROM patrol_executions WHERE complex_id=? AND guard_id=? "
+                        + "ORDER BY started_at DESC,id DESC LIMIT ?",
+                PatrolJdbcRepository::execution, complexId, guardId, limit);
+    }
     public List<PatrolOccurrence> range(UUID complexId, Instant from, Instant to) {
         return db.query("SELECT o.* FROM patrol_occurrences o JOIN patrol_routes r ON r.id = o.route_id WHERE o.complex_id=? AND r.active=TRUE AND o.scheduled_at>=? AND o.scheduled_at<? ORDER BY o.scheduled_at,o.id",
                 PatrolJdbcRepository::occurrence, complexId, Timestamp.from(from), Timestamp.from(to));

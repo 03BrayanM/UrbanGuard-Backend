@@ -5,6 +5,8 @@ import co.edu.unicauca.security_service.dto.response.PatrolOccurrenceView;
 import co.edu.unicauca.security_service.entity.Checkpoint;
 import co.edu.unicauca.security_service.entity.PatrolExecution;
 import co.edu.unicauca.security_service.entity.PatrolOccurrence;
+import co.edu.unicauca.security_service.entity.PatrolRoute;
+import co.edu.unicauca.security_service.entity.PatrolRouteSchedule;
 import co.edu.unicauca.security_service.entity.RouteCheckpoint;
 import co.edu.unicauca.security_service.exception.PatrolApiException;
 import co.edu.unicauca.security_service.repository.CheckpointRepository;
@@ -25,6 +27,8 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -57,7 +61,24 @@ public class PatrolOccurrenceStore {
         List<PatrolOccurrence> existing = db.allForUpdate(complexId);
         List<PatrolOccurrence> added = new ArrayList<>();
         Map<UUID, List<Checkpoint>> snapshots = new HashMap<>();
-        for (CreatePatrolBatchRequest.Entry entry : request.getOccurrences()) {
+        Set<String> requestedSchedules = new HashSet<>();
+        Set<UUID> requestedRoutes = new HashSet<>();
+        if (request.getRouteIds() != null) {
+            for (UUID routeId : request.getRouteIds()) {
+                var route = routes.findByIdAndComplexId(routeId, complexId)
+                        .orElseThrow(() -> new PatrolApiException(
+                                HttpStatus.NOT_FOUND, "ROUTE_NOT_FOUND", "Recorrido no encontrado"));
+                if (!route.active) {
+                    throw new PatrolApiException(HttpStatus.CONFLICT, "ROUTE_INACTIVE", "El recorrido está inactivo");
+                }
+                requestedRoutes.add(routeId);
+            }
+        }
+        if ((request.getOccurrences() == null || request.getOccurrences().isEmpty())
+                && requestedRoutes.isEmpty()) throw bad();
+        List<CreatePatrolBatchRequest.Entry> entries = request.getOccurrences() == null
+                ? List.of() : request.getOccurrences();
+        for (CreatePatrolBatchRequest.Entry entry : entries) {
             if (entry.getScheduledAt() == null || entry.getRouteId() == null) throw bad();
             OffsetDateTime requestedAt;
             try { requestedAt = OffsetDateTime.parse(entry.getScheduledAt()); }
@@ -69,20 +90,48 @@ public class PatrolOccurrenceStore {
                     || !local.toLocalDate().isBefore(week.plusDays(7))) throw bad();
             var route = routes.findByIdAndComplexId(entry.getRouteId(), complexId)
                     .orElseThrow(() -> new PatrolApiException(HttpStatus.NOT_FOUND, "ROUTE_NOT_FOUND", "Recorrido no encontrado"));
-            List<RouteCheckpoint> parts = links.findByRouteIdOrderByPositionAsc(route.id);
-            if (parts.isEmpty()) throw new PatrolApiException(HttpStatus.CONFLICT, "ROUTE_EMPTY", "Recorrido sin puntos");
-            List<Checkpoint> points = new ArrayList<>();
-            for (RouteCheckpoint part : parts) {
-                Checkpoint checkpoint = checkpoints.findLockedByIdAndComplexId(part.checkpointId, complexId)
-                        .orElseThrow(() -> new PatrolApiException(HttpStatus.NOT_FOUND, "CHECKPOINT_NOT_FOUND", "Punto no encontrado"));
-                points.add(checkpoint);
+            if (!route.active) {
+                throw new PatrolApiException(HttpStatus.CONFLICT, "ROUTE_INACTIVE", "El recorrido está inactivo");
             }
+            String scheduleKey = route.id + ":" + scheduled;
+            if (!requestedSchedules.add(scheduleKey)) throw bad();
+            requestedRoutes.add(route.id);
+            PatrolOccurrence sameSchedule = existing.stream()
+                    .filter(item -> item.routeId().equals(route.id) && item.scheduledAt().equals(scheduled))
+                    .findFirst().orElse(null);
+            if (sameSchedule != null) {
+                if (now.isBefore(sameSchedule.earliestStartAt())
+                        && db.byOccurrence(sameSchedule.id()).isEmpty()) {
+                    List<Checkpoint> points = routePoints(complexId, route);
+                    db.updateOccurrenceRouteName(sameSchedule.id(), route.name);
+                    db.deleteOccurrencePoints(sameSchedule.id());
+                    insertOccurrencePoints(sameSchedule.id(), complexId, points);
+                }
+                continue;
+            }
+            List<Checkpoint> points = routePoints(complexId, route);
             UUID id = UUID.randomUUID();
             added.add(new PatrolOccurrence(id, complexId, route.id, route.name,
                     scheduled, scheduled.minus(10, ChronoUnit.MINUTES), scheduled.plus(3, ChronoUnit.HOURS), now, actor));
             snapshots.put(id, points);
         }
+        Set<UUID> removedIds = new HashSet<>();
+        Instant freezeNow = clock.instant();
+        for (PatrolOccurrence old : existing) {
+            LocalDate occurrenceWeek = old.scheduledAt().atZone(ZONE)
+                    .toLocalDate().with(java.time.temporal.TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
+            if (!requestedRoutes.contains(old.routeId())
+                    || !occurrenceWeek.equals(week)
+                    || requestedSchedules.contains(old.routeId() + ":" + old.scheduledAt())
+                    || !freezeNow.isBefore(old.earliestStartAt())
+                    || db.byOccurrence(old.id()).isPresent()) {
+                continue;
+            }
+            db.deleteOccurrence(old.id());
+            removedIds.add(old.id());
+        }
         List<PatrolOccurrence> combined = new ArrayList<>(existing);
+        combined.removeIf(item -> removedIds.contains(item.id()));
         combined.addAll(added);
         combined.sort(Comparator.comparing(PatrolOccurrence::scheduledAt).thenComparing(PatrolOccurrence::id));
         Map<UUID, Instant> deadlines = new HashMap<>();
@@ -97,8 +146,8 @@ public class PatrolOccurrenceStore {
             }
             deadlines.put(current.id(), next == null ? current.scheduledAt().plus(3, ChronoUnit.HOURS) : next);
         }
-        Instant freezeNow = clock.instant();
         for (PatrolOccurrence old : existing) {
+            if (removedIds.contains(old.id())) continue;
             Instant deadline = deadlines.get(old.id());
             if (!deadline.equals(old.deadlineAt()) && !freezeNow.isBefore(old.earliestStartAt()))
                 throw new PatrolApiException(HttpStatus.CONFLICT, "SCHEDULE_CONFLICT",
@@ -110,11 +159,84 @@ public class PatrolOccurrenceStore {
             PatrolOccurrence value = candidate.withDeadline(deadlines.get(candidate.id()));
             db.insert(value);
             List<Checkpoint> points = snapshots.get(candidate.id());
-            for (int position = 0; position < points.size(); position++)
-                db.insertPoint(value.id(), complexId, points.get(position).id, position + 1, points.get(position).name);
+            insertOccurrencePoints(value.id(), complexId, points);
             result.add(view(value, null, now, null));
         }
         return result;
+    }
+
+    private List<Checkpoint> routePoints(UUID complexId, PatrolRoute route) {
+        List<RouteCheckpoint> parts = links.findByRouteIdOrderByPositionAsc(route.id);
+        if (parts.isEmpty()) {
+            throw new PatrolApiException(HttpStatus.CONFLICT, "ROUTE_EMPTY", "Recorrido sin puntos");
+        }
+        List<Checkpoint> points = new ArrayList<>();
+        for (RouteCheckpoint part : parts) {
+            Checkpoint checkpoint = checkpoints.findLockedByIdAndComplexId(part.checkpointId, complexId)
+                    .orElseThrow(() -> new PatrolApiException(
+                            HttpStatus.NOT_FOUND, "CHECKPOINT_NOT_FOUND", "Punto no encontrado"));
+            points.add(checkpoint);
+        }
+        return points;
+    }
+
+    private void insertOccurrencePoints(UUID occurrenceId, UUID complexId, List<Checkpoint> points) {
+        for (int position = 0; position < points.size(); position++) {
+            Checkpoint point = points.get(position);
+            db.insertPoint(occurrenceId, complexId, point.id, position + 1, point.name);
+        }
+    }
+
+    @Transactional
+    public void cancelUnstartedForRoute(UUID complexId, UUID routeId) {
+        db.lockCalendar(complexId);
+        Instant now = clock.instant();
+        db.deleteUnstartedForRoute(routeId, now);
+        List<PatrolOccurrence> remaining = db.allForUpdate(complexId);
+        for (int i = 0; i < remaining.size(); i++) {
+            PatrolOccurrence occurrence = remaining.get(i);
+            Instant next = null;
+            for (int j = i + 1; j < remaining.size(); j++) {
+                if (remaining.get(j).scheduledAt().isAfter(occurrence.scheduledAt())) {
+                    next = remaining.get(j).scheduledAt();
+                    break;
+                }
+            }
+            Instant deadline = next == null
+                    ? occurrence.scheduledAt().plus(3, ChronoUnit.HOURS)
+                    : next;
+            if (!deadline.equals(occurrence.deadlineAt()) && now.isBefore(occurrence.earliestStartAt())) {
+                db.deadline(occurrence.id(), deadline);
+            }
+        }
+    }
+
+    @Transactional
+    public void ensureScheduled(PatrolRoute route, List<PatrolRouteSchedule> schedules, int weeks) {
+        if (!route.active) return;
+        LocalDate currentMonday = clock.instant().atZone(ZONE).toLocalDate()
+                .with(java.time.temporal.TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
+        for (int weekOffset = 0; weekOffset < weeks; weekOffset++) {
+            LocalDate week = currentMonday.plusWeeks(weekOffset);
+            CreatePatrolBatchRequest batch = new CreatePatrolBatchRequest();
+            batch.setWeekStartDate(week);
+            batch.setRouteIds(List.of(route.id));
+            List<CreatePatrolBatchRequest.Entry> entries = new ArrayList<>();
+            for (PatrolRouteSchedule schedule : schedules) {
+                for (String dayValue : schedule.daysOfWeek.split(",")) {
+                    int day = Integer.parseInt(dayValue);
+                    LocalDate date = week.plusDays(day - 1L);
+                    OffsetDateTime scheduledAt = date.atTime(schedule.scheduleTime).atZone(ZONE).toOffsetDateTime();
+                    if (scheduledAt.toInstant().isBefore(clock.instant())) continue;
+                    CreatePatrolBatchRequest.Entry entry = new CreatePatrolBatchRequest.Entry();
+                    entry.setRouteId(route.id);
+                    entry.setScheduledAt(scheduledAt.toString());
+                    entries.add(entry);
+                }
+            }
+            batch.setOccurrences(entries);
+            create(route.complexId, route.createdBy, batch);
+        }
     }
 
     @Transactional(readOnly = true)
