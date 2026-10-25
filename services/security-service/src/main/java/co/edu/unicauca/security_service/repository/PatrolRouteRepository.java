@@ -8,5 +8,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface PatrolRouteRepository extends JpaRepository<PatrolRoute, UUID> {
     List<PatrolRoute> findByComplexIdOrderByCreatedAtDescIdDesc(UUID complexId);
+    List<PatrolRoute> findByActiveTrueAndArchivedFalse();
+    List<PatrolRoute> findByComplexIdAndArchivedFalseOrderByCreatedAtDescIdDesc(UUID complexId);
     Optional<PatrolRoute> findByIdAndComplexId(UUID id, UUID complexId);
 }

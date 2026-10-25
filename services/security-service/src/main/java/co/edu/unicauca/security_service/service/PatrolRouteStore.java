@@ -31,14 +31,17 @@ public class PatrolRouteStore {
     private final RouteCheckpointRepository links;
     private final CheckpointRepository checkpoints;
     private final PatrolRouteScheduleRepository scheduleRepository;
+    private final PatrolOccurrenceStore occurrences;
     private final Clock clock;
 
     public PatrolRouteStore(PatrolRouteRepository routes, RouteCheckpointRepository links,
-            CheckpointRepository checkpoints, PatrolRouteScheduleRepository scheduleRepository, Clock clock) {
+            CheckpointRepository checkpoints, PatrolRouteScheduleRepository scheduleRepository,
+            PatrolOccurrenceStore occurrences, Clock clock) {
         this.routes = routes;
         this.links = links;
         this.checkpoints = checkpoints;
         this.scheduleRepository = scheduleRepository;
+        this.occurrences = occurrences;
         this.clock = clock;
     }
 
@@ -46,7 +49,9 @@ public class PatrolRouteStore {
     public PatrolRouteView create(UUID complexId, CreatePatrolRouteRequest request, UUID actor) {
         Map<UUID, Checkpoint> locked = validateAndLockCheckpoints(complexId, request.getCheckpointIds());
         String name = normalizeName(request.getName());
-        PatrolRoute route = routes.saveAndFlush(new PatrolRoute(complexId, name, request.getDescription(), actor, clock.instant()));
+        PatrolRoute route = new PatrolRoute(complexId, name, request.getDescription(), actor, clock.instant());
+        route.active = request.getActive() == null || request.getActive();
+        routes.saveAndFlush(route);
         List<RouteCheckpointView> views = replaceRouteCheckpoints(complexId, route.id, request.getCheckpointIds(), locked);
         List<RouteScheduleView> scheduleViews = replaceRouteSchedules(complexId, route.id, request.getSchedules());
         return view(route, views, scheduleViews);
@@ -54,20 +59,19 @@ public class PatrolRouteStore {
 
     @Transactional(readOnly = true)
     public List<PatrolRouteView> list(UUID complexId) {
-        return routes.findByComplexIdOrderByCreatedAtDescIdDesc(complexId).stream()
+        return routes.findByComplexIdAndArchivedFalseOrderByCreatedAtDescIdDesc(complexId).stream()
                 .map(route -> view(route, linkedCheckpoints(route), linkedSchedules(route.id))).toList();
     }
 
     @Transactional(readOnly = true)
     public PatrolRouteView detail(UUID complexId, UUID routeId) {
-        PatrolRoute route = routes.findByIdAndComplexId(routeId, complexId).orElseThrow(PatrolRouteStore::routeNotFound);
+        PatrolRoute route = activeRecord(complexId, routeId);
         return view(route, linkedCheckpoints(route), linkedSchedules(route.id));
     }
 
     @Transactional
     public PatrolRouteView update(UUID complexId, UUID routeId, UpdatePatrolRouteRequest request) {
-        PatrolRoute route = routes.findByIdAndComplexId(routeId, complexId)
-                .orElseThrow(PatrolRouteStore::routeNotFound);
+        PatrolRoute route = activeRecord(complexId, routeId);
         Map<UUID, Checkpoint> locked = validateAndLockCheckpoints(complexId, request.getCheckpointIds());
         route.name = normalizeName(request.getName());
         route.description = request.getDescription();
@@ -75,6 +79,7 @@ public class PatrolRouteStore {
             route.active = request.getActive();
         }
         routes.saveAndFlush(route);
+        if (!route.active) occurrences.cancelUnstartedForRoute(complexId, route.id);
 
         links.deleteAll(links.findByRouteIdOrderByPositionAsc(route.id));
         List<RouteCheckpointView> views = replaceRouteCheckpoints(complexId, route.id, request.getCheckpointIds(), locked);
@@ -142,10 +147,10 @@ public class PatrolRouteStore {
 
     @Transactional
     public PatrolRouteView toggleActive(UUID complexId, UUID routeId, boolean active) {
-        PatrolRoute route = routes.findByIdAndComplexId(routeId, complexId)
-                .orElseThrow(PatrolRouteStore::routeNotFound);
+        PatrolRoute route = activeRecord(complexId, routeId);
         route.active = active;
         routes.saveAndFlush(route);
+        if (!active) occurrences.cancelUnstartedForRoute(complexId, route.id);
         return view(route, linkedCheckpoints(route), linkedSchedules(route.id));
     }
 
@@ -158,9 +163,17 @@ public class PatrolRouteStore {
     public void delete(UUID complexId, UUID routeId) {
         PatrolRoute route = routes.findByIdAndComplexId(routeId, complexId)
                 .orElseThrow(PatrolRouteStore::routeNotFound);
-        scheduleRepository.deleteByRouteId(route.id);
-        links.deleteAll(links.findByRouteIdOrderByPositionAsc(route.id));
-        routes.delete(route);
+        route.active = false;
+        route.archived = true;
+        routes.saveAndFlush(route);
+        occurrences.cancelUnstartedForRoute(complexId, route.id);
+    }
+
+    private PatrolRoute activeRecord(UUID complexId, UUID routeId) {
+        PatrolRoute route = routes.findByIdAndComplexId(routeId, complexId)
+                .orElseThrow(PatrolRouteStore::routeNotFound);
+        if (route.archived) throw routeNotFound();
+        return route;
     }
 
     private List<RouteCheckpointView> linkedCheckpoints(PatrolRoute route) {

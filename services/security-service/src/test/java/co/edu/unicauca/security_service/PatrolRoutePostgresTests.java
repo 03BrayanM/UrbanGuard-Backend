@@ -335,7 +335,11 @@ class PatrolRoutePostgresTests {
                 .header("Authorization", "Bearer " + TOKEN))
                 .andExpect(status().isNoContent());
 
-        assertThat(routes.findById(routeId)).isEmpty();
+        assertThat(routes.findById(routeId)).isPresent();
+        assertThat(routes.findById(routeId).orElseThrow().active).isFalse();
+        assertThat(routes.findById(routeId).orElseThrow().archived).isTrue();
+        mvc.perform(getRoute(complex, ""))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
     }
 
     @Test void createsRouteWithSchedulesAndListsThem() throws Exception {
@@ -393,7 +397,7 @@ class PatrolRoutePostgresTests {
         assertThat(scheduleRepo.findByRouteId(routeId)).isEmpty();
     }
 
-    @Test void deleteRouteAlsoCleansUpSchedules() throws Exception {
+    @Test void deleteRouteArchivesRouteAndPreservesSchedules() throws Exception {
         UUID complex = UUID.randomUUID(); admin(complex);
         var p1 = point(complex, "Del-A");
         String bodyWithSchedules = "{\"name\":\"Route To Delete\",\"checkpointIds\":[\"" + p1.id + "\"],"
@@ -408,8 +412,10 @@ class PatrolRoutePostgresTests {
                 .header("Authorization", "Bearer " + TOKEN))
                 .andExpect(status().isNoContent());
 
-        assertThat(routes.findById(routeId)).isEmpty();
-        assertThat(scheduleRepo.findByRouteId(routeId)).isEmpty();
+        assertThat(routes.findById(routeId)).isPresent();
+        assertThat(routes.findById(routeId).orElseThrow().active).isFalse();
+        assertThat(routes.findById(routeId).orElseThrow().archived).isTrue();
+        assertThat(scheduleRepo.findByRouteId(routeId)).hasSize(2);
     }
 
     @Test void createRouteWithEmptyScheduleListReturnsNoSchedules() throws Exception {

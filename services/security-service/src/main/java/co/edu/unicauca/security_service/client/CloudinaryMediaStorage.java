@@ -7,12 +7,15 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
 @Component
 public class CloudinaryMediaStorage implements MediaStorage {
+    private static final Logger log = LoggerFactory.getLogger(CloudinaryMediaStorage.class);
     private final Cloudinary cloudinary;
     private final boolean configured;
 
@@ -33,7 +36,11 @@ public class CloudinaryMediaStorage implements MediaStorage {
                     "resource_type", "image", "type", "authenticated", "public_id", publicId,
                     "overwrite", false, "transformation", "fl_force_strip"));
             return asset(result, publicId);
+        } catch (PatrolApiException ex) {
+            log.error("Cloudinary upload response failed image validation");
+            throw ex;
         } catch (Exception ex) {
+            log.error("Cloudinary image upload request failed ({})", ex.getClass().getSimpleName());
             throw unavailable();
         }
     }
@@ -49,8 +56,10 @@ public class CloudinaryMediaStorage implements MediaStorage {
             if (!(list.getFirst() instanceof Map<?, ?> resource)) throw unavailable();
             return Optional.of(asset(resource, publicId));
         } catch (PatrolApiException ex) {
+            log.error("Cloudinary lookup response failed image validation");
             throw ex;
         } catch (Exception ex) {
+            log.error("Cloudinary image lookup request failed ({})", ex.getClass().getSimpleName());
             throw unavailable();
         }
     }
@@ -64,8 +73,10 @@ public class CloudinaryMediaStorage implements MediaStorage {
             Object status = result.get("result");
             if (!"ok".equals(status) && !"not found".equals(status)) throw unavailable();
         } catch (PatrolApiException ex) {
+            log.error("Cloudinary delete response was not successful");
             throw ex;
         } catch (Exception ex) {
+            log.error("Cloudinary image deletion request failed ({})", ex.getClass().getSimpleName());
             throw unavailable();
         }
     }
@@ -80,6 +91,7 @@ public class CloudinaryMediaStorage implements MediaStorage {
                     ObjectUtils.asMap("resource_type", "image", "type", "authenticated",
                             "expires_at", expiresAt.getEpochSecond(), "attachment", false));
         } catch (Exception ex) {
+            log.error("Cloudinary private image access failed ({})", ex.getClass().getSimpleName());
             throw unavailable();
         }
     }

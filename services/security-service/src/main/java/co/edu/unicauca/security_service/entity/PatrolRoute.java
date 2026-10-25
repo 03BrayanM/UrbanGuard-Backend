@@ -15,6 +15,7 @@ public class PatrolRoute {
     @Column(nullable = false, length = 120) public String name;
     @Column(length = 500) public String description;
     @Column(nullable = false) public boolean active;
+    @Column(nullable = false) public boolean archived;
     @Column(name = "created_at", nullable = false) public Instant createdAt;
     @Column(name = "created_by", nullable = false) public UUID createdBy;
 
