@@ -1,6 +1,7 @@
 package co.edu.unicauca.security_service.service;
 
 import co.edu.unicauca.security_service.dto.request.CreatePatrolRouteRequest;
+import co.edu.unicauca.security_service.dto.request.RouteScheduleRequest;
 import co.edu.unicauca.security_service.dto.request.UpdatePatrolRouteRequest;
 import co.edu.unicauca.security_service.entity.PatrolRoute;
 import co.edu.unicauca.security_service.exception.CheckpointApiException;
@@ -19,7 +20,10 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.when;
 
 class PatrolRouteStoreArchivingTest {
@@ -38,8 +42,31 @@ class PatrolRouteStoreArchivingTest {
 
         assertThat(route.active).isFalse();
         assertThat(route.archived).isTrue();
+        verify(occurrences).lockAndValidateRouteDeletable(route.complexId, route.id);
         verify(routes).saveAndFlush(route);
         verify(occurrences).cancelUnstartedForRoute(route.complexId, route.id);
+    }
+
+    @Test
+    void refusesToArchiveRouteBeforeChangingItWhenAnOccurrenceIsOpen() {
+        PatrolRouteRepository routes = mock(PatrolRouteRepository.class);
+        PatrolOccurrenceStore occurrences = mock(PatrolOccurrenceStore.class);
+        PatrolRoute route = route();
+        when(routes.findByIdAndComplexId(route.id, route.complexId)).thenReturn(Optional.of(route));
+        doThrow(new co.edu.unicauca.security_service.exception.PatrolApiException(
+                org.springframework.http.HttpStatus.CONFLICT, "ROUTE_HAS_OPEN_OCCURRENCE",
+                "No se puede eliminar esta ronda"))
+                .when(occurrences).lockAndValidateRouteDeletable(route.complexId, route.id);
+
+        assertThatThrownBy(() -> store(routes, occurrences, mock(RouteCheckpointRepository.class),
+                mock(CheckpointRepository.class), mock(PatrolRouteScheduleRepository.class))
+                .delete(route.complexId, route.id))
+                .isInstanceOf(co.edu.unicauca.security_service.exception.PatrolApiException.class);
+
+        assertThat(route.active).isTrue();
+        assertThat(route.archived).isFalse();
+        verify(routes, never()).saveAndFlush(route);
+        verify(occurrences, never()).cancelUnstartedForRoute(route.complexId, route.id);
     }
 
     @Test
@@ -79,17 +106,21 @@ class PatrolRouteStoreArchivingTest {
     @Test
     void createHonorsInactiveFlagAndDefaultsNullToActive() {
         PatrolRouteRepository routes = mock(PatrolRouteRepository.class);
-        PatrolRouteStore store = store(routes, mock(PatrolOccurrenceStore.class),
-                mock(RouteCheckpointRepository.class), mock(CheckpointRepository.class),
-                mock(PatrolRouteScheduleRepository.class));
+        PatrolOccurrenceStore occurrences = mock(PatrolOccurrenceStore.class);
+        PatrolRouteScheduleRepository schedules = mock(PatrolRouteScheduleRepository.class);
+        PatrolRouteStore store = store(routes, occurrences,
+                mock(RouteCheckpointRepository.class), mock(CheckpointRepository.class), schedules);
         CreatePatrolRouteRequest inactiveRequest = routeRequest(false);
         CreatePatrolRouteRequest defaultRequest = routeRequest(null);
+        when(schedules.findByRouteId(org.mockito.ArgumentMatchers.any())).thenReturn(List.of());
 
         var inactive = store.create(UUID.randomUUID(), inactiveRequest, UUID.randomUUID());
         var active = store.create(UUID.randomUUID(), defaultRequest, UUID.randomUUID());
 
         assertThat(inactive.active()).isFalse();
         assertThat(active.active()).isTrue();
+        verify(occurrences, times(1)).ensureScheduled(org.mockito.ArgumentMatchers.argThat(route -> route.id.equals(active.routeId())),
+                org.mockito.ArgumentMatchers.anyList(), org.mockito.ArgumentMatchers.eq(4));
     }
 
     @Test
@@ -112,6 +143,51 @@ class PatrolRouteStoreArchivingTest {
 
         assertThat(route.active).isFalse();
         verify(occurrences).cancelUnstartedForRoute(route.complexId, route.id);
+    }
+
+    @Test
+    void updateSynchronizesOccurrencesAsPartOfTheRouteOperation() {
+        PatrolRouteRepository routes = mock(PatrolRouteRepository.class);
+        PatrolOccurrenceStore occurrences = mock(PatrolOccurrenceStore.class);
+        RouteCheckpointRepository links = mock(RouteCheckpointRepository.class);
+        PatrolRouteScheduleRepository schedules = mock(PatrolRouteScheduleRepository.class);
+        PatrolRoute route = route();
+        when(routes.findByIdAndComplexId(route.id, route.complexId)).thenReturn(Optional.of(route));
+        when(links.findByRouteIdOrderByPositionAsc(route.id)).thenReturn(List.of());
+        when(schedules.findByRouteId(route.id)).thenReturn(List.of());
+        UpdatePatrolRouteRequest request = new UpdatePatrolRouteRequest();
+        request.setName("Updated");
+        request.setCheckpointIds(List.of());
+        request.setSchedules(List.of(new RouteScheduleRequest("08:00", List.of(1))));
+
+        store(routes, occurrences, links, mock(CheckpointRepository.class), schedules)
+                .update(route.complexId, route.id, request);
+
+        verify(occurrences).lockAndValidateRouteEditable(route.complexId, route.id);
+        verify(occurrences).ensureScheduled(route, List.of(), 4);
+    }
+
+    @Test
+    void rejectsEditBeforePersistingAnyRouteChangesWhenAnOccurrenceIsOpen() {
+        PatrolRouteRepository routes = mock(PatrolRouteRepository.class);
+        PatrolOccurrenceStore occurrences = mock(PatrolOccurrenceStore.class);
+        PatrolRoute route = route();
+        when(routes.findByIdAndComplexId(route.id, route.complexId)).thenReturn(Optional.of(route));
+        doThrow(new co.edu.unicauca.security_service.exception.PatrolApiException(
+                org.springframework.http.HttpStatus.CONFLICT, "ROUTE_HAS_OPEN_OCCURRENCE",
+                "No se puede editar esta ronda"))
+                .when(occurrences).lockAndValidateRouteEditable(route.complexId, route.id);
+        UpdatePatrolRouteRequest request = new UpdatePatrolRouteRequest();
+        request.setName("Updated");
+        request.setCheckpointIds(List.of());
+
+        assertThatThrownBy(() -> store(routes, occurrences, mock(RouteCheckpointRepository.class),
+                mock(CheckpointRepository.class), mock(PatrolRouteScheduleRepository.class))
+                .update(route.complexId, route.id, request))
+                .isInstanceOf(co.edu.unicauca.security_service.exception.PatrolApiException.class);
+
+        assertThat(route.name).isEqualTo("Route");
+        verify(routes, never()).saveAndFlush(route);
     }
 
     @Test
@@ -145,6 +221,7 @@ class PatrolRouteStoreArchivingTest {
         CreatePatrolRouteRequest request = new CreatePatrolRouteRequest();
         request.setName("Route");
         request.setCheckpointIds(List.of());
+        request.setSchedules(List.of(new RouteScheduleRequest("08:00", List.of(1))));
         request.setActive(active);
         return request;
     }

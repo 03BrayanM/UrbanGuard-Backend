@@ -215,6 +215,45 @@ class PatrolOccurrenceSchedulingTest {
                 .isInstanceOf(PatrolApiException.class);
     }
 
+    @Test
+    void routeEditIsRejectedForAnOccurrenceThatCanAlreadyStart() {
+        PatrolJdbcRepository db = mock(PatrolJdbcRepository.class);
+        PatrolRoute route = route();
+        Instant scheduledAt = NOW.plusSeconds(300);
+        PatrolOccurrence open = new PatrolOccurrence(UUID.randomUUID(), route.complexId, route.id,
+                route.name, scheduledAt, NOW.minusSeconds(300), scheduledAt.plusSeconds(10800),
+                NOW.minusSeconds(3600), route.createdBy);
+        when(db.allForUpdate(route.complexId)).thenReturn(List.of(open));
+        when(db.byOccurrence(open.id())).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> store(db, mock(PatrolRouteRepository.class),
+                mock(RouteCheckpointRepository.class), mock(CheckpointRepository.class))
+                .lockAndValidateRouteEditable(route.complexId, route.id))
+                .isInstanceOf(PatrolApiException.class)
+                .satisfies(error -> {
+                    PatrolApiException apiError = (PatrolApiException) error;
+                    org.assertj.core.api.Assertions.assertThat(apiError.code())
+                            .isEqualTo("ROUTE_HAS_OPEN_OCCURRENCE");
+                    org.assertj.core.api.Assertions.assertThat(apiError.getMessage())
+                            .contains("ya está disponible");
+                });
+    }
+
+    @Test
+    void routeEditIsAllowedWhenOccurrenceWindowHasNotStarted() {
+        PatrolJdbcRepository db = mock(PatrolJdbcRepository.class);
+        PatrolRoute route = route();
+        Instant scheduledAt = NOW.plusSeconds(3600);
+        PatrolOccurrence pending = new PatrolOccurrence(UUID.randomUUID(), route.complexId, route.id,
+                route.name, scheduledAt, scheduledAt.minusSeconds(600), scheduledAt.plusSeconds(10800),
+                NOW, route.createdBy);
+        when(db.allForUpdate(route.complexId)).thenReturn(List.of(pending));
+        when(db.byOccurrence(pending.id())).thenReturn(Optional.empty());
+
+        store(db, mock(PatrolRouteRepository.class), mock(RouteCheckpointRepository.class),
+                mock(CheckpointRepository.class)).lockAndValidateRouteEditable(route.complexId, route.id);
+    }
+
     private static PatrolOccurrenceStore store(PatrolJdbcRepository db, PatrolRouteRepository routes,
             RouteCheckpointRepository links, CheckpointRepository checkpoints) {
         return new PatrolOccurrenceStore(db, routes, links, checkpoints, Clock.fixed(NOW, ZoneOffset.UTC));

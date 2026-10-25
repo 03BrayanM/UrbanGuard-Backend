@@ -397,6 +397,57 @@ class PatrolRoutePostgresTests {
         assertThat(scheduleRepo.findByRouteId(routeId)).isEmpty();
     }
 
+    @Test void editWithOpenOccurrenceIsRejectedWithoutChangingRoute() throws Exception {
+        UUID complex = UUID.randomUUID(); admin(complex);
+        var point = point(complex, "Open occurrence point");
+        mvc.perform(postRoute(complex, body("Protected route", point.id)))
+                .andExpect(status().isCreated());
+        UUID routeId = routes.findByComplexIdOrderByCreatedAtDescIdDesc(complex).getFirst().id;
+        Instant now = Instant.now();
+        Instant scheduledAt = now.plusSeconds(300);
+        jdbc.update("insert into patrol_occurrences(id,complex_id,route_id,route_name_snapshot,scheduled_at,"
+                        + "earliest_start_at,deadline_at,created_at,created_by) values (?,?,?,?,?,?,?,?,?)",
+                UUID.randomUUID(), complex, routeId, "Protected route",
+                java.sql.Timestamp.from(scheduledAt), java.sql.Timestamp.from(scheduledAt.minusSeconds(600)),
+                java.sql.Timestamp.from(scheduledAt.plusSeconds(10800)), java.sql.Timestamp.from(now), ACTOR);
+
+        String updateBody = "{\"name\":\"Changed route\",\"checkpointIds\":[\"" + point.id + "\"]}";
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                .put("/api/complexes/" + complex + "/patrol-routes/" + routeId)
+                .with(jwt().jwt(j -> j.tokenValue(TOKEN)))
+                .header("Authorization", "Bearer " + TOKEN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(updateBody))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("ROUTE_HAS_OPEN_OCCURRENCE"))
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("disponible")));
+
+        assertThat(routes.findById(routeId).orElseThrow().name).isEqualTo("Protected route");
+    }
+
+    @Test void failedOccurrenceReconciliationRollsBackRouteAndScheduleChanges() throws Exception {
+        UUID complex = UUID.randomUUID(); admin(complex);
+        var point = point(complex, "Atomic update point");
+        mvc.perform(postRoute(complex, body("Original route", point.id)))
+                .andExpect(status().isCreated());
+        UUID routeId = routes.findByComplexIdOrderByCreatedAtDescIdDesc(complex).getFirst().id;
+
+        String invalidScheduleBody = "{\"name\":\"Must roll back\",\"checkpointIds\":[\"" + point.id + "\"],"
+                + "\"schedules\":[{\"time\":\"23:59\",\"days\":[1]},"
+                + "{\"time\":\"23:59\",\"days\":[1]}]}";
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                .put("/api/complexes/" + complex + "/patrol-routes/" + routeId)
+                .with(jwt().jwt(j -> j.tokenValue(TOKEN)))
+                .header("Authorization", "Bearer " + TOKEN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(invalidScheduleBody))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_SCHEDULE"));
+
+        assertThat(routes.findById(routeId).orElseThrow().name).isEqualTo("Original route");
+        assertThat(scheduleRepo.findByRouteId(routeId)).isEmpty();
+    }
+
     @Test void deleteRouteArchivesRouteAndPreservesSchedules() throws Exception {
         UUID complex = UUID.randomUUID(); admin(complex);
         var p1 = point(complex, "Del-A");
@@ -416,6 +467,34 @@ class PatrolRoutePostgresTests {
         assertThat(routes.findById(routeId).orElseThrow().active).isFalse();
         assertThat(routes.findById(routeId).orElseThrow().archived).isTrue();
         assertThat(scheduleRepo.findByRouteId(routeId)).hasSize(2);
+    }
+
+    @Test void deleteWithOpenOccurrenceIsRejectedWithoutArchivingRoute() throws Exception {
+        UUID complex = UUID.randomUUID(); admin(complex);
+        var point = point(complex, "Delete protected point");
+        mvc.perform(postRoute(complex, body("Protected delete route", point.id)))
+                .andExpect(status().isCreated());
+        UUID routeId = routes.findByComplexIdOrderByCreatedAtDescIdDesc(complex).getFirst().id;
+        Instant now = Instant.now();
+        Instant scheduledAt = now.plusSeconds(300);
+        jdbc.update("insert into patrol_occurrences(id,complex_id,route_id,route_name_snapshot,scheduled_at,"
+                        + "earliest_start_at,deadline_at,created_at,created_by) values (?,?,?,?,?,?,?,?,?)",
+                UUID.randomUUID(), complex, routeId, "Protected delete route",
+                java.sql.Timestamp.from(scheduledAt), java.sql.Timestamp.from(scheduledAt.minusSeconds(600)),
+                java.sql.Timestamp.from(scheduledAt.plusSeconds(10800)), java.sql.Timestamp.from(now), ACTOR);
+
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                .delete("/api/complexes/" + complex + "/patrol-routes/" + routeId)
+                .with(jwt().jwt(j -> j.tokenValue(TOKEN)))
+                .header("Authorization", "Bearer " + TOKEN))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("ROUTE_HAS_OPEN_OCCURRENCE"))
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("eliminar")))
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("disponible")));
+
+        var unchanged = routes.findById(routeId).orElseThrow();
+        assertThat(unchanged.active).isTrue();
+        assertThat(unchanged.archived).isFalse();
     }
 
     @Test void createRouteWithEmptyScheduleListReturnsNoSchedules() throws Exception {

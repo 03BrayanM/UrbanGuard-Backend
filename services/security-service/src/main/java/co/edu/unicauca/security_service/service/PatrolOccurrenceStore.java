@@ -19,6 +19,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.time.DayOfWeek;
 import java.time.temporal.ChronoUnit;
 import java.time.format.DateTimeParseException;
@@ -42,6 +43,8 @@ public class PatrolOccurrenceStore {
     private final RouteCheckpointRepository links;
     private final CheckpointRepository checkpoints;
     private final Clock clock;
+    private static final DateTimeFormatter EDIT_LOCK_TIME =
+            DateTimeFormatter.ofPattern("EEEE d 'de' MMMM, HH:mm", java.util.Locale.forLanguageTag("es-CO"));
 
     public PatrolOccurrenceStore(PatrolJdbcRepository db, PatrolRouteRepository routes,
             RouteCheckpointRepository links, CheckpointRepository checkpoints, Clock clock) {
@@ -163,6 +166,41 @@ public class PatrolOccurrenceStore {
             result.add(view(value, null, now, null));
         }
         return result;
+    }
+
+    @Transactional
+    public void lockAndValidateRouteEditable(UUID complexId, UUID routeId) {
+        lockAndValidateRouteChange(complexId, routeId, "editar");
+    }
+
+    @Transactional
+    public void lockAndValidateRouteDeletable(UUID complexId, UUID routeId) {
+        lockAndValidateRouteChange(complexId, routeId, "eliminar");
+    }
+
+    private void lockAndValidateRouteChange(UUID complexId, UUID routeId, String action) {
+        db.lockCalendar(complexId);
+        Instant now = clock.instant();
+        for (PatrolOccurrence occurrence : db.allForUpdate(complexId)) {
+            if (!occurrence.routeId().equals(routeId)) continue;
+
+            PatrolExecution execution = db.byOccurrence(occurrence.id()).orElse(null);
+            boolean occurrenceOpen = !now.isBefore(occurrence.earliestStartAt())
+                    && now.isBefore(occurrence.deadlineAt());
+            boolean executionInProgress = execution != null && execution.completedAt() == null
+                    && now.isBefore(occurrence.deadlineAt());
+            if (!executionInProgress && (!occurrenceOpen || execution != null)) continue;
+
+            String scheduledAt = occurrence.scheduledAt().atZone(ZONE).format(EDIT_LOCK_TIME);
+            String deadlineAt = occurrence.deadlineAt().atZone(ZONE).format(EDIT_LOCK_TIME);
+            String message = "No se puede " + action + " esta ronda porque la ocurrencia del "
+                    + scheduledAt + " ya está disponible o en curso. Inténtalo después de las "
+                    + deadlineAt + ", cuando termine o venza.";
+            throw new PatrolApiException(HttpStatus.CONFLICT, "ROUTE_HAS_OPEN_OCCURRENCE", message,
+                    Map.of("occurrenceId", occurrence.id(), "scheduledAt", occurrence.scheduledAt(),
+                            "earliestStartAt", occurrence.earliestStartAt(),
+                            "deadlineAt", occurrence.deadlineAt()));
+        }
     }
 
     private List<Checkpoint> routePoints(UUID complexId, PatrolRoute route) {
