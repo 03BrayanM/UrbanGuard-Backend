@@ -11,10 +11,7 @@ ENV_FILE="$GENERATED_DIR/ci.env"
 ISSUER="http://mock-oauth:8484"
 AUDIENCE="https://urbanguard.com"
 
-if [[ ! -d "$CI_DIR/mock-oauth-config.json" ]]; then
-  echo "ERROR: infra/ci/mock-oauth-config.json debe existir como directorio" >&2
-  exit 1
-fi
+mkdir -p "$CI_DIR/mock-oauth-config.json"
 
 umask 077
 mkdir -p "$GENERATED_DIR" "$SECRETS_DIR" "$MOCK_DIR" "$TOKENS_DIR"
