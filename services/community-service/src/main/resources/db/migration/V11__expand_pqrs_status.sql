@@ -1,0 +1,3 @@
+ALTER TABLE pqrs DROP CONSTRAINT ck_pqrs_status;
+ALTER TABLE pqrs ADD CONSTRAINT ck_pqrs_status
+    CHECK (status IN ('SUBMITTED', 'IN_REVIEW', 'IN_PROGRESS', 'RESOLVED', 'CLOSED'));

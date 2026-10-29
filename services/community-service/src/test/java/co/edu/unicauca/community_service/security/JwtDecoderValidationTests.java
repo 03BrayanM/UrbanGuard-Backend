@@ -35,6 +35,7 @@ import co.edu.unicauca.community_service.service.VisitorInvitationValidationServ
 import co.edu.unicauca.community_service.service.VisitorInvitationValidationTransaction;
 import co.edu.unicauca.community_service.service.PqrsService;
 import co.edu.unicauca.community_service.service.PqrsTransaction;
+import co.edu.unicauca.community_service.service.PqrsQueryService;
 import co.edu.unicauca.community_service.repository.JoinCodeRepository;
 import co.edu.unicauca.community_service.repository.JoinRequestRepository;
 import co.edu.unicauca.community_service.repository.MembershipRepository;
@@ -88,6 +89,9 @@ class JwtDecoderValidationTests {
 
 	@MockitoBean
 	private PqrsTransaction pqrsTransaction;
+
+	@MockitoBean
+	private PqrsQueryService pqrsQueryService;
 
 	@MockitoBean
 	private ComplexCreationTransaction creation;

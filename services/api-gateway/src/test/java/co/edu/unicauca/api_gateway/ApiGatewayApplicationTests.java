@@ -18,6 +18,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.cloud.gateway.filter.ratelimit.RateLimiter;
+import org.springframework.cloud.gateway.route.RouteLocator;
 import org.springframework.cloud.gateway.filter.ratelimit.RedisRateLimiter;
 import org.springframework.cloud.gateway.config.GlobalCorsProperties;
 import org.springframework.test.context.ActiveProfiles;
@@ -93,6 +94,9 @@ class ApiGatewayApplicationTests {
 
     @Autowired
     private GlobalCorsProperties gatewayCors;
+
+    @Autowired
+    private RouteLocator routeLocator;
 
     @MockBean
     private RedisRateLimiter redisRateLimiter;
@@ -488,6 +492,36 @@ class ApiGatewayApplicationTests {
                 .header("Idempotency-Key", "pqrs-key-1").bodyValue(requestBody)
                 .exchange().expectStatus().isEqualTo(503);
         assertThat(communityCalls.get()).isEqualTo(before + 2);
+    }
+
+    @Test
+    void pqrsMineAndDetailGetRouteWithBearerAndWithoutClientInternalKey() {
+        var mineRoute = routeLocator.getRoutes()
+                .filter(route -> route.getId().equals("community-service-pqrs-mine")).blockFirst();
+        var detailRoute = routeLocator.getRoutes()
+                .filter(route -> route.getId().equals("community-service-pqrs-detail")).blockFirst();
+        assertThat(mineRoute).isNotNull();
+        assertThat(detailRoute).isNotNull();
+        assertThat(mineRoute.getOrder()).isLessThan(detailRoute.getOrder());
+        String bearer = "Bearer " + token(ISSUER, AUDIENCE, SIGNING_KEY, Instant.now().plusSeconds(300));
+        communityResponse.set(new DownstreamResponse(200, "[]",
+                Map.of("Content-Type", "application/json", "Cache-Control", "no-store")));
+        String mine = PQRS_PATH + "/mine";
+        String detail = PQRS_PATH + "/" + INVITATION_ID;
+        for (String path : new String[] {mine, detail}) {
+            int before = communityCalls.get();
+            webTestClient.get().uri(path).header("Authorization", bearer)
+                    .header("X-Internal-Key", "forged")
+                    .exchange().expectStatus().isOk()
+                    .expectHeader().valueEquals("Cache-Control", "no-store");
+            assertThat(communityCalls.get()).isEqualTo(before + 1);
+            assertThat(lastCommunityForwarded.get()).isEqualTo(new ForwardedRequest("GET", path, bearer));
+            assertThat(lastCommunityHeaders.get()).doesNotContainKey("X-Internal-Key");
+            webTestClient.get().uri(path).exchange().expectStatus().isUnauthorized();
+            assertThat(communityCalls.get()).isEqualTo(before + 1);
+        }
+        webTestClient.get().uri(PQRS_PATH).header("Authorization", bearer)
+                .exchange().expectStatus().isNotFound();
     }
 
     @Test
