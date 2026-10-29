@@ -18,6 +18,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.cloud.gateway.filter.ratelimit.RateLimiter;
+import org.springframework.cloud.gateway.route.RouteLocator;
 import org.springframework.cloud.gateway.filter.ratelimit.RedisRateLimiter;
 import org.springframework.cloud.gateway.config.GlobalCorsProperties;
 import org.springframework.test.context.ActiveProfiles;
@@ -53,6 +54,7 @@ class ApiGatewayApplicationTests {
     private static final String INVITATION_ID = "e2718ec7-73aa-48cd-90d8-70b5d8e58c09";
     private static final String JOIN_CODES_PATH = "/api/complexes/" + COMPLEX_ID + "/join-codes";
     private static final String GUARDS_PATH = "/api/complexes/" + COMPLEX_ID + "/guards";
+    private static final String PQRS_PATH = "/api/complexes/" + COMPLEX_ID + "/pqrs";
     private static final String VISITOR_INVITATIONS_PATH =
             "/api/complexes/" + COMPLEX_ID + "/visitor-invitations";
     private static final String VISITOR_INVITATION_PATH =
@@ -92,6 +94,9 @@ class ApiGatewayApplicationTests {
 
     @Autowired
     private GlobalCorsProperties gatewayCors;
+
+    @Autowired
+    private RouteLocator routeLocator;
 
     @MockBean
     private RedisRateLimiter redisRateLimiter;
@@ -453,6 +458,70 @@ class ApiGatewayApplicationTests {
         assertThat(communityCalls.get()).isEqualTo(communityBefore);
         assertThat(lastIdentityForwarded.get()).isEqualTo(
                 new ForwardedRequest("POST", "/api/users/me/password-change", bearer));
+    }
+
+    @Test
+    void pqrsPostRoutesOnlyWithJwtAndPreservesKeyWithoutInternalKeyOrRetry() {
+        String bearer = "Bearer " + token(ISSUER, AUDIENCE, SIGNING_KEY, Instant.now().plusSeconds(300));
+        String requestBody = "{\"type\":\"PETITION\",\"subject\":\"Luz\",\"description\":\"Revisar\"}";
+        communityResponse.set(new DownstreamResponse(201, "{\"status\":\"SUBMITTED\"}",
+                Map.of("Content-Type", "application/json", "Cache-Control", "no-store")));
+        int before = communityCalls.get();
+        webTestClient.post().uri(PQRS_PATH).header("Authorization", bearer)
+                .header("Idempotency-Key", "pqrs-key-1")
+                .header("X-Internal-Key", "forged")
+                .header("Content-Type", "application/json").bodyValue(requestBody)
+                .exchange().expectStatus().isCreated()
+                .expectHeader().valueEquals("Cache-Control", "no-store")
+                .expectBody().jsonPath("$.status").isEqualTo("SUBMITTED");
+        assertThat(communityCalls.get()).isEqualTo(before + 1);
+        assertThat(lastCommunityForwarded.get())
+                .isEqualTo(new ForwardedRequest("POST", PQRS_PATH, bearer));
+        assertThat(lastCommunityBody.get()).isEqualTo(requestBody);
+        assertThat(lastCommunityHeaders.get()).containsEntry("Idempotency-Key", "pqrs-key-1")
+                .doesNotContainKey("X-Internal-Key");
+
+        webTestClient.post().uri(PQRS_PATH).bodyValue(requestBody)
+                .exchange().expectStatus().isUnauthorized();
+        webTestClient.get().uri(PQRS_PATH).header("Authorization", bearer)
+                .exchange().expectStatus().isNotFound();
+        assertThat(communityCalls.get()).isEqualTo(before + 1);
+
+        failCommunity.set(true);
+        webTestClient.post().uri(PQRS_PATH).header("Authorization", bearer)
+                .header("Idempotency-Key", "pqrs-key-1").bodyValue(requestBody)
+                .exchange().expectStatus().isEqualTo(503);
+        assertThat(communityCalls.get()).isEqualTo(before + 2);
+    }
+
+    @Test
+    void pqrsMineAndDetailGetRouteWithBearerAndWithoutClientInternalKey() {
+        var mineRoute = routeLocator.getRoutes()
+                .filter(route -> route.getId().equals("community-service-pqrs-mine")).blockFirst();
+        var detailRoute = routeLocator.getRoutes()
+                .filter(route -> route.getId().equals("community-service-pqrs-detail")).blockFirst();
+        assertThat(mineRoute).isNotNull();
+        assertThat(detailRoute).isNotNull();
+        assertThat(mineRoute.getOrder()).isLessThan(detailRoute.getOrder());
+        String bearer = "Bearer " + token(ISSUER, AUDIENCE, SIGNING_KEY, Instant.now().plusSeconds(300));
+        communityResponse.set(new DownstreamResponse(200, "[]",
+                Map.of("Content-Type", "application/json", "Cache-Control", "no-store")));
+        String mine = PQRS_PATH + "/mine";
+        String detail = PQRS_PATH + "/" + INVITATION_ID;
+        for (String path : new String[] {mine, detail}) {
+            int before = communityCalls.get();
+            webTestClient.get().uri(path).header("Authorization", bearer)
+                    .header("X-Internal-Key", "forged")
+                    .exchange().expectStatus().isOk()
+                    .expectHeader().valueEquals("Cache-Control", "no-store");
+            assertThat(communityCalls.get()).isEqualTo(before + 1);
+            assertThat(lastCommunityForwarded.get()).isEqualTo(new ForwardedRequest("GET", path, bearer));
+            assertThat(lastCommunityHeaders.get()).doesNotContainKey("X-Internal-Key");
+            webTestClient.get().uri(path).exchange().expectStatus().isUnauthorized();
+            assertThat(communityCalls.get()).isEqualTo(before + 1);
+        }
+        webTestClient.get().uri(PQRS_PATH).header("Authorization", bearer)
+                .exchange().expectStatus().isNotFound();
     }
 
     @Test
@@ -899,7 +968,8 @@ class ApiGatewayApplicationTests {
                 lastCommunityBody.set(new String(requestBody, StandardCharsets.UTF_8));
                 Map<String, String> forwardedHeaders = new HashMap<>();
                 for (String header : new String[] {
-                        "Content-Type", "X-Gateway-Source", "X-User-Id", "X-User-Roles"
+                        "Content-Type", "X-Gateway-Source", "X-User-Id", "X-User-Roles",
+                        "Idempotency-Key", "X-Internal-Key"
                 }) {
                     String value = exchange.getRequestHeaders().getFirst(header);
                     if (value != null) {

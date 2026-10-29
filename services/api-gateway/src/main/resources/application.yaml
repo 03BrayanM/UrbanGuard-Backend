@@ -341,6 +341,66 @@ spring:
                 name: communityServiceCB
                 fallbackUri: forward:/fallback/community
 
+        # UG-32: creación de PQRS por residente; el POST nunca se reintenta.
+        - id: community-service-pqrs-create
+          uri: ${COMMUNITY_SERVICE_URI:http://localhost:8082}
+          predicates:
+            - Path=/api/complexes/{complexId}/pqrs
+            - Method=POST
+          filters:
+            - RemoveRequestHeader=X-Internal-Key
+            - AddRequestHeader=X-Gateway-Source, UrbanGuard-Gateway
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: 10
+                redis-rate-limiter.burstCapacity: 20
+                redis-rate-limiter.requestedTokens: 1
+                key-resolver: "#{@userKeyResolver}"
+            - name: CircuitBreaker
+              args:
+                name: communityServiceCB
+                fallbackUri: forward:/fallback/community
+
+        # UG-33: el literal mine precede al detalle para evitar ambigüedad de rutas.
+        - id: community-service-pqrs-mine
+          order: -1
+          uri: ${COMMUNITY_SERVICE_URI:http://localhost:8082}
+          predicates:
+            - Path=/api/complexes/{complexId}/pqrs/mine
+            - Method=GET
+          filters:
+            - RemoveRequestHeader=X-Internal-Key
+            - AddRequestHeader=X-Gateway-Source, UrbanGuard-Gateway
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: 10
+                redis-rate-limiter.burstCapacity: 20
+                redis-rate-limiter.requestedTokens: 1
+                key-resolver: "#{@userKeyResolver}"
+            - name: CircuitBreaker
+              args:
+                name: communityServiceCB
+                fallbackUri: forward:/fallback/community
+
+        - id: community-service-pqrs-detail
+          uri: ${COMMUNITY_SERVICE_URI:http://localhost:8082}
+          predicates:
+            - Path=/api/complexes/{complexId}/pqrs/{pqrsId}
+            - Method=GET
+          filters:
+            - RemoveRequestHeader=X-Internal-Key
+            - AddRequestHeader=X-Gateway-Source, UrbanGuard-Gateway
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: 10
+                redis-rate-limiter.burstCapacity: 20
+                redis-rate-limiter.requestedTokens: 1
+                key-resolver: "#{@userKeyResolver}"
+            - name: CircuitBreaker
+              args:
+                name: communityServiceCB
+                fallbackUri: forward:/fallback/community
+
         # Invitaciones de visitante UG-23/UG-88: colección (crear/listar)
         - id: community-service-visitor-invitations
           uri: ${COMMUNITY_SERVICE_URI:http://localhost:8082}
