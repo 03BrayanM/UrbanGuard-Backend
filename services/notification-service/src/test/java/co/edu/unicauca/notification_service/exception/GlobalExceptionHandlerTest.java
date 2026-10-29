@@ -44,6 +44,23 @@ class GlobalExceptionHandlerTest {
 	}
 
 	@Test
+	void preservesExplicitHttpStatusInsteadOfTurningItInto500() {
+		HttpServletRequest request = request();
+
+		ResponseEntity<ApiError> unauthorized = handler.handleResponseStatus(
+				new org.springframework.web.server.ResponseStatusException(HttpStatus.UNAUTHORIZED, "token inválido"),
+				request);
+		assertThat(unauthorized.getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+		assertThat(unauthorized.getBody().message()).isEqualTo("token inválido");
+
+		ResponseEntity<ApiError> missing = handler.handleMissingParameter(
+				new org.springframework.web.bind.MissingServletRequestParameterException("conjuntoId", "UUID"),
+				request);
+		assertThat(missing.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+		assertThat(missing.getBody().message()).contains("conjuntoId");
+	}
+
+	@Test
 	void validationHandlerListsFieldErrors() {
 		MethodArgumentNotValidException ex = mock(MethodArgumentNotValidException.class);
 		BindingResult binding = mock(BindingResult.class);

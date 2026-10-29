@@ -1,5 +1,6 @@
 package co.edu.unicauca.notification_service.messaging;
 
+import co.edu.unicauca.notification_service.service.InboxService;
 import co.edu.unicauca.notification_service.service.NotificationDispatcher;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -20,10 +21,12 @@ public class NotificationListener {
 	private static final Logger log = LoggerFactory.getLogger(NotificationListener.class);
 
 	private final NotificationDispatcher dispatcher;
+	private final InboxService inboxService;
 	private final ObjectMapper mapper;
 
-	public NotificationListener(NotificationDispatcher dispatcher, ObjectMapper mapper) {
+	public NotificationListener(NotificationDispatcher dispatcher, InboxService inboxService, ObjectMapper mapper) {
 		this.dispatcher = dispatcher;
+		this.inboxService = inboxService;
 		this.mapper = mapper;
 	}
 
@@ -37,6 +40,7 @@ public class NotificationListener {
 			log.warn("evento inválido descartado motivo={}", ex.getReason());
 			throw new AmqpRejectAndDontRequeueException(ex.getReason(), ex);
 		}
+		inboxService.persist(event);
 		dispatcher.dispatch(event);
 	}
 }

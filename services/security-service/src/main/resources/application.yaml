@@ -58,3 +58,6 @@ app:
   community:
     url: ${COMMUNITY_SERVICE_BASE_URL:http://localhost:8082}
     internal-key: ${INTERNAL_SHARED_SECRET:}
+  identity-service:
+    base-url: ${IDENTITY_SERVICE_BASE_URL:http://identity-service:8081}
+    internal-key: ${INTERNAL_SHARED_SECRET:}

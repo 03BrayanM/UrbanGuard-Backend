@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.UUID;
 
 import co.edu.unicauca.notification_service.config.SecurityConfig;
+import co.edu.unicauca.notification_service.exception.ApiErrorWriter;
 import co.edu.unicauca.notification_service.exception.GlobalExceptionHandler;
 import co.edu.unicauca.notification_service.service.DeviceTokenService;
 import org.junit.jupiter.api.Test;
@@ -30,7 +31,7 @@ import org.springframework.test.web.servlet.MockMvc;
 		"AUTH0_ISSUER_URI=https://issuer.test/",
 		"AUTH0_AUDIENCE=urbanguard-test"
 })
-@Import({SecurityConfig.class, GlobalExceptionHandler.class})
+@Import({SecurityConfig.class, GlobalExceptionHandler.class, ApiErrorWriter.class})
 class DeviceTokenControllerTest {
 
 	@Autowired

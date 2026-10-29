@@ -61,7 +61,8 @@ class PatrolExecutionHistoryTest {
 
     private static PatrolExecutionStore store(PatrolJdbcRepository db, PatrolOccurrenceStore occurrences) {
         return new PatrolExecutionStore(db, occurrences, mock(UidNormalizer.class),
-                Clock.fixed(NOW, ZoneOffset.UTC), mock(ObjectMapper.class));
+                Clock.fixed(NOW, ZoneOffset.UTC), mock(ObjectMapper.class), java.util.Optional.empty(),
+                java.util.Optional.empty(), java.util.Optional.empty());
     }
 
     private static PatrolExecution execution(UUID complexId, UUID guardId) {

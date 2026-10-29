@@ -61,6 +61,37 @@ class PatrolOccurrenceSchedulingTest {
     }
 
     @Test
+    void schedulesNewRouteInsideAnotherRoundsOpenWindowWithoutShorteningIt() {
+        PatrolJdbcRepository db = mock(PatrolJdbcRepository.class);
+        PatrolRouteRepository routes = mock(PatrolRouteRepository.class);
+        RouteCheckpointRepository links = mock(RouteCheckpointRepository.class);
+        CheckpointRepository checkpoints = mock(CheckpointRepository.class);
+        PatrolRoute route = route();
+        Checkpoint checkpoint = checkpoint(route.complexId);
+        Instant now = Instant.parse("2026-10-19T14:47:00Z");
+        Instant openScheduledAt = Instant.parse("2026-10-19T13:00:00Z");
+        PatrolOccurrence open = new PatrolOccurrence(UUID.randomUUID(), route.complexId, UUID.randomUUID(),
+                "Existing route", openScheduledAt, openScheduledAt.minusSeconds(600),
+                Instant.parse("2026-10-19T16:00:00Z"), NOW, route.createdBy);
+        when(db.allForUpdate(route.complexId)).thenReturn(List.of(open));
+        when(db.points(any())).thenReturn(List.of());
+        when(routes.findByIdAndComplexId(route.id, route.complexId)).thenReturn(Optional.of(route));
+        when(links.findByRouteIdOrderByPositionAsc(route.id))
+                .thenReturn(List.of(new RouteCheckpoint(route.id, checkpoint.id, route.complexId, 1)));
+        when(checkpoints.findLockedByIdAndComplexId(checkpoint.id, route.complexId))
+                .thenReturn(Optional.of(checkpoint));
+
+        new PatrolOccurrenceStore(db, routes, links, checkpoints, Clock.fixed(now, ZoneOffset.UTC))
+                .ensureScheduled(route,
+                        List.of(new PatrolRouteSchedule(route.id, route.complexId, LocalTime.of(10, 0), "1")), 4);
+
+        verify(db, times(4)).insert(any(PatrolOccurrence.class));
+        verify(db).insert(org.mockito.ArgumentMatchers.argThat(occurrence ->
+                occurrence.scheduledAt().equals(Instant.parse("2026-10-19T15:00:00Z"))));
+        verify(db, never()).deadline(eq(open.id()), any());
+    }
+
+    @Test
     void refreshesSnapshotInsteadOfDuplicatingAnUnstartedOccurrence() {
         PatrolJdbcRepository db = mock(PatrolJdbcRepository.class);
         PatrolRouteRepository routes = mock(PatrolRouteRepository.class);

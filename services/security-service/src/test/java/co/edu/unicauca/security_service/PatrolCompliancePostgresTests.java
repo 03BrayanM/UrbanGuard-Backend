@@ -4,12 +4,15 @@ import co.edu.unicauca.security_service.client.CommunityAuthorizationClient;
 import co.edu.unicauca.security_service.entity.Checkpoint;
 import co.edu.unicauca.security_service.entity.CheckpointTagAssignment;
 import co.edu.unicauca.security_service.entity.PatrolRoute;
+import co.edu.unicauca.security_service.entity.PatrolEventOutboxEntity;
 import co.edu.unicauca.security_service.exception.CheckpointApiException;
 import co.edu.unicauca.security_service.repository.CheckpointRepository;
 import co.edu.unicauca.security_service.repository.CheckpointTagRepository;
 import co.edu.unicauca.security_service.repository.PatrolComplianceRepository;
+import co.edu.unicauca.security_service.repository.PatrolEventOutboxJpaRepository;
 import co.edu.unicauca.security_service.repository.PatrolRouteRepository;
 import co.edu.unicauca.security_service.service.PatrolComplianceService;
+import co.edu.unicauca.security_service.service.PatrolTimeoutNotifier;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
@@ -24,6 +27,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -83,13 +87,17 @@ class PatrolCompliancePostgresTests {
     @Autowired JdbcTemplate jdbc;
     @Autowired CheckpointRepository checkpoints;
     @Autowired CheckpointTagRepository tags;
+    @Autowired PatrolEventOutboxJpaRepository eventOutbox;
     @Autowired PatrolRouteRepository routes;
     @Autowired PatrolComplianceService complianceService;
+    @Autowired PatrolTimeoutNotifier timeoutNotifier;
     @Autowired PlatformTransactionManager transactions;
     private final AtomicReference<Instant> current = new AtomicReference<>();
     private final AtomicInteger clockReads = new AtomicInteger();
 
     @BeforeEach void setUp() {
+        jdbc.update("delete from patrol_compliance_notifications");
+        jdbc.update("delete from patrol_event_outbox");
         jdbc.update("delete from scan_idempotency_records");
         jdbc.update("delete from checkpoint_scans");
         jdbc.update("delete from guard_active_claims");
@@ -149,6 +157,55 @@ class PatrolCompliancePostgresTests {
             jdbc.update("insert into checkpoint_scans(id,execution_id,occurrence_id,checkpoint_id,position,scanned_at,tag_assignment_id) values (?,?,?,?,?,?,?)",
                     UUID.randomUUID(), execution, fixture.occurrence(), fixture.points().get(i), i + 1,
                     at(scannedAt), fixture.assignments().get(i));
+    }
+
+    @Test void timeoutNotificationsCoverUnstartedAndUnfinishedPatrolsAndAreIdempotent() {
+        UUID complex = UUID.randomUUID();
+        Fixture notStarted = occurrence(complex, "Not started", "2026-10-20T08:00:00Z",
+                "2026-10-20T09:00:00Z", 2);
+        Fixture unfinished = occurrence(complex, "Unfinished", "2026-10-20T10:00:00Z",
+                "2026-10-20T11:00:00Z", 3);
+        UUID unfinishedExecution = execution(complex, unfinished, "2026-10-20T10:01:00Z", null);
+        scans(unfinishedExecution, unfinished, 1, "2026-10-20T10:30:00Z");
+
+        timeoutNotifier.notifyTimedOut();
+
+        assertThat(jdbc.queryForList(
+                "select type from patrol_compliance_notifications where complex_id = ?", String.class, complex))
+                .containsExactlyInAnyOrder("NOT_PERFORMED", "TIMEOUT");
+        List<String> payloads = jdbc.queryForList(
+                "select payload_json from patrol_event_outbox order by created_at", String.class);
+        assertThat(payloads).hasSize(2)
+                .anyMatch(payload -> payload.contains("\"reason\":\"NOT_PERFORMED\""))
+                .anyMatch(payload -> payload.contains("\"reason\":\"TIMEOUT\""));
+
+        timeoutNotifier.notifyTimedOut();
+
+        assertThat(jdbc.queryForObject("select count(*) from patrol_compliance_notifications", Integer.class))
+                .isEqualTo(2);
+        assertThat(jdbc.queryForObject("select count(*) from patrol_event_outbox", Integer.class)).isEqualTo(2);
+    }
+
+    @Test void pendingOutboxQueryFindsEventsPastPublishedHistoryAndSkipsActiveClaims() {
+        Instant now = current.get();
+        for (int i = 0; i < 25; i++) {
+            PatrolEventOutboxEntity published = new PatrolEventOutboxEntity(UUID.randomUUID(),
+                    "security.patrol.non_compliant", "{}", now.minusSeconds(100 + i));
+            published.publishedAt = now.minusSeconds(50);
+            eventOutbox.save(published);
+        }
+        PatrolEventOutboxEntity claimed = new PatrolEventOutboxEntity(UUID.randomUUID(),
+                "security.patrol.non_compliant", "{}", now.minusSeconds(30));
+        claimed.claimToken = UUID.randomUUID();
+        claimed.claimUntil = now.plusSeconds(60);
+        eventOutbox.save(claimed);
+        PatrolEventOutboxEntity pending = new PatrolEventOutboxEntity(UUID.randomUUID(),
+                "security.patrol.non_compliant", "{}", now);
+        eventOutbox.save(pending);
+
+        assertThat(eventOutbox.findPending(now, PageRequest.of(0, 20)))
+                .extracting(event -> event.eventId)
+                .containsExactly(pending.eventId);
     }
 
     @Test void listDerivesAllStatusesCountsGuardAndStableDescendingOrder() throws Exception {

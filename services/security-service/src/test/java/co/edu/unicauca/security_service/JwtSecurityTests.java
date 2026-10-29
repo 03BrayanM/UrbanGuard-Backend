@@ -56,6 +56,10 @@ class JwtSecurityTests {
     @MockitoBean co.edu.unicauca.security_service.service.PatrolComplianceService patrolComplianceService;
     @MockitoBean co.edu.unicauca.security_service.repository.PatrolJdbcRepository patrolJdbcRepository;
     @MockitoBean co.edu.unicauca.security_service.repository.PatrolComplianceRepository patrolComplianceRepository;
+    @MockitoBean co.edu.unicauca.security_service.repository.PatrolComplianceNotificationRepository complianceNotificationRepository;
+    @MockitoBean co.edu.unicauca.security_service.repository.PatrolEventOutboxJpaRepository patrolEventOutboxRepository;
+    @MockitoBean co.edu.unicauca.security_service.repository.PatrolGuardSnapshotRepository patrolGuardSnapshotRepository;
+    @MockitoBean org.springframework.jdbc.core.JdbcTemplate patrolTimeoutJdbcTemplate;
     @MockitoBean co.edu.unicauca.security_service.repository.PatrolReportRepository patrolReportRepository;
     @MockitoBean org.springframework.transaction.PlatformTransactionManager patrolReportTransactionManager;
     @MockitoBean CommunityAuthorizationClient communityAuthorizationClient;
