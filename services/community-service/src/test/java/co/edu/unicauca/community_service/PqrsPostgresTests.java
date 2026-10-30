@@ -23,11 +23,13 @@ import co.edu.unicauca.community_service.client.IdentityClient;
 import co.edu.unicauca.community_service.entity.Membership;
 import co.edu.unicauca.community_service.entity.MembershipRole;
 import co.edu.unicauca.community_service.entity.PqrsStatus;
+import co.edu.unicauca.community_service.entity.PqrsStatusHistory;
 import co.edu.unicauca.community_service.entity.PqrsType;
 import co.edu.unicauca.community_service.entity.ResidentialComplex;
 import co.edu.unicauca.community_service.repository.MembershipRepository;
 import co.edu.unicauca.community_service.repository.PqrsIdempotencyRepository;
 import co.edu.unicauca.community_service.repository.PqrsRepository;
+import co.edu.unicauca.community_service.repository.PqrsStatusHistoryRepository;
 import co.edu.unicauca.community_service.repository.ResidentialComplexRepository;
 import co.edu.unicauca.community_service.service.PqrsTransaction;
 import co.edu.unicauca.community_service.dto.request.CreatePqrsRequest;
@@ -81,6 +83,7 @@ class PqrsPostgresTests {
     @Autowired ResidentialComplexRepository complexes;
     @Autowired MembershipRepository memberships;
     @Autowired PqrsRepository pqrs;
+    @Autowired PqrsStatusHistoryRepository history;
     @Autowired PqrsIdempotencyRepository keys;
     @Autowired JdbcTemplate jdbc;
     @Autowired PqrsTransaction transaction;
@@ -452,24 +455,49 @@ class PqrsPostgresTests {
     }
 
     @Test
-    void detailReturnsDescriptionOnlyToOwnerAndHidesForeignRows() throws Exception {
+    void detailReturnsOwnHistoryWithoutAdminDataAndHidesForeignRows() throws Exception {
         UUID first = residentComplex("Detail-A").getId();
         UUID second = residentComplex("Detail-B").getId();
         UUID own = UUID.randomUUID();
         UUID foreign = UUID.randomUUID();
         UUID otherComplex = UUID.randomUUID();
-        insertPqrs(own, first, USER, PqrsStatus.RESOLVED, PqrsType.CLAIM, NOW);
+        insertPqrs(own, first, USER, PqrsStatus.RESOLVED, PqrsType.CLAIM, NOW.minusSeconds(120));
         insertPqrs(foreign, first, UUID.randomUUID(), PqrsStatus.SUBMITTED, PqrsType.PETITION, NOW);
         insertPqrs(otherComplex, second, USER, PqrsStatus.SUBMITTED, PqrsType.PETITION, NOW);
+        UUID adminId = UUID.randomUUID();
+        UUID earlierId = UUID.randomUUID();
+        UUID laterId = UUID.randomUUID();
+        history.saveAndFlush(new PqrsStatusHistory(laterId, own, PqrsStatus.IN_PROGRESS,
+                PqrsStatus.RESOLVED, "Se solucionó", adminId, NOW.minusSeconds(30)));
+        history.saveAndFlush(new PqrsStatusHistory(earlierId, own, PqrsStatus.SUBMITTED,
+                PqrsStatus.IN_PROGRESS, "Estamos revisando", adminId, NOW.minusSeconds(90)));
+        history.saveAndFlush(new PqrsStatusHistory(UUID.randomUUID(), foreign, PqrsStatus.SUBMITTED,
+                PqrsStatus.IN_PROGRESS, "Comentario de otro residente", adminId, NOW));
         String path = "/api/complexes/{complexId}/pqrs/{pqrsId}";
         String body = mvc.perform(get(path, first, own).header("Authorization", "Bearer " + TOKEN))
                 .andExpect(status().isOk())
                 .andExpect(result -> assertThat(result.getResponse().getHeader("Cache-Control")).isEqualTo("no-store"))
                 .andReturn().getResponse().getContentAsString();
         JsonNode detail = mapper.readTree(body);
-        assertThat(detail.size()).isEqualTo(6);
+        assertThat(detail.size()).isEqualTo(7);
         assertThat(detail.get("description").asText()).isEqualTo("Detalle");
         assertThat(detail.get("status").asText()).isEqualTo("RESOLVED");
+        assertThat(detail.get("history").size()).isEqualTo(2);
+        JsonNode firstUpdate = detail.get("history").get(0);
+        assertThat(firstUpdate.size()).isEqualTo(5);
+        assertThat(firstUpdate.get("id").asText()).isEqualTo(earlierId.toString());
+        assertThat(firstUpdate.get("fromStatus").asText()).isEqualTo("SUBMITTED");
+        assertThat(firstUpdate.get("toStatus").asText()).isEqualTo("IN_PROGRESS");
+        assertThat(firstUpdate.get("response").asText()).isEqualTo("Estamos revisando");
+        assertThat(firstUpdate.get("createdAt").asText()).isEqualTo(NOW.minusSeconds(90).toString());
+        assertThat(detail.get("history").get(1).get("id").asText()).isEqualTo(laterId.toString());
+        assertThat(detail.get("history").get(1).get("response").asText()).isEqualTo("Se solucionó");
+        assertThat(body).doesNotContain("Comentario de otro residente", "respondedBy", "adminResponse");
+        String emptyBody = mvc.perform(get(path, second, otherComplex)
+                        .header("Authorization", "Bearer " + TOKEN))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(mapper.readTree(emptyBody).get("history").isEmpty()).isTrue();
         for (UUID hidden : List.of(foreign, otherComplex, UUID.randomUUID())) {
             mvc.perform(get(path, first, hidden).header("Authorization", "Bearer " + TOKEN))
                     .andExpect(status().isNotFound())

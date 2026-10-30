@@ -8,6 +8,7 @@ import co.edu.unicauca.community_service.dto.request.UpdatePqrsStatusRequest;
 import co.edu.unicauca.community_service.dto.response.CreatePqrsResponse;
 import co.edu.unicauca.community_service.dto.response.PqrsAdminDetailResponse;
 import co.edu.unicauca.community_service.dto.response.PqrsAdminSummaryResponse;
+import co.edu.unicauca.community_service.dto.response.PqrsResidentDetailResponse;
 import co.edu.unicauca.community_service.dto.response.PqrsSummaryResponse;
 import co.edu.unicauca.community_service.service.PqrsAdminQueryService;
 import co.edu.unicauca.community_service.service.PqrsQueryService;
@@ -68,7 +69,7 @@ public class PqrsController {
     }
 
     @GetMapping("/{pqrsId}")
-    public ResponseEntity<CreatePqrsResponse> detail(@PathVariable UUID complexId,
+    public ResponseEntity<PqrsResidentDetailResponse> detail(@PathVariable UUID complexId,
             @PathVariable UUID pqrsId, @AuthenticationPrincipal Jwt jwt) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                 .body(queries.detail(complexId, pqrsId, jwt.getTokenValue()));
