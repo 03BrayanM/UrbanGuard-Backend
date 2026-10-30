@@ -26,7 +26,11 @@ public class FallbackController {
         return buildServiceUnavailable("El servicio de identidad no está disponible temporalmente.");
     }
 
-    @RequestMapping(value = "/community", method = {RequestMethod.GET, RequestMethod.POST})
+    // Incluye PATCH porque la gestión de PQRS cambia el estado con PATCH: el
+    // forward: conserva el método original y sin este mapeo un PATCH con el
+    // circuito abierto respondería 405 en vez del 503 consistente.
+    @RequestMapping(value = "/community",
+            method = {RequestMethod.GET, RequestMethod.POST, RequestMethod.PATCH})
     public ResponseEntity<Map<String, Object>> communityFallback() {
         return buildServiceUnavailable("El servicio de comunidad no está disponible temporalmente.");
     }

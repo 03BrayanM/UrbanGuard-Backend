@@ -18,6 +18,12 @@ public class GlobalExceptionHandler {
         return response(ex.getStatus(), ex.getMessage(), request);
     }
 
+    @ExceptionHandler(PqrsTransitionException.class)
+    ResponseEntity<ApiError> handlePqrsTransition(PqrsTransitionException ex, HttpServletRequest request) {
+        // La petición es válida, pero el estado actual ya no admite ese cambio.
+        return response(HttpStatus.CONFLICT, ex.getMessage(), request);
+    }
+
     @ExceptionHandler(DataIntegrityViolationException.class)
     ResponseEntity<ApiError> handleIntegrity(DataIntegrityViolationException ex, HttpServletRequest request) {
         // Carrera de creación (unique de clave natural): doble clic concurrente.

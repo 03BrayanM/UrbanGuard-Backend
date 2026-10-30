@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -371,16 +372,16 @@ class PqrsPostgresTests {
                 java.sql.Timestamp.from(NOW.plusSeconds(604800))))
                 .isInstanceOf(DataIntegrityViolationException.class);
         assertThat(jdbc.queryForObject("select count(*) from flyway_schema_history where success=true", Integer.class))
-                .isEqualTo(11);
+                .isEqualTo(12);
     }
 
     @Test
-    void v11AcceptsEveryApprovedStatusAndRejectsUnknownStatus() {
+    void statusConstraintAcceptsEveryApprovedStatusAndRejectsUnknownStatus() {
         UUID complexId = residentComplex("V11").getId();
         for (PqrsStatus value : PqrsStatus.values()) {
             insertPqrs(UUID.randomUUID(), complexId, USER, value, PqrsType.PETITION, NOW);
         }
-        assertThat(pqrs.count()).isEqualTo(5);
+        assertThat(pqrs.count()).isEqualTo(6);
         assertThatThrownBy(() -> jdbc.update("insert into pqrs "
                         + "(id,complex_id,author_id,type,subject,description,status,created_at) "
                         + "values (?,?,?,?,?,?,?,?)", UUID.randomUUID(), complexId, USER,
@@ -431,9 +432,9 @@ class PqrsPostgresTests {
         }
         for (PqrsType value : PqrsType.values()) {
             assertThat(list(complexId, "?type=" + value).size())
-                    .isEqualTo(value == PqrsType.PETITION ? 6 : 1);
+                    .isEqualTo(value == PqrsType.PETITION ? 7 : 1);
         }
-        assertThat(list(complexId, "").size()).isEqualTo(9);
+        assertThat(list(complexId, "").size()).isEqualTo(10);
         assertThat(list(complexId, "?status=CLOSED&type=CLAIM").size()).isZero();
         assertThat(list(complexId, "?status=IN_PROGRESS&type=CLAIM").size()).isEqualTo(1);
         mvc.perform(get("/api/complexes/{complexId}/pqrs/mine?status=BAD", complexId)
@@ -500,6 +501,261 @@ class PqrsPostgresTests {
                 .andExpect(status().isUnauthorized());
         mvc.perform(get("/api/complexes/{complexId}/pqrs/{pqrsId}", resident, UUID.randomUUID()))
                 .andExpect(status().isUnauthorized());
+    }
+
+    // ── Gestión administrativa (UG-xx) ───────────────────────────────────
+
+    @Test
+    void adminInboxListsEveryPqrsOfTheComplexOrderedByLastUpdate() throws Exception {
+        ResidentialComplex complex = complexWithRole("Admin-Inbox", MembershipRole.ADMIN);
+        UUID complexId = complex.getId();
+        UUID otherComplex = complexes.save(
+                new ResidentialComplex("Admin-Inbox-Other", "Street", "Popayán", 10)).getId();
+        UUID author = UUID.fromString("11111111-1111-1111-1111-111111111111");
+        when(identity.getUser(author)).thenReturn(new IdentityClient.UserDetails(
+                author.toString(), "ana@test.co", "Ana", "Pérez", "300", true, NOW, NOW));
+
+        UUID old = UUID.fromString("00000000-0000-0000-0000-0000000000a1");
+        UUID tiedLow = UUID.fromString("00000000-0000-0000-0000-0000000000a2");
+        UUID tiedHigh = UUID.fromString("00000000-0000-0000-0000-0000000000a3");
+        insertPqrsWithUpdate(old, complexId, author, PqrsStatus.SUBMITTED, PqrsType.PETITION,
+                NOW.minusSeconds(7200), NOW.minusSeconds(7200), null, null, null, null);
+        insertPqrsWithUpdate(tiedLow, complexId, author, PqrsStatus.IN_PROGRESS, PqrsType.CLAIM,
+                NOW.minusSeconds(3600), NOW, null, null, null, null);
+        insertPqrsWithUpdate(tiedHigh, complexId, author, PqrsStatus.RESOLVED, PqrsType.COMPLAINT,
+                NOW.minusSeconds(3600), NOW, "Resuelto", USER, NOW, NOW);
+        insertPqrsWithUpdate(UUID.randomUUID(), otherComplex, author, PqrsStatus.SUBMITTED,
+                PqrsType.PETITION, NOW, NOW, null, null, null, null);
+
+        JsonNode result = adminList(complexId, "");
+        assertThat(result.size()).isEqualTo(3);
+        assertThat(result.get(0).get("id").asText()).isEqualTo(tiedHigh.toString());
+        assertThat(result.get(1).get("id").asText()).isEqualTo(tiedLow.toString());
+        assertThat(result.get(2).get("id").asText()).isEqualTo(old.toString());
+
+        JsonNode first = result.get(0);
+        assertThat(first.size()).isEqualTo(12);
+        assertThat(first.get("authorId").asText()).isEqualTo(author.toString());
+        assertThat(first.get("authorName").asText()).isEqualTo("Ana Pérez");
+        assertThat(first.get("description").asText()).isEqualTo("Detalle");
+        assertThat(first.get("adminResponse").asText()).isEqualTo("Resuelto");
+        assertThat(first.get("updatedAt").asText()).isEqualTo(NOW.toString());
+        assertThat(first.get("resolvedAt").asText()).isEqualTo(NOW.toString());
+        assertThat(result.get(1).get("adminResponse").isNull()).isTrue();
+    }
+
+    @Test
+    void adminInboxFiltersByStatusAndTypeAndRejectsInvalidFilters() throws Exception {
+        UUID complexId = complexWithRole("Admin-Filters", MembershipRole.ADMIN).getId();
+        insertPqrs(UUID.randomUUID(), complexId, USER, PqrsStatus.SUBMITTED, PqrsType.PETITION, NOW);
+        insertPqrs(UUID.randomUUID(), complexId, USER, PqrsStatus.IN_PROGRESS, PqrsType.CLAIM, NOW);
+        insertPqrs(UUID.randomUUID(), complexId, USER, PqrsStatus.RESOLVED, PqrsType.CLAIM, NOW);
+
+        assertThat(adminList(complexId, "").size()).isEqualTo(3);
+        assertThat(adminList(complexId, "?status=IN_PROGRESS").size()).isEqualTo(1);
+        assertThat(adminList(complexId, "?type=CLAIM").size()).isEqualTo(2);
+        assertThat(adminList(complexId, "?status=RESOLVED&type=CLAIM").size()).isEqualTo(1);
+        assertThat(adminList(complexId, "?status=REJECTED").size()).isZero();
+
+        mvc.perform(get("/api/complexes/{complexId}/pqrs?status=BAD", complexId)
+                        .header("Authorization", "Bearer " + TOKEN))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400));
+        mvc.perform(get("/api/complexes/{complexId}/pqrs?type=BAD", complexId)
+                        .header("Authorization", "Bearer " + TOKEN))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400));
+    }
+
+    @Test
+    void adminInboxAndDetailRequireAdminRole() throws Exception {
+        UUID admin = complexWithRole("Admin-Access", MembershipRole.ADMIN).getId();
+        UUID resident = residentComplex("Resident-Access").getId();
+        UUID guard = complexWithRole("Guard-Access", MembershipRole.GUARD).getId();
+        UUID withoutMembership = complexes.save(
+                new ResidentialComplex("NoMember-Admin", "Street", "Popayán", 10)).getId();
+        for (UUID forbidden : List.of(resident, guard, withoutMembership)) {
+            mvc.perform(get("/api/complexes/{complexId}/pqrs", forbidden)
+                            .header("Authorization", "Bearer " + TOKEN))
+                    .andExpect(status().isForbidden());
+            mvc.perform(get("/api/complexes/{complexId}/pqrs/{pqrsId}/admin", forbidden, UUID.randomUUID())
+                            .header("Authorization", "Bearer " + TOKEN))
+                    .andExpect(status().isForbidden());
+            mvc.perform(updateRequest(forbidden, UUID.randomUUID(),
+                            "{\"status\":\"IN_PROGRESS\",\"response\":\"Ok\"}"))
+                    .andExpect(status().isForbidden());
+        }
+        mvc.perform(get("/api/complexes/{complexId}/pqrs", UUID.randomUUID())
+                        .header("Authorization", "Bearer " + TOKEN))
+                .andExpect(status().isNotFound());
+        mvc.perform(get("/api/complexes/{complexId}/pqrs", admin))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/complexes/{complexId}/pqrs/{pqrsId}/admin", admin, UUID.randomUUID()))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void adminUpdatesStatusRecordsResponseAndTraceability() throws Exception {
+        UUID complexId = complexWithRole("Admin-Update", MembershipRole.ADMIN).getId();
+        UUID pqrsId = UUID.randomUUID();
+        insertPqrs(pqrsId, complexId, USER, PqrsStatus.SUBMITTED, PqrsType.PETITION,
+                NOW.minusSeconds(3600));
+        when(identity.getUser(USER)).thenReturn(new IdentityClient.UserDetails(
+                USER.toString(), "ana@test.co", "Ana", "Pérez", "300", true, NOW, NOW));
+
+        JsonNode inProgress = updateStatus(complexId, pqrsId,
+                "{\"status\":\"IN_PROGRESS\",\"response\":\"  Estamos revisando  \"}");
+        assertThat(inProgress.get("status").asText()).isEqualTo("IN_PROGRESS");
+        assertThat(inProgress.get("adminResponse").asText()).isEqualTo("Estamos revisando");
+        assertThat(inProgress.get("respondedBy").asText()).isEqualTo(USER.toString());
+        assertThat(inProgress.get("respondedByName").asText()).isEqualTo("Ana Pérez");
+        assertThat(inProgress.get("respondedAt").asText()).isEqualTo(NOW.toString());
+        assertThat(inProgress.get("updatedAt").asText()).isEqualTo(NOW.toString());
+        assertThat(inProgress.get("resolvedAt").isNull()).isTrue();
+        assertThat(inProgress.get("history").size()).isEqualTo(1);
+        JsonNode entry = inProgress.get("history").get(0);
+        assertThat(entry.get("fromStatus").asText()).isEqualTo("SUBMITTED");
+        assertThat(entry.get("toStatus").asText()).isEqualTo("IN_PROGRESS");
+        assertThat(entry.get("response").asText()).isEqualTo("Estamos revisando");
+        assertThat(entry.get("respondedBy").asText()).isEqualTo(USER.toString());
+        assertThat(entry.get("respondedByName").asText()).isEqualTo("Ana Pérez");
+        assertThat(entry.get("createdAt").asText()).isEqualTo(NOW.toString());
+
+        when(clock.instant()).thenReturn(NOW.plusSeconds(60));
+        JsonNode resolved = updateStatus(complexId, pqrsId,
+                "{\"status\":\"RESOLVED\",\"response\":\"Luminaria reparada\"}");
+        assertThat(resolved.get("status").asText()).isEqualTo("RESOLVED");
+        assertThat(resolved.get("resolvedAt").asText()).isEqualTo(NOW.plusSeconds(60).toString());
+        assertThat(resolved.get("updatedAt").asText()).isEqualTo(NOW.plusSeconds(60).toString());
+        assertThat(resolved.get("history").size()).isEqualTo(2);
+        assertThat(resolved.get("history").get(0).get("toStatus").asText()).isEqualTo("IN_PROGRESS");
+        assertThat(resolved.get("history").get(1).get("toStatus").asText()).isEqualTo("RESOLVED");
+
+        mvc.perform(updateRequest(complexId, pqrsId,
+                        "{\"status\":\"IN_PROGRESS\",\"response\":\"Reabrir\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message")
+                        .value("No se puede cambiar una PQRS de RESOLVED a IN_PROGRESS"));
+
+        var stored = pqrs.findById(pqrsId).orElseThrow();
+        assertThat(stored.getStatus()).isEqualTo(PqrsStatus.RESOLVED);
+        assertThat(stored.getAdminResponse()).isEqualTo("Luminaria reparada");
+        assertThat(stored.getResolvedAt()).isEqualTo(NOW.plusSeconds(60));
+        assertThat(jdbc.queryForObject("select count(*) from pqrs_status_history", Integer.class))
+                .isEqualTo(2);
+    }
+
+    @Test
+    void adminUpdateValidatesBodyAndRejectsInvalidTransitions() throws Exception {
+        UUID complexId = complexWithRole("Admin-Validation", MembershipRole.ADMIN).getId();
+        UUID pqrsId = UUID.randomUUID();
+        insertPqrs(pqrsId, complexId, USER, PqrsStatus.SUBMITTED, PqrsType.PETITION, NOW);
+
+        for (String invalid : List.of(
+                "{}",
+                "{\"status\":\"IN_PROGRESS\"}",
+                "{\"status\":\"IN_PROGRESS\",\"response\":\"   \"}",
+                "{\"status\":\"IN_PROGRESS\",\"response\":\"" + "a".repeat(2001) + "\"}",
+                "{\"status\":\"UNKNOWN\",\"response\":\"Ok\"}",
+                "{\"status\":\"IN_PROGRESS\",\"response\":\"Ok\",\"adminId\":\""
+                        + UUID.randomUUID() + "\"}")) {
+            mvc.perform(updateRequest(complexId, pqrsId, invalid))
+                    .andExpect(status().isBadRequest());
+        }
+
+        mvc.perform(updateRequest(complexId, pqrsId,
+                        "{\"status\":\"SUBMITTED\",\"response\":\"Ok\"}"))
+                .andExpect(status().isConflict());
+
+        UUID otherComplex = complexWithRole("Admin-Validation-Other", MembershipRole.ADMIN).getId();
+        mvc.perform(updateRequest(otherComplex, pqrsId,
+                        "{\"status\":\"IN_PROGRESS\",\"response\":\"Ok\"}"))
+                .andExpect(status().isNotFound());
+        mvc.perform(updateRequest(complexId, UUID.randomUUID(),
+                        "{\"status\":\"IN_PROGRESS\",\"response\":\"Ok\"}"))
+                .andExpect(status().isNotFound());
+        mvc.perform(patch("/api/complexes/{complexId}/pqrs/{pqrsId}/status", complexId, pqrsId)
+                        .contentType("application/json")
+                        .content("{\"status\":\"IN_PROGRESS\",\"response\":\"Ok\"}"))
+                .andExpect(status().isUnauthorized());
+
+        assertThat(jdbc.queryForObject("select count(*) from pqrs_status_history", Integer.class))
+                .isZero();
+        assertThat(pqrs.findById(pqrsId).orElseThrow().getStatus()).isEqualTo(PqrsStatus.SUBMITTED);
+    }
+
+    @Test
+    void adminDetailReturnsFullTraceability() throws Exception {
+        UUID complexId = complexWithRole("Admin-Detail", MembershipRole.ADMIN).getId();
+        UUID pqrsId = UUID.randomUUID();
+        insertPqrs(pqrsId, complexId, USER, PqrsStatus.SUBMITTED, PqrsType.COMPLAINT,
+                NOW.minusSeconds(3600));
+        updateStatus(complexId, pqrsId,
+                "{\"status\":\"REJECTED\",\"response\":\"No corresponde al conjunto\"}");
+
+        JsonNode detail = adminDetail(complexId, pqrsId);
+        assertThat(detail.size()).isEqualTo(15);
+        assertThat(detail.get("description").asText()).isEqualTo("Detalle");
+        assertThat(detail.get("status").asText()).isEqualTo("REJECTED");
+        assertThat(detail.get("adminResponse").asText()).isEqualTo("No corresponde al conjunto");
+        assertThat(detail.get("respondedByName").asText()).isEqualTo("Administrador");
+        assertThat(detail.get("resolvedAt").isNull()).isTrue();
+        assertThat(detail.get("history").size()).isEqualTo(1);
+        assertThat(detail.get("history").get(0).get("toStatus").asText()).isEqualTo("REJECTED");
+
+        mvc.perform(get("/api/complexes/{complexId}/pqrs/{pqrsId}/admin", complexId, UUID.randomUUID())
+                        .header("Authorization", "Bearer " + TOKEN))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.message").value("PQRS no encontrada"));
+    }
+
+    private JsonNode adminList(UUID complexId, String query) throws Exception {
+        String response = mvc.perform(get("/api/complexes/{complexId}/pqrs" + query, complexId)
+                        .header("Authorization", "Bearer " + TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(result -> assertThat(result.getResponse().getHeader("Cache-Control"))
+                        .isEqualTo("no-store"))
+                .andReturn().getResponse().getContentAsString();
+        return mapper.readTree(response);
+    }
+
+    private JsonNode adminDetail(UUID complexId, UUID pqrsId) throws Exception {
+        String response = mvc.perform(get("/api/complexes/{complexId}/pqrs/{pqrsId}/admin",
+                                complexId, pqrsId)
+                        .header("Authorization", "Bearer " + TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(result -> assertThat(result.getResponse().getHeader("Cache-Control"))
+                        .isEqualTo("no-store"))
+                .andReturn().getResponse().getContentAsString();
+        return mapper.readTree(response);
+    }
+
+    private JsonNode updateStatus(UUID complexId, UUID pqrsId, String json) throws Exception {
+        String response = mvc.perform(updateRequest(complexId, pqrsId, json))
+                .andExpect(status().isOk())
+                .andExpect(result -> assertThat(result.getResponse().getHeader("Cache-Control"))
+                        .isEqualTo("no-store"))
+                .andReturn().getResponse().getContentAsString();
+        return mapper.readTree(response);
+    }
+
+    private org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder updateRequest(
+            UUID complexId, UUID pqrsId, String json) {
+        return patch("/api/complexes/{complexId}/pqrs/{pqrsId}/status", complexId, pqrsId)
+                .header("Authorization", "Bearer " + TOKEN)
+                .contentType("application/json").content(json);
+    }
+
+    private void insertPqrsWithUpdate(UUID id, UUID complexId, UUID authorId, PqrsStatus status,
+            PqrsType type, Instant createdAt, Instant updatedAt, String adminResponse,
+            UUID respondedBy, Instant respondedAt, Instant resolvedAt) {
+        jdbc.update("insert into pqrs (id,complex_id,author_id,type,subject,description,status,"
+                        + "created_at,updated_at,admin_response,responded_by,responded_at,resolved_at) "
+                        + "values (?,?,?,?,?,?,?,?,?,?,?,?,?)", id, complexId, authorId, type.name(),
+                "Asunto", "Detalle", status.name(), java.sql.Timestamp.from(createdAt),
+                updatedAt == null ? null : java.sql.Timestamp.from(updatedAt), adminResponse,
+                respondedBy, respondedAt == null ? null : java.sql.Timestamp.from(respondedAt),
+                resolvedAt == null ? null : java.sql.Timestamp.from(resolvedAt));
     }
 
     private JsonNode list(UUID complexId, String query) throws Exception {

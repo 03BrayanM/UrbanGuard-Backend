@@ -483,8 +483,6 @@ class ApiGatewayApplicationTests {
 
         webTestClient.post().uri(PQRS_PATH).bodyValue(requestBody)
                 .exchange().expectStatus().isUnauthorized();
-        webTestClient.get().uri(PQRS_PATH).header("Authorization", bearer)
-                .exchange().expectStatus().isNotFound();
         assertThat(communityCalls.get()).isEqualTo(before + 1);
 
         failCommunity.set(true);
@@ -520,8 +518,72 @@ class ApiGatewayApplicationTests {
             webTestClient.get().uri(path).exchange().expectStatus().isUnauthorized();
             assertThat(communityCalls.get()).isEqualTo(before + 1);
         }
+    }
+
+    @Test
+    void pqrsAdminListDetailAndStatusRoutesForwardWithBearerAndWithoutInternalKey() {
+        var listRoute = routeLocator.getRoutes()
+                .filter(route -> route.getId().equals("community-service-pqrs-admin-list")).blockFirst();
+        var adminDetailRoute = routeLocator.getRoutes()
+                .filter(route -> route.getId().equals("community-service-pqrs-admin-detail")).blockFirst();
+        var statusRoute = routeLocator.getRoutes()
+                .filter(route -> route.getId().equals("community-service-pqrs-status-update")).blockFirst();
+        var detailRoute = routeLocator.getRoutes()
+                .filter(route -> route.getId().equals("community-service-pqrs-detail")).blockFirst();
+        assertThat(listRoute).isNotNull();
+        assertThat(adminDetailRoute).isNotNull();
+        assertThat(statusRoute).isNotNull();
+        assertThat(detailRoute).isNotNull();
+        // Las rutas administrativas son más específicas que /pqrs/{pqrsId} y deben ganar.
+        assertThat(adminDetailRoute.getOrder()).isLessThan(detailRoute.getOrder());
+        assertThat(statusRoute.getOrder()).isLessThan(detailRoute.getOrder());
+
+        String bearer = "Bearer " + token(ISSUER, AUDIENCE, SIGNING_KEY, Instant.now().plusSeconds(300));
+        communityResponse.set(new DownstreamResponse(200, "[]",
+                Map.of("Content-Type", "application/json", "Cache-Control", "no-store")));
+
+        int before = communityCalls.get();
         webTestClient.get().uri(PQRS_PATH).header("Authorization", bearer)
-                .exchange().expectStatus().isNotFound();
+                .header("X-Internal-Key", "forged")
+                .exchange().expectStatus().isOk()
+                .expectHeader().valueEquals("Cache-Control", "no-store");
+        assertThat(communityCalls.get()).isEqualTo(before + 1);
+        assertThat(lastCommunityForwarded.get()).isEqualTo(new ForwardedRequest("GET", PQRS_PATH, bearer));
+        assertThat(lastCommunityHeaders.get()).doesNotContainKey("X-Internal-Key");
+
+        String adminDetail = PQRS_PATH + "/" + INVITATION_ID + "/admin";
+        webTestClient.get().uri(adminDetail).header("Authorization", bearer)
+                .header("X-Internal-Key", "forged")
+                .exchange().expectStatus().isOk();
+        assertThat(communityCalls.get()).isEqualTo(before + 2);
+        assertThat(lastCommunityForwarded.get()).isEqualTo(new ForwardedRequest("GET", adminDetail, bearer));
+        assertThat(lastCommunityHeaders.get()).doesNotContainKey("X-Internal-Key");
+
+        String statusPath = PQRS_PATH + "/" + INVITATION_ID + "/status";
+        String body = "{\"status\":\"IN_PROGRESS\",\"response\":\"En revisión\"}";
+        webTestClient.patch().uri(statusPath).header("Authorization", bearer)
+                .header("X-Internal-Key", "forged")
+                .header("Content-Type", "application/json").bodyValue(body)
+                .exchange().expectStatus().isOk();
+        assertThat(communityCalls.get()).isEqualTo(before + 3);
+        assertThat(lastCommunityForwarded.get()).isEqualTo(new ForwardedRequest("PATCH", statusPath, bearer));
+        assertThat(lastCommunityBody.get()).isEqualTo(body);
+        assertThat(lastCommunityHeaders.get()).doesNotContainKey("X-Internal-Key");
+
+        // Sin JWT ninguna de las rutas administrativas se expone.
+        int guarded = communityCalls.get();
+        webTestClient.get().uri(PQRS_PATH).exchange().expectStatus().isUnauthorized();
+        webTestClient.get().uri(adminDetail).exchange().expectStatus().isUnauthorized();
+        webTestClient.patch().uri(statusPath).header("Content-Type", "application/json")
+                .bodyValue(body).exchange().expectStatus().isUnauthorized();
+        assertThat(communityCalls.get()).isEqualTo(guarded);
+
+        // Un fallo del downstream no reintenta el cambio de estado.
+        failCommunity.set(true);
+        webTestClient.patch().uri(statusPath).header("Authorization", bearer)
+                .header("Content-Type", "application/json").bodyValue(body)
+                .exchange().expectStatus().isEqualTo(503);
+        assertThat(communityCalls.get()).isEqualTo(guarded + 1);
     }
 
     @Test
