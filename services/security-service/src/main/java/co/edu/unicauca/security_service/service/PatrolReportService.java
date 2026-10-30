@@ -53,11 +53,6 @@ public class PatrolReportService {
         this.identity = identity;
     }
 
-    public PatrolReportService(PatrolReportRepository repository, PatrolImageValidator images,
-            MediaStorage media, PlatformTransactionManager txManager, Clock clock, ObjectMapper json) {
-        this(repository, images, media, txManager, clock, json, null);
-    }
-
     private record Reserved(PatrolReportRepository.Reservation value, UUID occurrenceId, boolean fresh,
             PatrolReport.View replay) { }
 
