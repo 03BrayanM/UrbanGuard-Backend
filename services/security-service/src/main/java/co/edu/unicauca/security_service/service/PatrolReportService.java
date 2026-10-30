@@ -1,5 +1,6 @@
 package co.edu.unicauca.security_service.service;
 
+import co.edu.unicauca.security_service.client.IdentityClient;
 import co.edu.unicauca.security_service.client.MediaStorage;
 import co.edu.unicauca.security_service.dto.request.CreatePatrolReportRequest;
 import co.edu.unicauca.security_service.entity.PatrolReport;
@@ -20,6 +21,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -36,15 +38,24 @@ public class PatrolReportService {
     private final TransactionTemplate transaction;
     private final Clock clock;
     private final ObjectMapper json;
+    private final IdentityClient identity;
 
+    @Autowired
     public PatrolReportService(PatrolReportRepository repository, PatrolImageValidator images,
-            MediaStorage media, PlatformTransactionManager txManager, Clock clock, ObjectMapper json) {
+            MediaStorage media, PlatformTransactionManager txManager, Clock clock, ObjectMapper json,
+            IdentityClient identity) {
         this.repository = repository;
         this.images = images;
         this.media = media;
         this.transaction = new TransactionTemplate(txManager);
         this.clock = clock;
         this.json = json;
+        this.identity = identity;
+    }
+
+    public PatrolReportService(PatrolReportRepository repository, PatrolImageValidator images,
+            MediaStorage media, PlatformTransactionManager txManager, Clock clock, ObjectMapper json) {
+        this(repository, images, media, txManager, clock, json, null);
     }
 
     private record Reserved(PatrolReportRepository.Reservation value, UUID occurrenceId, boolean fresh,
@@ -56,7 +67,7 @@ public class PatrolReportService {
         PatrolImageValidator.Validated validated = images.validate(image);
         String hash = fingerprint(request, validated.sha256());
         Reserved reserved = transaction.execute(status -> reserve(complexId, guardId, request, key, hash));
-        if (reserved.replay() != null) return reserved.replay();
+        if (reserved.replay() != null) return withGuardName(reserved.replay());
         var reservation = reserved.value();
         MediaStorage.Asset asset = null;
         boolean finalizationAttempted = false;
@@ -81,7 +92,7 @@ public class PatrolReportService {
                     confirmed.width(), confirmed.height());
             finalizationAttempted = true;
             transaction.executeWithoutResult(status -> finalizeReport(reservation, report));
-            return report.view();
+            return withGuardName(report.view());
         } catch (RuntimeException ex) {
             if (!finalizationAttempted) {
                 if (asset != null) compensate(reservation, asset);
@@ -182,17 +193,26 @@ public class PatrolReportService {
     public List<PatrolReport.View> mine(UUID complexId, UUID guardId, LocalDate from, LocalDate to) {
         Instant[] range = range(from, to);
         return repository.list(complexId, guardId, null, range[0], range[1]).stream()
-                .map(PatrolReport::view).toList();
+                .map(PatrolReport::view)
+                .map(this::withGuardName)
+                .toList();
     }
 
     public List<PatrolReport.View> all(UUID complexId, UUID executionId, LocalDate from, LocalDate to) {
         Instant[] range = range(from, to);
         return repository.list(complexId, null, executionId, range[0], range[1]).stream()
-                .map(PatrolReport::view).toList();
+                .map(PatrolReport::view)
+                .map(this::withGuardName)
+                .toList();
     }
 
     public PatrolReport.View detail(UUID complexId, UUID reportId, UUID actor, boolean admin) {
-        return owned(complexId, reportId, actor, admin).view();
+        return withGuardName(owned(complexId, reportId, actor, admin).view());
+    }
+
+    private PatrolReport.View withGuardName(PatrolReport.View view) {
+        String guardName = identity == null ? null : identity.guardName(view.guardId());
+        return view.withGuardName(guardName);
     }
 
     public PatrolReport.ImageAccess imageAccess(UUID complexId, UUID reportId, UUID actor, boolean admin) {
