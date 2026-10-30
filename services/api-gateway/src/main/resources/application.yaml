@@ -648,7 +648,7 @@ spring:
         - id: notification-service-inbox
           uri: ${NOTIFICATION_SERVICE_URI:http://localhost:8084}
           predicates:
-            - Path=/api/notifications, /api/notifications/**, /api/notifications/unread-count
+            - Path=/api/notifications, /api/notifications/{id}/leida, /api/notifications/leidas, /api/notifications/unread-count
             - Method=GET,PATCH
           filters:
             - AddRequestHeader=X-Gateway-Source, UrbanGuard-Gateway
