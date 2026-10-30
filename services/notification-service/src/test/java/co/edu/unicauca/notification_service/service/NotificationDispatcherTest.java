@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -26,6 +27,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DataIntegrityViolationException;
 
@@ -175,11 +177,43 @@ class NotificationDispatcherTest {
 				List.of(new PushSender.PushOutcome(token.getId(), NotificationDelivery.SENT, "m-1", null)));
 		when(processed.save(any())).thenThrow(new DataIntegrityViolationException("dup"));
 
-		// El choque de PK significa que otro worker ya registró el evento: se
-		// traga como duplicado, sin propagar el error ni repetir el envío.
 		assertThatCode(() -> dispatcher.dispatch(event)).doesNotThrowAnyException();
 		verify(deliveries).save(any(NotificationDelivery.class));
 		verify(processed).save(any(ProcessedEvent.class));
+	}
+
+	@Test
+	void dispatchesToMultipleUserIdsAndIsIdempotent() {
+		UUID conjunto = UUID.randomUUID();
+		UUID user1 = UUID.randomUUID();
+		UUID user2 = UUID.randomUUID();
+		DeviceToken t1 = DeviceToken.register(user1, conjunto, "RESIDENT", "f1", null);
+		DeviceToken t2 = DeviceToken.register(user2, conjunto, "RESIDENT", "f2", null);
+		when(tokens.findByConjuntoIdAndUserIdInAndActiveTrue(eq(conjunto), any(List.class))).thenReturn(List.of(t1, t2));
+		when(deliveries.findSentTokenIdsByEventId(any(UUID.class))).thenReturn(List.of());
+		when(sender.sendBatch(any(List.class), any(PushSender.PushContent.class)))
+				.thenAnswer(call -> {
+					List<PushSender.PushTarget> targets = call.getArgument(0);
+					return targets.stream()
+							.map(target -> new PushSender.PushOutcome(target.tokenId(), NotificationDelivery.SENT, "m-" + target.tokenId(), null))
+							.toList();
+				});
+		UUID eventId = UUID.randomUUID();
+		when(processed.existsById(eventId)).thenReturn(false, true);
+		EventContract.DomainEvent event = new EventContract.DomainEvent(
+				eventId,
+				"announcements.published",
+				Instant.now(),
+				conjunto,
+				new EventContract.Audience(EventContract.AudienceType.USER, List.of(user1, user2), null),
+				new EventContract.Notification("Nuevo comunicado", "Título de prueba", "announcements", "NORMAL"),
+				Map.of("deepLink", "urbanguard://news", "announcementId", UUID.randomUUID().toString()));
+		dispatcher.dispatch(event);
+		dispatcher.dispatch(event);
+		ArgumentCaptor<List<PushSender.PushTarget>> captor = ArgumentCaptor.forClass(List.class);
+		verify(sender, Mockito.times(1)).sendBatch(captor.capture(), any(PushSender.PushContent.class));
+		assertThat(captor.getValue()).hasSize(2);
+		verify(processed, Mockito.times(1)).save(any(ProcessedEvent.class));
 	}
 
 	private EventContract.DomainEvent roleEvent(String role) {
