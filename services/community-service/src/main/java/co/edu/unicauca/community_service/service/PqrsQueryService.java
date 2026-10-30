@@ -4,7 +4,7 @@ import java.util.List;
 import java.util.UUID;
 
 import co.edu.unicauca.community_service.client.IdentityClient;
-import co.edu.unicauca.community_service.dto.response.CreatePqrsResponse;
+import co.edu.unicauca.community_service.dto.response.PqrsResidentDetailResponse;
 import co.edu.unicauca.community_service.dto.response.PqrsSummaryResponse;
 import co.edu.unicauca.community_service.entity.MembershipRole;
 import co.edu.unicauca.community_service.entity.Pqrs;
@@ -13,9 +13,11 @@ import co.edu.unicauca.community_service.entity.PqrsType;
 import co.edu.unicauca.community_service.exception.ApiException;
 import co.edu.unicauca.community_service.repository.MembershipRepository;
 import co.edu.unicauca.community_service.repository.PqrsRepository;
+import co.edu.unicauca.community_service.repository.PqrsStatusHistoryRepository;
 import co.edu.unicauca.community_service.repository.ResidentialComplexRepository;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -24,13 +26,16 @@ public class PqrsQueryService {
     private final ResidentialComplexRepository complexes;
     private final MembershipRepository memberships;
     private final PqrsRepository pqrs;
+    private final PqrsStatusHistoryRepository history;
 
     public PqrsQueryService(IdentityClient identity, ResidentialComplexRepository complexes,
-            MembershipRepository memberships, PqrsRepository pqrs) {
+            MembershipRepository memberships, PqrsRepository pqrs,
+            PqrsStatusHistoryRepository history) {
         this.identity = identity;
         this.complexes = complexes;
         this.memberships = memberships;
         this.pqrs = pqrs;
+        this.history = history;
     }
 
     @Transactional(readOnly = true)
@@ -54,12 +59,13 @@ public class PqrsQueryService {
         return matches.stream().map(PqrsSummaryResponse::from).toList();
     }
 
-    @Transactional(readOnly = true)
-    public CreatePqrsResponse detail(UUID complexId, UUID pqrsId, String bearer) {
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public PqrsResidentDetailResponse detail(UUID complexId, UUID pqrsId, String bearer) {
         UUID authorId = authorizedAuthor(complexId, bearer);
-        return pqrs.findByIdAndComplex_IdAndAuthorId(pqrsId, complexId, authorId)
-                .map(CreatePqrsResponse::from)
+        Pqrs own = pqrs.findByIdAndComplex_IdAndAuthorId(pqrsId, complexId, authorId)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "PQRS no encontrada"));
+        return PqrsResidentDetailResponse.from(own,
+                history.findByPqrsIdOrderByCreatedAtAscIdAsc(own.getId()));
     }
 
     private UUID authorizedAuthor(UUID complexId, String bearer) {
