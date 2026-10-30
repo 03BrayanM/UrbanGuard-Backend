@@ -1,5 +1,6 @@
 package co.edu.unicauca.security_service.service;
 
+import co.edu.unicauca.security_service.client.IdentityClient;
 import co.edu.unicauca.security_service.client.MediaStorage;
 import co.edu.unicauca.security_service.dto.request.CreatePatrolReportRequest;
 import co.edu.unicauca.security_service.exception.PatrolApiException;
@@ -58,6 +59,6 @@ class PatrolReportCategoryTest {
     private static PatrolReportService service(PatrolImageValidator images) {
         return new PatrolReportService(mock(PatrolReportRepository.class), images, mock(MediaStorage.class),
                 mock(PlatformTransactionManager.class), Clock.fixed(Instant.EPOCH, ZoneOffset.UTC),
-                mock(ObjectMapper.class));
+                mock(ObjectMapper.class), mock(IdentityClient.class));
     }
 }
