@@ -37,8 +37,9 @@ public class InboxService {
 
 	@Transactional
 	public void persist(EventContract.DomainEvent event) {
-		String deepLink = event.data().get("deepLink");
-		String dataJson = serializeData(event.data());
+		Map<String, String> data = event.data();
+		String deepLink = data == null ? null : data.get("deepLink");
+		String dataJson = serializeData(data);
 		Instant createdAt = event.occurredAt() != null ? event.occurredAt() : Instant.now();
 
 		switch (event.audience().type()) {
