@@ -61,6 +61,8 @@ class JwtSecurityTests {
     co.edu.unicauca.notification_service.repository.ProcessedEventRepository processedEvents;
     @MockitoBean
     co.edu.unicauca.notification_service.repository.NotificationDeliveryRepository deliveries;
+    @MockitoBean
+    co.edu.unicauca.notification_service.repository.InboxNotificationRepository inbox;
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {

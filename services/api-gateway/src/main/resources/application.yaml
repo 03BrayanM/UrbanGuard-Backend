@@ -622,9 +622,9 @@ spring:
                 fallbackUri: forward:/fallback/community
 
         # ───────────────────────────────────────────────────────
-        # NOTIFICATION SERVICE — registro de tokens de dispositivo
+        # NOTIFICATION SERVICE
         # ───────────────────────────────────────────────────────
-        - id: notification-service
+        - id: notification-service-device-token
           uri: ${NOTIFICATION_SERVICE_URI:http://localhost:8084}
           predicates:
             - Path=/api/notifications/device-token
@@ -645,6 +645,36 @@ spring:
               args:
                 name: notificationServiceCB
                 fallbackUri: forward:/fallback/notification
+        - id: notification-service-inbox
+          uri: ${NOTIFICATION_SERVICE_URI:http://localhost:8084}
+          predicates:
+            - Path=/api/notifications, /api/notifications/{id}/leida, /api/notifications/leidas, /api/notifications/unread-count
+            - Method=GET,PATCH
+          filters:
+            - AddRequestHeader=X-Gateway-Source, UrbanGuard-Gateway
+            - AddResponseHeader=X-Gateway-Version, 1.0.0
+
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: 10
+                redis-rate-limiter.burstCapacity: 20
+                redis-rate-limiter.requestedTokens: 1
+                key-resolver: "#{@userKeyResolver}"
+
+            - name: CircuitBreaker
+              args:
+                name: notificationServiceCB
+                fallbackUri: forward:/fallback/notification
+            - name: Retry
+              args:
+                retries: 3
+                statuses: BAD_GATEWAY, SERVICE_UNAVAILABLE, GATEWAY_TIMEOUT
+                methods: GET
+                backoff:
+                  firstBackoff: 100ms
+                  maxBackoff: 1000ms
+                  factor: 2
+                  basedOnPreviousValue: true
 
 # ─────────────────────────────────────────────────────────────
 # RESILIENCE4J (FASE 7: Circuit Breaker)

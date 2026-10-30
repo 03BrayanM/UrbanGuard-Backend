@@ -1,6 +1,6 @@
 services:
   postgres:
-    image: postgres:17
+    image: postgres:18
     restart: unless-stopped
     ports:
       - "5432:5432"
@@ -33,7 +33,7 @@ services:
       - source: notification_db_password
         target: NOTIFICATION_DB_PASSWORD
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - postgres18_data:/var/lib/postgresql
       - ./infra/postgres/init:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
@@ -90,6 +90,7 @@ services:
       AUTH0_ISSUER_URI: ${AUTH0_ISSUER_URI:-https://your-tenant.us.auth0.com/}
       AUTH0_AUDIENCE: ${AUTH0_AUDIENCE:-https://urbanguard.com}
       COMMUNITY_SERVICE_BASE_URL: http://community-service:8082
+      IDENTITY_SERVICE_BASE_URL: http://identity-service:8081
       RABBITMQ_HOST: rabbitmq
       RABBITMQ_PORT: 5672
       RABBITMQ_USERNAME: ${RABBITMQ_USERNAME:-urbanguard}
@@ -103,6 +104,8 @@ services:
         target: spring.rabbitmq.password
       - source: internal_shared_secret
         target: app.community.internal-key
+      - source: internal_shared_secret
+        target: app.identity-service.internal-key
     depends_on:
       postgres:
         condition: service_healthy
@@ -290,7 +293,7 @@ services:
       start_period: 30s
 
 volumes:
-  postgres_data:
+  postgres18_data:
   redis_data:
   rabbitmq_data:
 

@@ -57,6 +57,11 @@ public class PatrolOccurrenceStore {
 
     @Transactional
     public List<PatrolOccurrenceView> create(UUID complexId, UUID actor, CreatePatrolBatchRequest request) {
+        return create(complexId, actor, request, false);
+    }
+
+    private List<PatrolOccurrenceView> create(UUID complexId, UUID actor, CreatePatrolBatchRequest request,
+            boolean preserveOpenWindows) {
         LocalDate week = request.getWeekStartDate();
         if (!DayOfWeek.MONDAY.equals(week.getDayOfWeek())) throw bad();
         db.lockCalendar(complexId);
@@ -152,9 +157,14 @@ public class PatrolOccurrenceStore {
         for (PatrolOccurrence old : existing) {
             if (removedIds.contains(old.id())) continue;
             Instant deadline = deadlines.get(old.id());
-            if (!deadline.equals(old.deadlineAt()) && !freezeNow.isBefore(old.earliestStartAt()))
+            if (!deadline.equals(old.deadlineAt()) && !freezeNow.isBefore(old.earliestStartAt())) {
+                if (preserveOpenWindows) {
+                    deadlines.put(old.id(), old.deadlineAt());
+                    continue;
+                }
                 throw new PatrolApiException(HttpStatus.CONFLICT, "SCHEDULE_CONFLICT",
                         "La programación modificaría un recorrido con ventana ya abierta");
+            }
             if (!deadline.equals(old.deadlineAt())) db.deadline(old.id(), deadline);
         }
         List<PatrolOccurrenceView> result = new ArrayList<>();
@@ -252,7 +262,10 @@ public class PatrolOccurrenceStore {
     @Transactional
     public void ensureScheduled(PatrolRoute route, List<PatrolRouteSchedule> schedules, int weeks) {
         if (!route.active) return;
-        LocalDate currentMonday = clock.instant().atZone(ZONE).toLocalDate()
+        Instant now = clock.instant();
+        db.lockCalendar(route.complexId);
+        List<PatrolOccurrence> existing = db.allForUpdate(route.complexId);
+        LocalDate currentMonday = now.atZone(ZONE).toLocalDate()
                 .with(java.time.temporal.TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
         for (int weekOffset = 0; weekOffset < weeks; weekOffset++) {
             LocalDate week = currentMonday.plusWeeks(weekOffset);
@@ -265,7 +278,8 @@ public class PatrolOccurrenceStore {
                     int day = Integer.parseInt(dayValue);
                     LocalDate date = week.plusDays(day - 1L);
                     OffsetDateTime scheduledAt = date.atTime(schedule.scheduleTime).atZone(ZONE).toOffsetDateTime();
-                    if (scheduledAt.toInstant().isBefore(clock.instant())) continue;
+                    Instant scheduled = scheduledAt.toInstant();
+                    if (scheduled.isBefore(now)) continue;
                     CreatePatrolBatchRequest.Entry entry = new CreatePatrolBatchRequest.Entry();
                     entry.setRouteId(route.id);
                     entry.setScheduledAt(scheduledAt.toString());
@@ -273,7 +287,7 @@ public class PatrolOccurrenceStore {
                 }
             }
             batch.setOccurrences(entries);
-            create(route.complexId, route.createdBy, batch);
+            create(route.complexId, route.createdBy, batch, true);
         }
     }
 

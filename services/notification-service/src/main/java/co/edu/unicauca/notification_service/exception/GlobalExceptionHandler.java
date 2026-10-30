@@ -13,9 +13,11 @@ import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.InsufficientAuthenticationException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 /**
@@ -48,6 +50,26 @@ public class GlobalExceptionHandler {
 	@ExceptionHandler(MethodArgumentTypeMismatchException.class)
 	public ResponseEntity<ApiError> handleTypeMismatch(MethodArgumentTypeMismatchException ex, HttpServletRequest request) {
 		return build(HttpStatus.BAD_REQUEST, "Parámetro '" + ex.getName() + "' inválido", request);
+	}
+
+	@ExceptionHandler(MissingServletRequestParameterException.class)
+	public ResponseEntity<ApiError> handleMissingParameter(MissingServletRequestParameterException ex,
+			HttpServletRequest request) {
+		return build(HttpStatus.BAD_REQUEST, "Parámetro requerido ausente: " + ex.getParameterName(), request);
+	}
+
+	/**
+	 * Las {@link ResponseStatusException} ya expresan su código HTTP. Sin este
+	 * handler caían en {@link #handleGeneric} y un 401/404 se convertía en 500.
+	 */
+	@ExceptionHandler(ResponseStatusException.class)
+	public ResponseEntity<ApiError> handleResponseStatus(ResponseStatusException ex, HttpServletRequest request) {
+		HttpStatus status = HttpStatus.resolve(ex.getStatusCode().value());
+		if (status == null) {
+			status = HttpStatus.INTERNAL_SERVER_ERROR;
+		}
+		String message = ex.getReason() != null ? ex.getReason() : status.getReasonPhrase();
+		return build(status, message, request);
 	}
 
 	@ExceptionHandler(DataIntegrityViolationException.class)

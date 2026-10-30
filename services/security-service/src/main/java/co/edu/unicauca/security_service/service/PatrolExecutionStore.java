@@ -7,9 +7,12 @@ import co.edu.unicauca.security_service.entity.OccurrenceCheckpoint;
 import co.edu.unicauca.security_service.entity.PatrolExecution;
 import co.edu.unicauca.security_service.entity.PatrolOccurrence;
 import co.edu.unicauca.security_service.exception.PatrolApiException;
+import co.edu.unicauca.security_service.repository.PatrolEventOutboxJpaRepository;
+import co.edu.unicauca.security_service.repository.PatrolGuardSnapshotRepository;
 import co.edu.unicauca.security_service.repository.PatrolJdbcRepository;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -17,6 +20,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
@@ -30,14 +34,23 @@ public class PatrolExecutionStore {
     private final UidNormalizer uids;
     private final Clock clock;
     private final ObjectMapper json;
+    private final PatrolEventOutboxJpaRepository outbox;
+    private final PatrolGuardSnapshotService guardSnapshots;
+    private final PatrolGuardSnapshotRepository guardSnapshotRepository;
 
     public PatrolExecutionStore(PatrolJdbcRepository db, PatrolOccurrenceStore occurrences,
-            UidNormalizer uids, Clock clock, ObjectMapper json) {
+            UidNormalizer uids, Clock clock, ObjectMapper json,
+            Optional<PatrolEventOutboxJpaRepository> outbox,
+            Optional<PatrolGuardSnapshotService> guardSnapshots,
+            Optional<PatrolGuardSnapshotRepository> guardSnapshotRepository) {
         this.db = db;
         this.occurrences = occurrences;
         this.uids = uids;
         this.clock = clock;
         this.json = json;
+        this.outbox = outbox.orElse(null);
+        this.guardSnapshots = guardSnapshots.orElse(null);
+        this.guardSnapshotRepository = guardSnapshotRepository.orElse(null);
     }
 
     @Transactional
@@ -96,6 +109,13 @@ public class PatrolExecutionStore {
                     && ex.getMostSpecificCause().getMessage().contains("guard_active_claims_pkey"))
                 throw conflict("GUARD_ALREADY_HAS_ACTIVE_EXECUTION", "El vigilante ya tiene un recorrido en progreso");
             throw conflict("OCCURRENCE_ALREADY_STARTED", "El recorrido ya fue iniciado");
+        }
+        try {
+            if (guardSnapshots != null) {
+                guardSnapshots.ensureGuard(guardId, complexId);
+            }
+        } catch (Exception ex) {
+            // No bloquear inicio de ronda por sincronización de guardia
         }
         return view(execution, occurrence, points, now);
     }
@@ -216,6 +236,14 @@ public class PatrolExecutionStore {
         db.complete(executionId, now, reason);
         db.releaseClaim(guardId, executionId);
 
+        if ("POINTS_MISSING".equals(reason)) {
+            try {
+                publishIncomplete(occurrence, execution, reason, now);
+            } catch (Exception ex) {
+                // No bloquear el cierre por fallo de publicación
+            }
+        }
+
         PatrolExecution completedExecution = new PatrolExecution(execution.id(), execution.occurrenceId(),
                 complexId, guardId, execution.startedAt(), now, reason);
         return view(completedExecution, occurrence, points, now);
@@ -259,6 +287,55 @@ public class PatrolExecutionStore {
                 occurrence.deadlineAt(), execution.startedAt(), execution.completedAt(),
                 execution.completionReason(), status, now,
                 accepted.size(), views.size(), next, views);
+    }
+
+    private void publishIncomplete(PatrolOccurrence occurrence, PatrolExecution execution, String reason,
+            Instant now) {
+        if (outbox == null) {
+            return;
+        }
+        UUID eventId = UUID.nameUUIDFromBytes(("patrol-incomplete:" + execution.id() + ":" + reason)
+                .getBytes(StandardCharsets.UTF_8));
+        String deepLink = "urbanguard://patrol/inbox?occurrenceId=" + occurrence.id();
+        List<OccurrenceCheckpoint> points = db.points(occurrence.id());
+        List<CheckpointScan> scans = db.scans(execution.id());
+        String guardFullName = null;
+        if (guardSnapshotRepository != null && execution.guardId() != null) {
+            guardFullName = guardSnapshotRepository.findById(execution.guardId()).map(s -> s.fullName).orElse(null);
+        }
+        if (guardFullName != null && guardFullName.matches("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")) {
+            guardFullName = "Vigilante";
+        }
+        if (guardFullName == null || guardFullName.isBlank()) {
+            guardFullName = "Vigilante";
+        }
+        Map<String, Object> data = new HashMap<>();
+        data.put("occurrenceId", occurrence.id().toString());
+        data.put("executionId", execution.id().toString());
+        data.put("routeId", occurrence.routeId().toString());
+        data.put("routeName", occurrence.routeName());
+        data.put("guardId", execution.guardId().toString());
+        data.put("guardFullName", guardFullName);
+        data.put("scannedCount", String.valueOf(scans.size()));
+        data.put("expectedCount", String.valueOf(points.size()));
+        data.put("complexId", occurrence.complexId().toString());
+        data.put("scheduledAt", occurrence.scheduledAt().toString());
+        data.put("deadlineAt", occurrence.deadlineAt().toString());
+        data.put("reason", reason);
+        data.put("deepLink", deepLink);
+        String title = "Ronda incompleta - " + occurrence.routeName();
+        String body = guardFullName + " no completó todos los puntos (" + scans.size() + "/" + points.size() + ").";
+        Map<String, Object> event = new HashMap<>();
+        event.put("eventId", eventId.toString());
+        event.put("eventType", "security.patrol.non_compliant");
+        event.put("occurredAt", now.toString());
+        event.put("conjuntoId", occurrence.complexId().toString());
+        event.put("audience", Map.of("type", "ROLE", "userIds", List.of(), "role", "ADMIN"));
+        event.put("notification", Map.of("title", title, "body", body, "channel", "patrol", "priority", "HIGH"));
+        event.put("data", data);
+        String payload = serialize(event);
+        outbox.save(new co.edu.unicauca.security_service.entity.PatrolEventOutboxEntity(eventId,
+                "security.patrol.non_compliant", payload, now));
     }
 
     private String serialize(Object value) {
