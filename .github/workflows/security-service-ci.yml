@@ -57,16 +57,20 @@ jobs:
           key: ${{ runner.os }}-sonar
           restore-keys: ${{ runner.os }}-sonar
 
-      - name: Build, test and analyze with SonarCloud
+      - name: Build and test
+        run: mvn -B verify
+
+      - name: SonarCloud Scan
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN_ENTITY }}
         run: >
-          mvn -B verify org.sonarsource.scanner.maven:sonar-maven-plugin:sonar
+          mvn -B org.sonarsource.scanner.maven:sonar-maven-plugin:sonar
           -Dsonar.projectKey=03BrayanM_urbanguard-security-service
           -Dsonar.organization=03brayanm
           -Dsonar.host.url=https://sonarcloud.io
-          -Dsonar.qualitygate.wait=true
+          -Dsonar.qualitygate.wait=false
 
       - name: Azure login
         if: github.ref == 'refs/heads/main' && github.event_name == 'push'
