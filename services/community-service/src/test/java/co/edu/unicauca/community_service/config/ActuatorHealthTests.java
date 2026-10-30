@@ -31,6 +31,7 @@ import co.edu.unicauca.community_service.service.PqrsTransaction;
 import co.edu.unicauca.community_service.service.PqrsQueryService;
 import co.edu.unicauca.community_service.service.PqrsAdminQueryService;
 import co.edu.unicauca.community_service.service.PqrsStatusUpdateService;
+import co.edu.unicauca.community_service.service.PqrsStatusUpdateTransaction;
 
 @SpringBootTest(properties = {
 	"AUTH0_ISSUER_URI=https://issuer.test/",
@@ -111,6 +112,9 @@ class ActuatorHealthTests {
 
 	@MockitoBean
 	private PqrsStatusUpdateService pqrsStatusUpdateService;
+
+	@MockitoBean
+	private PqrsStatusUpdateTransaction pqrsStatusUpdateTransaction;
 
 	@Test
 	void healthIsPublicAndDoesNotExposeSensitiveDetails() throws Exception {
