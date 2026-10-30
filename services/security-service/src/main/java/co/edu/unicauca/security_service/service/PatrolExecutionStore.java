@@ -48,9 +48,9 @@ public class PatrolExecutionStore {
         this.uids = uids;
         this.clock = clock;
         this.json = json;
-        this.outbox = outbox == null ? null : outbox.orElse(null);
-        this.guardSnapshots = guardSnapshots == null ? null : guardSnapshots.orElse(null);
-        this.guardSnapshotRepository = guardSnapshotRepository == null ? null : guardSnapshotRepository.orElse(null);
+        this.outbox = outbox.orElse(null);
+        this.guardSnapshots = guardSnapshots.orElse(null);
+        this.guardSnapshotRepository = guardSnapshotRepository.orElse(null);
     }
 
     @Transactional

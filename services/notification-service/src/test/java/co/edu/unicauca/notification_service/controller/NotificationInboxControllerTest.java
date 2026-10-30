@@ -166,6 +166,71 @@ class NotificationInboxControllerTest {
 		verify(inbox).markAllRead(eq(CONJUNTO), eq(USER_ID), eq("ADMIN"), any());
 	}
 
+	@Test
+	void listsUnreadOnly() throws Exception {
+		authenticate();
+		when(identity.currentUserId("valido")).thenReturn(USER_ID);
+		when(community.context("valido")).thenReturn(context("ADMIN"));
+		InboxNotification notification = InboxNotification.forUser(UUID.randomUUID(), CONJUNTO, USER_ID,
+				"Ronda", "Cuerpo", "PUSH", "HIGH", null, null, Instant.now());
+		when(inbox.findUnreadForUser(eq(CONJUNTO), eq(USER_ID), eq("ADMIN"), any()))
+				.thenReturn(new PageImpl<>(List.of(notification), PageRequest.of(0, 20), 1));
+
+		mvc.perform(get("/api/notifications")
+				.header("Authorization", "Bearer valido")
+				.param("conjuntoId", CONJUNTO.toString())
+				.param("unread", "true"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.items[0].title").value("Ronda"));
+	}
+
+	@Test
+	void markReadWithNullUserIdUsesRole() throws Exception {
+		authenticate();
+		when(identity.currentUserId("valido")).thenReturn(USER_ID);
+		when(community.context("valido")).thenReturn(context("VIGILANTE"));
+		InboxNotification notification = InboxNotification.forRole(UUID.randomUUID(), CONJUNTO, "VIGILANTE",
+				"Titulo", "Cuerpo", "PUSH", "HIGH", null, null, Instant.now());
+		when(inbox.findByIdAndComplexId(notification.getId(), CONJUNTO)).thenReturn(Optional.of(notification));
+
+		mvc.perform(patch("/api/notifications/{id}/leida", notification.getId())
+				.header("Authorization", "Bearer valido")
+				.param("conjuntoId", CONJUNTO.toString()))
+				.andExpect(status().isNoContent());
+
+		verify(inbox).save(notification);
+	}
+
+	@Test
+	void markReadForDifferentRoleReturnsNotFound() throws Exception {
+		authenticate();
+		when(identity.currentUserId("valido")).thenReturn(USER_ID);
+		when(community.context("valido")).thenReturn(context("ADMIN"));
+		InboxNotification notification = InboxNotification.forRole(UUID.randomUUID(), CONJUNTO, "GUARD",
+				"Titulo", "Cuerpo", "PUSH", "HIGH", null, null, Instant.now());
+		when(inbox.findByIdAndComplexId(notification.getId(), CONJUNTO)).thenReturn(Optional.of(notification));
+
+		mvc.perform(patch("/api/notifications/{id}/leida", notification.getId())
+				.header("Authorization", "Bearer valido")
+				.param("conjuntoId", CONJUNTO.toString()))
+				.andExpect(status().isNotFound());
+	}
+
+	@Test
+	void markReadForConjuntoNotificationIsAllowed() throws Exception {
+		authenticate();
+		when(identity.currentUserId("valido")).thenReturn(USER_ID);
+		when(community.context("valido")).thenReturn(context("ADMIN"));
+		InboxNotification notification = InboxNotification.forConjunto(UUID.randomUUID(), CONJUNTO, "Aviso",
+				"General", "PUSH", "MEDIUM", null, null, Instant.now());
+		when(inbox.findByIdAndComplexId(notification.getId(), CONJUNTO)).thenReturn(Optional.of(notification));
+
+		mvc.perform(patch("/api/notifications/{id}/leida", notification.getId())
+				.header("Authorization", "Bearer valido")
+				.param("conjuntoId", CONJUNTO.toString()))
+				.andExpect(status().isNoContent());
+	}
+
 	private void authenticate() {
 		when(jwtDecoder.decode("valido")).thenReturn(jwt("valido"));
 	}

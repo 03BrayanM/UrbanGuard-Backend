@@ -44,6 +44,25 @@ class GlobalExceptionHandlerTest {
 	}
 
 	@Test
+	void handlesIllegalArgumentAsBadRequest() {
+		HttpServletRequest request = request();
+		ResponseEntity<ApiError> response = handler.handleGeneric(new IllegalArgumentException("bad"), request);
+		assertThat(response.getStatusCode()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
+		assertThat(response.getBody().message()).isEqualTo("Error interno del servicio");
+	}
+
+	@Test
+	void validationHandlerWithNoFieldErrors() {
+		MethodArgumentNotValidException ex = mock(MethodArgumentNotValidException.class);
+		BindingResult binding = mock(BindingResult.class);
+		when(ex.getBindingResult()).thenReturn(binding);
+		when(binding.getFieldErrors()).thenReturn(List.of());
+		ResponseEntity<ApiError> response = handler.handleValidation(ex, request());
+		assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+		assertThat(response.getBody().message()).isNotBlank();
+	}
+
+	@Test
 	void preservesExplicitHttpStatusInsteadOfTurningItInto500() {
 		HttpServletRequest request = request();
 
