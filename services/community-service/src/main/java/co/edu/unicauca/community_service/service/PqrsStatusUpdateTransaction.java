@@ -40,10 +40,14 @@ public class PqrsStatusUpdateTransaction {
         Pqrs.Transition transition = found.transitionTo(target, response, adminId, now);
         history.saveAndFlush(PqrsStatusHistory.from(found.getId(), transition));
         List<PqrsStatusHistory> entries = history.findByPqrsIdOrderByCreatedAtAscIdAsc(found.getId());
-        return new Result(found, entries);
+        return new Result(found, entries, transition);
     }
 
-    /** Resultado de la transacción: PQRS actualizada y su historial completo. */
-    public record Result(Pqrs pqrs, List<PqrsStatusHistory> history) {
+    /**
+     * Resultado de la transacción: PQRS actualizada, su historial completo y la
+     * transición aplicada (de donde el aviso toma {@code from}, {@code to} y la
+     * marca de tiempo).
+     */
+    public record Result(Pqrs pqrs, List<PqrsStatusHistory> history, Pqrs.Transition transition) {
     }
 }
