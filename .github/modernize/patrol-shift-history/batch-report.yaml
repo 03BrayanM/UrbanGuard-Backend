@@ -1,0 +1,159 @@
+batch_id: "B01"
+completed_tasks: ["T001", "T002", "T003", "T004", "T005", "T006"]
+blocked_tasks: []
+files_changed:
+  T001:
+    - file: "services/security-service/src/main/java/co/edu/unicauca/security_service/repository/PatrolShiftRepository.java"
+      change_type: "created"
+      description: "Consultas acotadas por conjunto/rango y agregación de datos de cada ronda."
+    - file: "services/security-service/src/test/java/co/edu/unicauca/security_service/PatrolCompliancePostgresTests.java"
+      change_type: "modified"
+      description: "Pruebas PostgreSQL del historial por turno."
+  T002:
+    - file: "services/security-service/src/main/java/co/edu/unicauca/security_service/service/PatrolShiftService.java"
+      change_type: "created"
+      description: "Reglas de turno, estado, fecha, filtros y resumen de desempeño."
+    - file: "services/security-service/src/test/java/co/edu/unicauca/security_service/service/PatrolShiftServiceTest.java"
+      change_type: "created"
+      description: "Pruebas unitarias de agregación e invariantes."
+  T003:
+    - file: "services/security-service/src/main/java/co/edu/unicauca/security_service/controller/PatrolShiftController.java"
+      change_type: "created"
+      description: "Endpoints de lectura protegidos con autorización de administrador."
+    - file: "services/security-service/src/main/java/co/edu/unicauca/security_service/dto/response/PatrolShiftSummaryResponse.java"
+      change_type: "created"
+      description: "Contrato de turno."
+    - file: "services/security-service/src/main/java/co/edu/unicauca/security_service/dto/response/PatrolShiftDetailResponse.java"
+      change_type: "created"
+      description: "Contrato de detalle."
+    - file: "services/security-service/src/main/java/co/edu/unicauca/security_service/dto/response/PatrolShiftRoundResponse.java"
+      change_type: "created"
+      description: "Contrato de ronda."
+    - file: "services/security-service/src/main/java/co/edu/unicauca/security_service/dto/response/PatrolGuardRefResponse.java"
+      change_type: "created"
+      description: "Referencia al guardia."
+    - file: "services/security-service/src/main/java/co/edu/unicauca/security_service/dto/response/PatrolGuardSummaryResponse.java"
+      change_type: "created"
+      description: "Contrato de resumen de desempeño."
+  T004:
+    - file: "services/api-gateway/src/main/resources/application.yaml"
+      change_type: "modified"
+      description: "Enruta las tres rutas de historial al security-service."
+  T005:
+    - file: "frontend/android/app/src/main/java/co/edu/unicauca/urbanguard/core/common/PatrolConstants.kt"
+      change_type: "modified"
+      description: "Habilita la tarjeta de historial existente dentro de Seguridad."
+  T006: []
+upstream_artifacts_consumed:
+  T001:
+    - artifact: ".github/modernize/patrol-shift-history/plan.md"
+      used_for: "Requisitos de fechas, agregación por turno y alcance del conjunto."
+  T002:
+    - artifact: ".github/modernize/patrol-shift-history/plan.md"
+      used_for: "Reglas de agrupación, estados y métricas esperadas."
+  T003:
+    - artifact: ".github/modernize/patrol-shift-history/plan.md"
+      used_for: "Rutas y forma de respuesta consumida por Android."
+  T004:
+    - artifact: ".github/modernize/patrol-shift-history/plan.md"
+      used_for: "Tres rutas GET que deben exponerse mediante Gateway."
+  T005:
+    - artifact: ".github/modernize/patrol-shift-history/plan.md"
+      used_for: "La tarjeta de historial debe quedar entre las opciones de Seguridad."
+  T006:
+    - artifact: ".github/modernize/patrol-shift-history/plan.md"
+      used_for: "Verificar el flujo móvil existente y su contrato con el backend."
+evidence_mapping:
+  T001:
+    - upstream: "plan.md#Step 1.1"
+      output: "PatrolShiftRepository.java#range"
+      evidence: "PatrolCompliancePostgresTests: consulta real con PostgreSQL."
+  T002:
+    - upstream: "plan.md#Step 1.2"
+      output: "PatrolShiftService.java#list,detail,guardSummary"
+      evidence: "PatrolShiftServiceTest: 6 pruebas; full verify y coverage gate aprobados."
+  T003:
+    - upstream: "plan.md#Step 1.3"
+      output: "PatrolShiftController.java#list,detail,guardSummary"
+      evidence: "MockMvc verifica lista, detalle, resumen y authorization en el conjunto."
+  T004:
+    - upstream: "plan.md#Step 1.4"
+      output: "services/api-gateway/src/main/resources/application.yaml"
+      evidence: "API Gateway tests: 38 pasaron."
+  T005:
+    - upstream: "REQ-001"
+      output: "PatrolConstants.kt#PATROL_HISTORY_REMOTE"
+      evidence: "La tarjeta condicional existente de AdminSecurityMenuScreen queda habilitada."
+  T006:
+    - upstream: "plan.md#Step 2.2"
+      output: "PatrolShiftApi, PatrolShiftMapper, NavGraph y pantallas de historial existentes"
+      evidence: "Android unit tests: 13 pasaron; el contrato existente ya coincide con los endpoints."
+traceability:
+  - requirement: "REQ-001"
+    plan_item: "2.1"
+    task: "T005"
+    files: ["frontend/android/app/src/main/java/co/edu/unicauca/urbanguard/core/common/PatrolConstants.kt"]
+    status: "completed"
+  - requirement: "REQ-002"
+    plan_item: "1.1"
+    task: "T001"
+    files:
+      - "services/security-service/src/main/java/co/edu/unicauca/security_service/repository/PatrolShiftRepository.java"
+      - "services/security-service/src/main/java/co/edu/unicauca/security_service/service/PatrolShiftService.java"
+      - "services/security-service/src/main/java/co/edu/unicauca/security_service/controller/PatrolShiftController.java"
+      - "services/api-gateway/src/main/resources/application.yaml"
+    status: "completed"
+  - requirement: "REQ-003"
+    plan_item: "1.3"
+    task: "T003"
+    files:
+      - "services/security-service/src/main/java/co/edu/unicauca/security_service/dto/response/PatrolShiftDetailResponse.java"
+      - "frontend/android/app/src/main/java/co/edu/unicauca/urbanguard/ui/features/patrol/PatrolShiftDetailScreen.kt"
+    status: "completed"
+  - requirement: "REQ-004"
+    plan_item: "1.3"
+    task: "T003"
+    files:
+      - "services/security-service/src/main/java/co/edu/unicauca/security_service/dto/response/PatrolGuardSummaryResponse.java"
+      - "frontend/android/app/src/main/java/co/edu/unicauca/urbanguard/ui/features/patrol/PatrolGuardSummaryScreen.kt"
+    status: "completed"
+protocol_violation: false
+errors: []
+warnings: []
+test_results:
+  T001:
+    command: ".\\mvnw.cmd verify"
+    passed: 149
+    failed: 0
+    skipped: 0
+    failures: []
+  T002:
+    command: ".\\mvnw.cmd verify"
+    passed: 149
+    failed: 0
+    skipped: 0
+    failures: []
+  T003:
+    command: ".\\mvnw.cmd verify"
+    passed: 149
+    failed: 0
+    skipped: 0
+    failures: []
+  T004:
+    command: ".\\mvnw.cmd -f ..\\api-gateway\\pom.xml test"
+    passed: 38
+    failed: 0
+    skipped: 0
+    failures: []
+  T005:
+    command: ".\\gradlew.bat :app:testDebugUnitTest --tests PatrolApiContractTest --tests PatrolHistoryViewModelTest"
+    passed: 13
+    failed: 0
+    skipped: 0
+    failures: []
+  T006:
+    command: ".\\gradlew.bat :app:testDebugUnitTest --tests PatrolApiContractTest --tests PatrolHistoryViewModelTest"
+    passed: 13
+    failed: 0
+    skipped: 0
+    failures: []
