@@ -30,3 +30,6 @@ infra/ci/.generated/
 # Keep README files tracked
 !README.md
 !**/README.md
+
+# Logs locales de servicios
+/community-error.log
