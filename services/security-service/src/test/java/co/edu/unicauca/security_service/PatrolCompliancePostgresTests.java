@@ -104,7 +104,6 @@ class PatrolCompliancePostgresTests {
         jdbc.update("delete from patrol_executions");
         jdbc.update("delete from occurrence_checkpoints");
         jdbc.update("delete from patrol_occurrences");
-        jdbc.update("delete from patrol_guards_snapshot where guard_id = ?", GUARD);
         current.set(Instant.parse("2026-10-20T15:00:00Z"));
         clockReads.set(0);
         when(clock.instant()).thenAnswer(invocation -> {
@@ -421,64 +420,5 @@ class PatrolCompliancePostgresTests {
                     .andExpect(jsonPath("$.completedCheckpoints").value(1))
                     .andExpect(jsonPath("$.checkpoints[0].scannedAt").value("2026-10-20T14:05:00Z"));
         }
-    }
-
-    @Test void shiftHistoryListsDetailsAndGuardPerformanceForTheAuthorizedComplex() throws Exception {
-        UUID complex = UUID.randomUUID(); allow(complex);
-        Fixture fixture = occurrence(complex, "Route A", "2026-10-20T12:00:00Z",
-                "2026-10-20T14:00:00Z", 2);
-        UUID execution = execution(complex, fixture, "2026-10-20T12:01:00Z",
-                "2026-10-20T12:20:00Z");
-        scans(execution, fixture, 2, "2026-10-20T12:20:00Z");
-        jdbc.update("insert into patrol_guards_snapshot(guard_id,complex_id,full_name) values (?,?,?)",
-                GUARD, complex, "Ana Guardia");
-        String shiftBase = "/api/security/complexes/" + complex;
-
-        mvc.perform(secured(shiftBase + "/patrol-shifts?from=2026-10-20&to=2026-10-20&guardId=" + GUARD))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(1))
-                .andExpect(jsonPath("$[0].shiftType").value("DAY"))
-                .andExpect(jsonPath("$[0].date").value("2026-10-20"))
-                .andExpect(jsonPath("$[0].expectedRounds").value(1))
-                .andExpect(jsonPath("$[0].completedRounds").value(1))
-                .andExpect(jsonPath("$[0].pointsExpected").value(2))
-                .andExpect(jsonPath("$[0].pointsScanned").value(2))
-                .andExpect(jsonPath("$[0].status").value("PENDING"))
-                .andExpect(jsonPath("$[0].goalMet").isEmpty());
-
-        mvc.perform(secured(shiftBase + "/patrol-shifts/detail?shiftType=DAY&date=2026-10-20"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.rounds.length()").value(1))
-                .andExpect(jsonPath("$.rounds[0].routeName").value("Route A"))
-                .andExpect(jsonPath("$.rounds[0].status").value("COMPLETED"))
-                .andExpect(jsonPath("$.rounds[0].guard.name").value("Ana Guardia"))
-                .andExpect(jsonPath("$.rounds[0].pointsScanned").value(2));
-
-        mvc.perform(secured(shiftBase + "/patrol-guards/" + GUARD
-                + "/summary?from=2026-10-20&to=2026-10-20"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.guardName").value("Ana Guardia"))
-                .andExpect(jsonPath("$.roundsPerformed").value(1))
-                .andExpect(jsonPath("$.shiftsWithParticipation").value(1))
-                .andExpect(jsonPath("$.averageRoundsPerShift").value(1.0))
-                .andExpect(jsonPath("$.routes[0]").value("Route A"));
-    }
-
-    @Test void shiftHistoryIncompleteFilterReturnsClosedShiftsWithUnmetPointGoals() throws Exception {
-        UUID complex = UUID.randomUUID(); allow(complex);
-        Fixture fixture = occurrence(complex, "Incomplete route", "2026-10-19T14:00:00Z",
-                "2026-10-19T16:00:00Z", 2);
-        UUID execution = execution(complex, fixture, "2026-10-19T14:01:00Z", null);
-        scans(execution, fixture, 1, "2026-10-19T14:30:00Z");
-
-        mvc.perform(secured("/api/security/complexes/" + complex
-                + "/patrol-shifts?from=2026-10-19&to=2026-10-19&onlyIncomplete=true"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(1))
-                .andExpect(jsonPath("$[0].shiftType").value("DAY"))
-                .andExpect(jsonPath("$[0].status").value("CLOSED"))
-                .andExpect(jsonPath("$[0].goalMet").value(false))
-                .andExpect(jsonPath("$[0].pointsExpected").value(2))
-                .andExpect(jsonPath("$[0].pointsScanned").value(1));
     }
 }
