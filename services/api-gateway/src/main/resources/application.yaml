@@ -122,6 +122,27 @@ spring:
             - Method=GET
           filters:
             - RemoveRequestHeader=X-Internal-Key
+        - id: security-service-patrol-shift-list
+          uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
+          predicates:
+            - Path=/api/security/complexes/{complexId}/patrol-shifts
+            - Method=GET
+          filters:
+            - RemoveRequestHeader=X-Internal-Key
+        - id: security-service-patrol-shift-detail
+          uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
+          predicates:
+            - Path=/api/security/complexes/{complexId}/patrol-shifts/detail
+            - Method=GET
+          filters:
+            - RemoveRequestHeader=X-Internal-Key
+        - id: security-service-patrol-guard-summary
+          uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
+          predicates:
+            - Path=/api/security/complexes/{complexId}/patrol-guards/{guardId}/summary
+            - Method=GET
+          filters:
+            - RemoveRequestHeader=X-Internal-Key
         - id: security-service-patrol-occurrence-batches
           uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
           predicates:

@@ -146,6 +146,23 @@ class EventContractTest {
 	}
 
 	@Test
+	void acceptsThePqrsChannel() {
+		String payload = """
+				{"eventId":"%s","eventType":"community.pqrs.status_changed","occurredAt":"2026-10-11T15:04:05Z",
+				"conjuntoId":"%s","audience":{"type":"USER","userIds":["%s"]},
+				"notification":{"title":"Tu PQRS fue resuelta","body":"Se reparó la fuga","channel":"pqrs",
+				"priority":"HIGH"},"data":{"deepLink":"urbanguard://pqrs/%s","status":"RESOLVED"}}"""
+				.formatted(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
+
+		EventContract.DomainEvent event = EventContract.parse(payload, mapper);
+
+		assertThat(event.eventType()).isEqualTo("community.pqrs.status_changed");
+		assertThat(event.notification().channel()).isEqualTo("pqrs");
+		assertThat(event.notification().priority()).isEqualTo("HIGH");
+		assertThat(event.data()).containsEntry("status", "RESOLVED");
+	}
+
+	@Test
 	void rejectsInvalidNotificationAndNonStringData() {
 		String base = """
 				{"eventId":"%s","eventType":"x","occurredAt":"2026-10-11T15:04:05Z","conjuntoId":"%s",

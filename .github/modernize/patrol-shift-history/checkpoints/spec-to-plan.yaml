@@ -1,0 +1,80 @@
+# Spec-to-Plan Traceability Checkpoint
+metadata:
+  generated: "2026-10-31"
+  source_spec: "Historia de usuario solicitada en la conversación"
+  target_plan: ".github/modernize/patrol-shift-history/plan.md"
+
+summary:
+  total_requirements: 4
+  covered_requirements: 4
+  missing_requirements: 0
+  coverage_percentage: 100.0
+
+requirements:
+  - req_id: "REQ-001"
+    req_description: "El administrador encuentra el historial como una opción dentro de Seguridad."
+    priority: "P1"
+    plan_mapping:
+      phase: "Phase-2"
+      phase_name: "Acceso y consulta desde Android"
+      items:
+        - item_id: "2.1"
+          description: "Mostrar el historial entre las opciones de Seguridad"
+        - item_id: "2.2"
+          description: "Conectar y comprobar el flujo Android contra el contrato"
+  - req_id: "REQ-002"
+    req_description: "El administrador consulta los turnos de un rango y puede filtrar el historial."
+    priority: "P1"
+    plan_mapping:
+      phase: "Phase-1"
+      phase_name: "API administrativa de historial en backend"
+      items:
+        - item_id: "1.1"
+          description: "Consultas de ocurrencias y agregación de datos por turno"
+        - item_id: "1.2"
+          description: "Servicio de turnos, filtros y resúmenes"
+        - item_id: "1.3"
+          description: "Endpoints y contrato de respuesta administrativo"
+        - item_id: "1.4"
+          description: "Enrutamiento de los recursos por API Gateway"
+      notes: "La experiencia de filtro ya existe en Android."
+  - req_id: "REQ-003"
+    req_description: "El administrador consulta el detalle de rondas y cumplimiento de un turno."
+    priority: "P1"
+    plan_mapping:
+      phase: "Phase-1"
+      phase_name: "API administrativa de historial en backend"
+      items:
+        - item_id: "1.1"
+          description: "Consultas de ocurrencias y agregación de datos por turno"
+        - item_id: "1.2"
+          description: "Servicio de turnos, filtros y resúmenes"
+        - item_id: "1.3"
+          description: "Endpoints y contrato de respuesta administrativo"
+        - item_id: "1.4"
+          description: "Enrutamiento de los recursos por API Gateway"
+  - req_id: "REQ-004"
+    req_description: "El administrador consulta el desempeño de un vigilante en el rango."
+    priority: "P1"
+    plan_mapping:
+      phase: "Phase-1"
+      phase_name: "API administrativa de historial en backend"
+      items:
+        - item_id: "1.1"
+          description: "Consultas de ocurrencias y agregación de datos por turno"
+        - item_id: "1.2"
+          description: "Servicio de turnos, filtros y resúmenes"
+        - item_id: "1.3"
+          description: "Endpoints y contrato de respuesta administrativo"
+        - item_id: "1.4"
+          description: "Enrutamiento de los recursos por API Gateway"
+      notes: "La pantalla de resumen de vigilante ya existe en Android."
+
+missing_requirements: []
+orphan_plan_items: []
+
+validation:
+  passed: true
+  errors: []
+  warnings:
+    - "No hay archivo de especificación separado; requisitos derivados de la historia y del contrato Android existente."
