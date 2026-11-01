@@ -35,15 +35,6 @@ public interface MembershipRepository extends JpaRepository<Membership, UUID> {
     List<Membership> findAllWithUnitByComplexIdAndRole(
             @Param("complexId") UUID complexId, @Param("role") MembershipRole role);
 
-    @Query("""
-            select m.userId
-            from Membership m
-            where m.complex.id = :complexId
-              and m.role = :role
-              and m.userId <> :excludeUserId
-            """)
     List<UUID> findUserIdsByComplex_IdAndRoleAndUserIdNot(
-            @Param("complexId") UUID complexId,
-            @Param("role") MembershipRole role,
-            @Param("excludeUserId") UUID excludeUserId);
+            UUID complexId, MembershipRole role, UUID excludeUserId);
 }
