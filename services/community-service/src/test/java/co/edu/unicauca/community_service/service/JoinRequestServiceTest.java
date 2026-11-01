@@ -145,8 +145,6 @@ class JoinRequestServiceTest {
         when(memberships.existsByUserIdAndComplex_IdAndRole(ADMIN_ID, complexWithoutOrg.getId(), MembershipRole.ADMIN))
                 .thenReturn(true);
         when(transaction.approve(REQUEST_ID, ADMIN_ID)).thenReturn(approved);
-        when(identity.getUser(APPLICANT_ID)).thenReturn(
-                new IdentityClient.UserDetails(AUTH0_SUB, "test@example.com", "Juan", "Pérez", "300", true, null, null));
         when(requests.save(any(JoinRequest.class))).thenAnswer(i -> i.getArgument(0));
 
         JoinRequest result = service.approve(REQUEST_ID, JWT, "admin_sub");
