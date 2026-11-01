@@ -177,7 +177,27 @@ class EventContractTest {
 				.isInstanceOf(InvalidEventException.class);
 		assertThatThrownBy(() -> EventContract.parse(base.formatted(eventId, conjunto,
 				"{\"title\":\"t\",\"body\":\"b\",\"channel\":\"visitors\",\"priority\":\"HIGH\"}",
-				",\"data\":{\"count\":3}"), mapper))
+					",\"data\":{\"count\":3}"), mapper))
 				.isInstanceOf(InvalidEventException.class);
+	}
+
+	@Test
+	void parsesAnnouncementsPublishedPayloadFromCommunityService() {
+		String payload = """
+				{"eventId":"%s","eventType":"announcements.published","occurredAt":"2026-10-27T10:00:00Z",
+				"conjuntoId":"%s","audience":{"type":"USER","userIds":["%s","%s"]},
+				"notification":{"title":"Nuevo comunicado","body":"Título de prueba","channel":"announcements","priority":"NORMAL"},
+				"data":{"deepLink":"urbanguard://news","announcementId":"%s"}}"""
+				.formatted(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
+		EventContract.DomainEvent event = EventContract.parse(payload, mapper);
+		assertThat(event.eventType()).isEqualTo("announcements.published");
+		assertThat(event.audience().type()).isEqualTo(EventContract.AudienceType.USER);
+		assertThat(event.audience().userIds()).hasSize(2);
+		assertThat(event.notification().channel()).isEqualTo("announcements");
+		assertThat(event.notification().priority()).isEqualTo("NORMAL");
+		assertThat(event.notification().title()).isEqualTo("Nuevo comunicado");
+		assertThat(event.notification().body()).isEqualTo("Título de prueba");
+		assertThat(event.data().get("deepLink")).isEqualTo("urbanguard://news");
+		assertThat(event.data().get("announcementId")).isNotBlank();
 	}
 }

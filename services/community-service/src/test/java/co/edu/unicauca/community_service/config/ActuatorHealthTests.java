@@ -10,7 +10,10 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.test.web.servlet.MockMvc;
+import co.edu.unicauca.community_service.repository.AnnouncementAttachmentRepository;
+import co.edu.unicauca.community_service.repository.AnnouncementRepository;
 import co.edu.unicauca.community_service.repository.JoinCodeRepository;
 import co.edu.unicauca.community_service.repository.JoinRequestRepository;
 import co.edu.unicauca.community_service.repository.MembershipRepository;
@@ -67,6 +70,15 @@ class ActuatorHealthTests {
 
 	@MockitoBean
 	private JoinCodeRotationTransaction joinCodeRotationTransaction;
+
+	@MockitoBean
+	private AnnouncementRepository announcementRepository;
+
+	@MockitoBean
+	private AnnouncementAttachmentRepository announcementAttachmentRepository;
+
+	@MockitoBean
+	private PlatformTransactionManager transactionManager;
 
 	@MockitoBean
 	private JoinCodeRepository joinCodeRepository;

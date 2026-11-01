@@ -587,6 +587,65 @@ class ApiGatewayApplicationTests {
     }
 
     @Test
+    void announcementRoutesForwardListCreateImageAccessAndAttachmentWithBearer() {
+        var postRoute = routeLocator.getRoutes()
+                .filter(route -> route.getId().equals("community-service-announcements-post")).blockFirst();
+        var listRoute = routeLocator.getRoutes()
+                .filter(route -> route.getId().equals("community-service-announcements-collection")).blockFirst();
+        var imageAccessRoute = routeLocator.getRoutes()
+                .filter(route -> route.getId().equals("community-service-announcement-image-access")).blockFirst();
+        var attachmentRoute = routeLocator.getRoutes()
+                .filter(route -> route.getId().equals("community-service-announcement-attachment")).blockFirst();
+        assertThat(postRoute).isNotNull();
+        assertThat(listRoute).isNotNull();
+        assertThat(imageAccessRoute).isNotNull();
+        assertThat(attachmentRoute).isNotNull();
+
+        String bearer = "Bearer " + token(ISSUER, AUDIENCE, SIGNING_KEY, Instant.now().plusSeconds(300));
+        String listPath = "/api/complexes/" + COMPLEX_ID + "/announcements";
+        String imageAccessPath = listPath + "/" + INVITATION_ID + "/image-access";
+        String attachmentPath = listPath + "/" + INVITATION_ID + "/attachment";
+
+        communityResponse.set(new DownstreamResponse(200, "[]",
+                Map.of("Content-Type", "application/json", "Cache-Control", "no-store")));
+        int before = communityCalls.get();
+        webTestClient.get().uri(listPath).header("Authorization", bearer)
+                .exchange().expectStatus().isOk()
+                .expectHeader().valueEquals("Cache-Control", "no-store");
+        assertThat(lastCommunityForwarded.get()).isEqualTo(new ForwardedRequest("GET", listPath, bearer));
+
+        communityResponse.set(new DownstreamResponse(200,
+                "{\"url\":\"https://cdn.example/image.jpg\",\"expiresAt\":\"2026-10-31T12:00:00Z\"}",
+                Map.of("Content-Type", "application/json")));
+        webTestClient.get().uri(imageAccessPath).header("Authorization", bearer)
+                .exchange().expectStatus().isOk()
+                .expectBody().jsonPath("$.url").isEqualTo("https://cdn.example/image.jpg");
+        assertThat(lastCommunityForwarded.get())
+                .isEqualTo(new ForwardedRequest("GET", imageAccessPath, bearer));
+
+        communityResponse.set(new DownstreamResponse(200, "pdf",
+                Map.of("Content-Type", "application/pdf")));
+        webTestClient.get().uri(attachmentPath).header("Authorization", bearer)
+                .exchange().expectStatus().isOk()
+                .expectHeader().contentType("application/pdf");
+        assertThat(lastCommunityForwarded.get())
+                .isEqualTo(new ForwardedRequest("GET", attachmentPath, bearer));
+
+        communityResponse.set(new DownstreamResponse(201, "{}",
+                Map.of("Content-Type", "application/json")));
+        webTestClient.post().uri(listPath).header("Authorization", bearer)
+                .header("Content-Type", "application/json").bodyValue("{}")
+                .exchange().expectStatus().isCreated();
+        assertThat(lastCommunityForwarded.get()).isEqualTo(new ForwardedRequest("POST", listPath, bearer));
+
+        assertThat(communityCalls.get()).isEqualTo(before + 4);
+
+        int guarded = communityCalls.get();
+        webTestClient.get().uri(imageAccessPath).exchange().expectStatus().isUnauthorized();
+        assertThat(communityCalls.get()).isEqualTo(guarded);
+    }
+
+    @Test
     void visitorInvitationPostPreservesBearerBodyPathCreatedAndNoStore() {
         String bearer = "Bearer " + token(ISSUER, AUDIENCE, SIGNING_KEY, Instant.now().plusSeconds(300));
         String requestBody = "{\"visitorName\":\"Ana\",\"guestCount\":2,\"visitDate\":\"2026-10-02\"}";
