@@ -3,7 +3,9 @@ package co.edu.unicauca.community_service.validation;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.Arrays;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Set;
 
 import org.springframework.http.HttpStatus;
@@ -29,6 +31,31 @@ public class AnnouncementAttachmentValidator {
         @Override
         public byte[] bytes() {
             return bytes == null ? null : bytes.clone();
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) {
+                return true;
+            }
+            if (!(o instanceof Validated other)) {
+                return false;
+            }
+            return Arrays.equals(bytes, other.bytes)
+                    && Objects.equals(contentType, other.contentType)
+                    && Objects.equals(fileName, other.fileName);
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(Arrays.hashCode(bytes), contentType, fileName);
+        }
+
+        @Override
+        public String toString() {
+            return "Validated[bytes=" + Arrays.toString(bytes)
+                    + ", contentType=" + contentType
+                    + ", fileName=" + fileName + "]";
         }
     }
 
