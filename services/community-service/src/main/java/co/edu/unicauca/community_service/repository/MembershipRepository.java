@@ -1,6 +1,7 @@
 package co.edu.unicauca.community_service.repository;
 
 import co.edu.unicauca.community_service.entity.Membership;
+import co.edu.unicauca.community_service.entity.MembershipRole;
 
 import java.util.UUID;
 import java.util.Optional;
@@ -21,4 +22,15 @@ public interface MembershipRepository extends JpaRepository<Membership, UUID> {
             where m.userId = :userId
             """)
     java.util.List<Membership> findAllWithComplexByUserId(@Param("userId") UUID userId);
+
+    @Query("""
+            select m
+            from Membership m
+            join fetch m.unitReference u
+            where m.complex.id = :complexId
+              and m.role = :role
+              and m.unitReference is not null
+            """)
+    java.util.List<Membership> findAllWithUnitByComplexIdAndRole(
+            @Param("complexId") UUID complexId, @Param("role") MembershipRole role);
 }

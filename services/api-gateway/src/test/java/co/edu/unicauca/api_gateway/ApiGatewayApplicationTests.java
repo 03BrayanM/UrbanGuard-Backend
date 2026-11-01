@@ -813,6 +813,20 @@ class ApiGatewayApplicationTests {
     }
 
     @Test
+    void apartmentCensusGetForwardsToCommunityService() {
+        String bearer = "Bearer " + token(ISSUER, AUDIENCE, SIGNING_KEY, Instant.now().plusSeconds(300));
+        String path = "/api/complexes/" + COMPLEX_ID + "/census";
+        int communityBefore = communityCalls.get();
+
+        webTestClient.get().uri(path).header("Authorization", bearer)
+                .exchange().expectStatus().isNoContent();
+
+        assertThat(communityCalls.get()).isEqualTo(communityBefore + 1);
+        assertThat(lastCommunityForwarded.get())
+                .isEqualTo(new ForwardedRequest("GET", path, bearer));
+    }
+
+    @Test
     void existingUsersRouteStillForwardsToIdentityService() {
         String bearer = "Bearer " + token(ISSUER, AUDIENCE, SIGNING_KEY, Instant.now().plusSeconds(300));
         int before = identityCalls.get();
