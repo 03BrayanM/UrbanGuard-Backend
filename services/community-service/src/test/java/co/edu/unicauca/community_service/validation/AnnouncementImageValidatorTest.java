@@ -9,6 +9,7 @@ import java.io.ByteArrayOutputStream;
 import javax.imageio.ImageIO;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
 import org.springframework.mock.web.MockMultipartFile;
 
 import co.edu.unicauca.community_service.exception.ApiException;
@@ -63,5 +64,40 @@ class AnnouncementImageValidatorTest {
         byte[] obtained = first.bytes();
         obtained[1] = 99;
         assertThat(first.bytes()).containsExactly(11, 22, 33);
+    }
+
+    @Test
+    void validatedEqualityRejectsNullDifferentTypeAndDifferentFields() {
+        var base = new AnnouncementImageValidator.Validated(new byte[]{1}, "digest", "png", 2, 3);
+        assertThat(base.equals(base)).isTrue();
+        assertThat(base.equals(null)).isFalse();
+        assertThat(base.equals("other")).isFalse();
+        assertThat(base).isNotEqualTo(new AnnouncementImageValidator.Validated(new byte[]{1}, "digest", "png", 9, 3));
+        assertThat(base).isNotEqualTo(new AnnouncementImageValidator.Validated(new byte[]{1}, "digest", "png", 2, 9));
+        assertThat(base).isNotEqualTo(new AnnouncementImageValidator.Validated(new byte[]{2}, "digest", "png", 2, 3));
+        assertThat(base).isNotEqualTo(new AnnouncementImageValidator.Validated(new byte[]{1}, "other", "png", 2, 3));
+        assertThat(base).isNotEqualTo(new AnnouncementImageValidator.Validated(new byte[]{1}, "digest", "jpg", 2, 3));
+    }
+
+    @Test
+    void acceptsJpgAliasAndCaseInsensitiveDeclaredType() throws Exception {
+        assertThat(validator.validate(file("jpg", "image/jpg")).format()).isEqualTo("jpg");
+        var png = file("png", "image/png");
+        var upper = new MockMultipartFile("attachment", "evidence.png", "IMAGE/PNG", png.getBytes());
+        assertThat(validator.validate(upper).format()).isEqualTo("png");
+    }
+
+    @Test
+    void rejectsNullDeclaredTypeAndUnsupportedFormat() throws Exception {
+        var png = file("png", "image/png");
+        var noType = new MockMultipartFile("attachment", "evidence.png", null, png.getBytes());
+        assertThatThrownBy(() -> validator.validate(noType))
+                .isInstanceOf(ApiException.class)
+                .hasFieldOrPropertyWithValue("status", HttpStatus.UNSUPPORTED_MEDIA_TYPE);
+
+        var gif = file("gif", "image/gif");
+        assertThatThrownBy(() -> validator.validate(gif))
+                .isInstanceOf(ApiException.class)
+                .hasFieldOrPropertyWithValue("status", HttpStatus.UNSUPPORTED_MEDIA_TYPE);
     }
 }

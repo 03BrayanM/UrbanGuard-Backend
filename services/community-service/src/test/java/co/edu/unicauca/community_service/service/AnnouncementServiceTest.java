@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -500,6 +501,107 @@ class AnnouncementServiceTest {
         assertThatThrownBy(() -> service.download(complexId, announcementId, "t"))
                 .isInstanceOf(ApiException.class)
                 .hasMessageContaining("no tiene adjunto");
+    }
+
+    @Test
+    void createWithoutUploadDoesNotCompensateWhenPersistenceFails() {
+        UUID complexId = UUID.randomUUID();
+        UUID authorId = UUID.randomUUID();
+        givenAdmin(complexId, authorId);
+        when(validator.validate(any())).thenReturn(new CreateAnnouncementMetadata("Aviso", "Cuerpo"));
+        when(announcements.save(any())).thenThrow(new IllegalStateException("boom"));
+
+        assertThatThrownBy(() -> service.create(complexId,
+                new CreateAnnouncementMetadata("Aviso", "Cuerpo"), null, "t"))
+                .isInstanceOf(IllegalStateException.class);
+
+        verify(media, never()).delete(anyString());
+    }
+
+    @Test
+    void createWithUnclassifiedAttachmentPersistsWithoutAttachment() {
+        UUID complexId = UUID.randomUUID();
+        UUID authorId = UUID.randomUUID();
+        givenAdmin(complexId, authorId);
+        MockMultipartFile file = new MockMultipartFile("attachment", "nota.txt", "text/plain", "hola".getBytes());
+        when(validator.validate(any())).thenReturn(new CreateAnnouncementMetadata("Aviso", "Cuerpo"));
+        when(attachmentValidator.validate(file)).thenReturn(null);
+        when(announcements.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(memberships.findUserIdsByComplex_IdAndRoleAndUserIdNot(complexId, MembershipRole.RESIDENT, authorId))
+                .thenReturn(List.of());
+
+        AnnouncementResponse response = service.create(complexId,
+                new CreateAnnouncementMetadata("Aviso", "Cuerpo"), file, "t");
+
+        assertThat(response.attachment()).isNull();
+        verify(media, never()).upload(any(byte[].class), anyString());
+    }
+
+    @Test
+    void createWithBlankImageNameUsesDefaultName() {
+        UUID complexId = UUID.randomUUID();
+        UUID authorId = UUID.randomUUID();
+        givenAdmin(complexId, authorId);
+        byte[] png = new byte[]{(byte) 0x89, 0x50, 0x4E, 0x47};
+        MockMultipartFile image = new MockMultipartFile("attachment", "   ", "image/png", png);
+        when(validator.validate(any())).thenReturn(new CreateAnnouncementMetadata("Aviso", "Cuerpo"));
+        when(imageValidator.validate(image))
+                .thenReturn(new AnnouncementImageValidator.Validated(png, "hash", "png", 2, 2));
+        MediaStorage.Asset asset = new MediaStorage.Asset("asset-1", "announcements/x", "image",
+                "authenticated", "png", 4, 2, 2);
+        when(media.upload(any(byte[].class), anyString())).thenReturn(asset);
+        stubPersistence(complexId, authorId);
+
+        AnnouncementResponse response = service.create(complexId,
+                new CreateAnnouncementMetadata("Aviso", "Cuerpo"), image, "t");
+
+        assertThat(response.attachment().fileName()).isEqualTo("imagen.png");
+    }
+
+    @Test
+    void imageAccessUsesStoredBytesAndDimensions() {
+        UUID complexId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        UUID announcementId = UUID.randomUUID();
+        Announcement announcement = mock(Announcement.class);
+        AnnouncementAttachment attachment = mock(AnnouncementAttachment.class);
+        givenMember(complexId, userId, announcementId, announcement);
+        when(announcement.getAttachment()).thenReturn(attachment);
+        when(attachment.isImage()).thenReturn(true);
+        when(attachment.getAssetId()).thenReturn("asset-1");
+        when(attachment.getPublicId()).thenReturn("announcements/x");
+        when(attachment.getResourceType()).thenReturn("image");
+        when(attachment.getDeliveryType()).thenReturn("authenticated");
+        when(attachment.getFormat()).thenReturn("png");
+        when(attachment.getBytes()).thenReturn(7L);
+        when(attachment.getWidth()).thenReturn(10);
+        when(attachment.getHeight()).thenReturn(20);
+        when(media.temporaryAccess(any(), any())).thenReturn("https://cdn.example/image");
+
+        service.imageAccess(complexId, announcementId, "t");
+
+        ArgumentCaptor<MediaStorage.Asset> captor = ArgumentCaptor.forClass(MediaStorage.Asset.class);
+        verify(media).temporaryAccess(captor.capture(), any());
+        assertThat(captor.getValue().bytes()).isEqualTo(7L);
+        assertThat(captor.getValue().width()).isEqualTo(10);
+        assertThat(captor.getValue().height()).isEqualTo(20);
+    }
+
+    @Test
+    void listKeepsProvidedAttachmentSize() {
+        UUID complexId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        Instant publishedAt = Instant.parse("2026-10-31T12:00:00Z");
+        when(identity.currentUserId("t")).thenReturn(userId);
+        when(memberships.findByUserIdAndComplex_Id(userId, complexId))
+                .thenReturn(Optional.of(mock(Membership.class)));
+        when(announcements.findSummariesByComplexId(complexId)).thenReturn(List.of(
+                new AnnouncementSummary(UUID.randomUUID(), "Aviso", "Cuerpo", publishedAt,
+                        "a.pdf", "application/pdf", 15L)));
+
+        List<AnnouncementResponse> result = service.list(complexId, "t");
+
+        assertThat(result.getFirst().attachment().sizeBytes()).isEqualTo(15L);
     }
 
     private void givenAdmin(UUID complexId, UUID authorId) {

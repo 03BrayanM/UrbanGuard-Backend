@@ -2,6 +2,7 @@ package co.edu.unicauca.community_service.controller;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
@@ -132,7 +133,81 @@ class AnnouncementControllerTest {
         mvc.perform(get("/api/complexes/{complexId}/announcements/{id}/attachment", complexId, announcementId).with(adminJwt()))
                 .andExpect(status().isOk())
                 .andExpect(header().string("X-Content-Type-Options", "nosniff"))
-                .andExpect(header().string("Cache-Control", "private, no-store"));
+                .andExpect(header().string("Cache-Control", "private, no-store"))
+                .andExpect(header().string("Content-Disposition", org.hamcrest.Matchers.containsString("inline")));
+    }
+
+    @Test
+    void post400WhenMetadataIsMissing() throws Exception {
+        UUID complexId = UUID.randomUUID();
+        mvc.perform(multipart("/api/complexes/{complexId}/announcements", complexId).with(adminJwt()))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void downloadRedirectsToTemporaryAccessWhenContentIsStoredRemotely() throws Exception {
+        UUID complexId = UUID.randomUUID();
+        UUID announcementId = UUID.randomUUID();
+        AnnouncementAttachment attachment = mock(AnnouncementAttachment.class);
+        when(attachment.getContent()).thenReturn(null);
+        when(service.download(eq(complexId), eq(announcementId), any())).thenReturn(attachment);
+        when(service.imageAccess(eq(complexId), eq(announcementId), any()))
+                .thenReturn(new co.edu.unicauca.community_service.dto.response.AnnouncementImageAccess(
+                        "https://cdn.example/image", Instant.now()));
+
+        mvc.perform(get("/api/complexes/{complexId}/announcements/{id}/attachment", complexId, announcementId).with(adminJwt()))
+                .andExpect(status().isFound())
+                .andExpect(header().string("Location", "https://cdn.example/image"));
+    }
+
+    @Test
+    void downloadFallsBackToOctetStreamAndDefaultFileName() throws Exception {
+        UUID complexId = UUID.randomUUID();
+        UUID announcementId = UUID.randomUUID();
+        AnnouncementAttachment attachment = mock(AnnouncementAttachment.class);
+        when(attachment.getContent()).thenReturn(new byte[]{1, 2, 3});
+        when(attachment.getContentType()).thenReturn(null);
+        when(attachment.getFileName()).thenReturn(null);
+        when(service.download(eq(complexId), eq(announcementId), any())).thenReturn(attachment);
+
+        mvc.perform(get("/api/complexes/{complexId}/announcements/{id}/attachment", complexId, announcementId).with(adminJwt()))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Content-Type", "application/octet-stream"))
+                .andExpect(header().string("Content-Disposition",
+                        org.hamcrest.Matchers.containsString("attachment")))
+                .andExpect(header().string("Content-Disposition",
+                        org.hamcrest.Matchers.containsString("archivo")));
+    }
+
+    @Test
+    void downloadUsesAttachmentDispositionForPdfAndOtherTypes() throws Exception {
+        UUID complexId = UUID.randomUUID();
+        UUID announcementId = UUID.randomUUID();
+        AnnouncementAttachment pdf = mock(AnnouncementAttachment.class);
+        when(pdf.getContent()).thenReturn(new byte[]{1});
+        when(pdf.getContentType()).thenReturn("application/pdf");
+        when(pdf.getFileName()).thenReturn("doc.pdf");
+        when(service.download(eq(complexId), eq(announcementId), any())).thenReturn(pdf);
+
+        mvc.perform(get("/api/complexes/{complexId}/announcements/{id}/attachment", complexId, announcementId).with(adminJwt()))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Content-Type", "application/pdf"))
+                .andExpect(header().string("Content-Disposition",
+                        org.hamcrest.Matchers.containsString("name=\"attachment\"")))
+                .andExpect(header().string("Content-Disposition",
+                        org.hamcrest.Matchers.containsString("filename=\"doc.pdf\"")));
+
+        AnnouncementAttachment other = mock(AnnouncementAttachment.class);
+        when(other.getContent()).thenReturn(new byte[]{1});
+        when(other.getContentType()).thenReturn("text/plain");
+        when(other.getFileName()).thenReturn("nota.txt");
+        when(service.download(eq(complexId), eq(announcementId), any())).thenReturn(other);
+
+        mvc.perform(get("/api/complexes/{complexId}/announcements/{id}/attachment", complexId, announcementId).with(adminJwt()))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Content-Type", "text/plain"))
+                .andExpect(header().string("Content-Disposition",
+                        org.hamcrest.Matchers.containsString("name=\"attachment\"")));
     }
 
     @Test

@@ -2,12 +2,17 @@ package co.edu.unicauca.community_service.validation;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
-import java.io.ByteArrayOutputStream;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.web.multipart.MultipartFile;
 
 import co.edu.unicauca.community_service.exception.ApiException;
 
@@ -51,5 +56,83 @@ class AnnouncementAttachmentValidatorTest {
         var pdf = new MockMultipartFile("attachment", "../../evil.pdf", "application/pdf", new byte[]{0x25, 0x50, 0x44, 0x46});
         var validated = validator.validate(pdf);
         assertThat(validated.fileName()).isEqualTo("evil.pdf");
+    }
+
+    @Test
+    void returnsNullForMissingOrEmptyAttachment() {
+        assertThat(validator.validate(null)).isNull();
+        assertThat(validator.validate(new MockMultipartFile("attachment", new byte[0]))).isNull();
+    }
+
+    @Test
+    void rejectsShortOrUnknownMagicBytes() {
+        var shortPdf = new MockMultipartFile("attachment", "doc.pdf", "application/pdf", new byte[]{0x25, 0x50});
+        assertThatThrownBy(() -> validator.validate(shortPdf))
+                .isInstanceOf(ApiException.class)
+                .hasFieldOrPropertyWithValue("status", HttpStatus.BAD_REQUEST);
+        var unknown = new MockMultipartFile("attachment", "doc.pdf", "application/pdf", new byte[]{0x00, 0x01});
+        assertThatThrownBy(() -> validator.validate(unknown))
+                .isInstanceOf(ApiException.class)
+                .hasFieldOrPropertyWithValue("status", HttpStatus.BAD_REQUEST);
+    }
+
+    @Test
+    void rejectsEmptyStreamAndSpoofedSize() throws Exception {
+        MultipartFile emptyStream = mock(MultipartFile.class);
+        when(emptyStream.isEmpty()).thenReturn(false);
+        when(emptyStream.getSize()).thenReturn(1L);
+        when(emptyStream.getInputStream()).thenReturn(new ByteArrayInputStream(new byte[0]));
+        assertThatThrownBy(() -> validator.validate(emptyStream))
+                .isInstanceOf(ApiException.class)
+                .hasFieldOrPropertyWithValue("status", HttpStatus.BAD_REQUEST);
+
+        MultipartFile spoofed = mock(MultipartFile.class);
+        when(spoofed.isEmpty()).thenReturn(false);
+        when(spoofed.getSize()).thenReturn(1L);
+        when(spoofed.getInputStream()).thenReturn(new ByteArrayInputStream(new byte[AnnouncementAttachmentValidator.MAX_BYTES + 1]));
+        assertThatThrownBy(() -> validator.validate(spoofed))
+                .isInstanceOf(ApiException.class)
+                .hasFieldOrPropertyWithValue("status", HttpStatus.PAYLOAD_TOO_LARGE);
+    }
+
+    @Test
+    void wrapsUnreadableInputStreamAsBadRequest() throws Exception {
+        MultipartFile broken = mock(MultipartFile.class);
+        when(broken.isEmpty()).thenReturn(false);
+        when(broken.getSize()).thenReturn(10L);
+        when(broken.getInputStream()).thenThrow(new IOException("broken"));
+        assertThatThrownBy(() -> validator.validate(broken))
+                .isInstanceOf(ApiException.class)
+                .hasFieldOrPropertyWithValue("status", HttpStatus.BAD_REQUEST);
+    }
+
+    @Test
+    void sanitizesFileNamesAndDefaultsToArchivo() {
+        assertThat(validator.validate(pdfWithName(null)).fileName()).isEqualTo("archivo");
+        assertThat(validator.validate(pdfWithName("   ")).fileName()).isEqualTo("archivo");
+        assertThat(validator.validate(pdfWithName("a\u0001b<c>:d\"e|f?g*h;i&j.pdf")).fileName())
+                .isEqualTo("abcdefghij.pdf");
+        assertThat(validator.validate(pdfWithName("<><>")).fileName()).isEqualTo("archivo");
+        assertThat(validator.validate(pdfWithName("x".repeat(150) + ".pdf")).fileName()).hasSize(100);
+        assertThat(validator.validate(pdfWithName("C:\\tmp\\factura.pdf")).fileName())
+                .isEqualTo("factura.pdf");
+    }
+
+    @Test
+    void validatedDefensivelyCopiesBytesAndHandlesNull() {
+        byte[] original = {1, 2, 3};
+        var validated = new AnnouncementAttachmentValidator.Validated(original, "application/pdf", "a.pdf");
+        original[0] = 9;
+        byte[] exposed = validated.bytes();
+        exposed[1] = 9;
+        assertThat(validated.bytes()).containsExactly(1, 2, 3);
+
+        var nullable = new AnnouncementAttachmentValidator.Validated(null, "application/pdf", "a.pdf");
+        assertThat(nullable.bytes()).isNull();
+    }
+
+    private static MultipartFile pdfWithName(String name) {
+        return new MockMultipartFile("attachment", name, "application/pdf",
+                new byte[]{0x25, 0x50, 0x44, 0x46});
     }
 }

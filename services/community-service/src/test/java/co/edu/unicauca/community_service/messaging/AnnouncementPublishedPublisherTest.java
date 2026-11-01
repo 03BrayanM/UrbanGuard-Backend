@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -161,6 +162,71 @@ class AnnouncementPublishedPublisherTest {
 
         assertThat(sent.await(2, TimeUnit.SECONDS)).isTrue();
         verify(rabbit).convertAndSend(eq("urbanguard.events"), eq("announcements.published"), (Object) ArgumentMatchers.any());
+    }
+
+    @Test
+    void ignoresNullResidents() {
+        executor = newExecutor(2, 4, 100);
+        publisher = new AnnouncementPublishedPublisher(rabbit, props, mapper, executor);
+
+        publisher.publishAfterCommit(UUID.randomUUID(), UUID.randomUUID(), "x", null);
+        verifyNoInteractions(rabbit);
+        verifyNoInteractions(mapper);
+    }
+
+    @Test
+    void serializationFailureIsLoggedWithoutPropagating() {
+        publisher = new AnnouncementPublishedPublisher(rabbit, props, mapper, directExecutor());
+        when(mapper.writeValueAsString(any())).thenThrow(new RuntimeException("cannot serialize"));
+
+        assertThatCode(() -> publisher.publishAfterCommit(UUID.randomUUID(), UUID.randomUUID(), "x",
+                List.of(UUID.randomUUID()))).doesNotThrowAnyException();
+        verifyNoInteractions(rabbit);
+    }
+
+    @Test
+    void interruptedCauseRestoresInterruptFlag() {
+        publisher = new AnnouncementPublishedPublisher(rabbit, props, mapper, directExecutor());
+        when(mapper.writeValueAsString(any())).thenAnswer(inv -> new ObjectMapper().writeValueAsString(inv.getArgument(0)));
+        doThrow(new RuntimeException("wrapper", new InterruptedException("stop")))
+                .when(rabbit).convertAndSend(anyString(), anyString(), (Object) any());
+
+        try {
+            publisher.publishAfterCommit(UUID.randomUUID(), UUID.randomUUID(), "x", List.of(UUID.randomUUID()));
+            assertThat(Thread.currentThread().isInterrupted()).isTrue();
+        } finally {
+            Thread.interrupted();
+        }
+    }
+
+    @Test
+    void runtimeFailureWithOtherCauseIsLoggedWithoutPropagating() {
+        publisher = new AnnouncementPublishedPublisher(rabbit, props, mapper, directExecutor());
+        when(mapper.writeValueAsString(any())).thenAnswer(inv -> new ObjectMapper().writeValueAsString(inv.getArgument(0)));
+        doThrow(new RuntimeException("wrapper", new IllegalStateException("other")))
+                .when(rabbit).convertAndSend(anyString(), anyString(), (Object) any());
+
+        assertThatCode(() -> publisher.publishAfterCommit(UUID.randomUUID(), UUID.randomUUID(), "x",
+                List.of(UUID.randomUUID()))).doesNotThrowAnyException();
+    }
+
+    @Test
+    void nullTitleIsPublishedAsEmptyBody() {
+        publisher = new AnnouncementPublishedPublisher(rabbit, props, mapper, directExecutor());
+        when(mapper.writeValueAsString(any())).thenAnswer(inv -> new ObjectMapper().writeValueAsString(inv.getArgument(0)));
+
+        publisher.publishAfterCommit(UUID.randomUUID(), UUID.randomUUID(), null, List.of(UUID.randomUUID()));
+
+        verify(rabbit).convertAndSend(eq("urbanguard.events"), eq("announcements.published"), (Object) any());
+    }
+
+    private ThreadPoolTaskExecutor directExecutor() {
+        ThreadPoolTaskExecutor taskExecutor = mock(ThreadPoolTaskExecutor.class);
+        doAnswer(inv -> {
+            ((Runnable) inv.getArgument(0)).run();
+            return null;
+        }).when(taskExecutor).execute(any(Runnable.class));
+        return taskExecutor;
     }
 
     private ThreadPoolTaskExecutor newExecutor(int corePoolSize, int maxPoolSize, int queueCapacity) {
