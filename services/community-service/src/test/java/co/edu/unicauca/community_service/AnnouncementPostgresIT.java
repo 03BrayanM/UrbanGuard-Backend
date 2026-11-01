@@ -66,8 +66,8 @@ class AnnouncementPostgresIT {
         registry.add("spring.datasource.url", postgres::getJdbcUrl);
         registry.add("spring.datasource.username", postgres::getUsername);
         registry.add("spring.datasource.password", postgres::getPassword);
-                registry.add("AUTH0_ISSUER_URI", () -> "https://issuer.test/");
-                registry.add("AUTH0_AUDIENCE", () -> "urbanguard-test");
+        registry.add("AUTH0_ISSUER_URI", () -> "https://issuer.test/");
+        registry.add("AUTH0_AUDIENCE", () -> "urbanguard-test");
         registry.add("spring.flyway.enabled", () -> "true");
         registry.add("spring.jpa.hibernate.ddl-auto", () -> "validate");
         registry.add("spring.rabbitmq.host", () -> "localhost");
