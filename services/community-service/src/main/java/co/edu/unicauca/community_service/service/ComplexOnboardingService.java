@@ -77,7 +77,7 @@ public class ComplexOnboardingService {
         try {
             identityClient.deleteAuth0Organization(organizationId, originalJwt);
         } catch (RuntimeException ex) {
-            log.error("No se pudo compensar la organización {} tras fallar la persistencia local", organizationId, ex);
+            log.warn("No se pudo compensar la organización {} tras fallar la persistencia local", organizationId, ex);
         }
     }
 }

@@ -54,6 +54,7 @@ app:
       - ${RABBITMQ_BINDING_SECURITY:security.#}
       - ${RABBITMQ_BINDING_REQUESTS:requests.#}
       - ${RABBITMQ_BINDING_COMMUNITY:community.#}
+      - ${RABBITMQ_BINDING_ANNOUNCEMENTS:announcements.#}
     dead-letter-exchange: ${RABBITMQ_DLX:urbanguard.events.dlx}
     dead-letter-queue: ${RABBITMQ_NOTIFICATIONS_DLQ:notifications.dlq}
     retry-max-attempts: ${RABBITMQ_RETRY_MAX_ATTEMPTS:5}

@@ -146,6 +146,15 @@ jobs:
           - "Content-Type: application/json"
           - "Authorization: Bearer ${ZAP_TOKEN}"
         data: '{"fcmToken":"zap-ci-token"}'
+      # POST /api/complexes/{complexId}/announcements NO incluido en active scan (crearía comunicados y dispararía notificaciones)
+      - url: http://localhost:8080/api/complexes/11111111-1111-4111-8111-111111111111/announcements
+        method: GET
+        headers:
+          - "Authorization: Bearer ${ZAP_TOKEN}"
+      - url: http://localhost:8080/api/complexes/11111111-1111-4111-8111-111111111111/announcements/00000000-0000-0000-0000-000000000000/attachment
+        method: GET
+        headers:
+          - "Authorization: Bearer ${ZAP_TOKEN}"
   - type: passiveScan-wait
     parameters:
       maxDuration: 3
