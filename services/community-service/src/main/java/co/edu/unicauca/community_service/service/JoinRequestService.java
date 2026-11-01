@@ -142,23 +142,37 @@ public class JoinRequestService {
         JoinRequest request = transaction.approve(requestId, adminId);
         log.info("[APPROVE] Aprobación local en DB exitosa para solicitud ID={}", requestId);
 
-        IdentityClient.UserDetails applicant = null;
+        String organizationId = pending.getComplex().getAuth0OrganizationId();
+        if (organizationId == null || organizationId.isBlank()) {
+            String message = "El conjunto no tiene una organización de Auth0 configurada";
+            log.warn("[APPROVE] {} para solicitud ID={}", message, requestId);
+            request.markOrganizationSyncFailure(message);
+            request.markRoleSyncFailure(message);
+            return requests.save(request);
+        }
+
         try {
-            applicant = identity.getUser(pending.getUserId());
+            IdentityClient.UserDetails applicant = identity.getUser(pending.getUserId());
             log.info("[APPROVE] Solicitante encontrado en identity: publicId={}, auth0Subject={}", pending.getUserId(),
                     applicant.userId());
-            String organizationId = pending.getComplex().getAuth0OrganizationId();
-            if (organizationId == null || organizationId.isBlank()) {
-                throw new IllegalStateException("El conjunto no tiene una organización de Auth0 configurada");
-            }
             log.info("[APPROVE] Agregando usuario auth0Subject={} a Auth0 org={}", applicant.userId(), organizationId);
             identity.addOrganizationMember(organizationId, applicant.userId());
             request.markOrganizationSynchronized();
             request.markRoleSynchronized();
             log.info("[APPROVE] Usuario auth0Subject={} agregado y rol de organización asignado en org={}",
                     applicant.userId(), organizationId);
+        } catch (ApiException ex) {
+            log.warn("[APPROVE] Sincronización pendiente para solicitud ID={}: {}",
+                    requestId, ex.getMessage(), ex);
+            request.markOrganizationSyncFailure(ex.getMessage());
+            request.markRoleSyncFailure(ex.getMessage());
+        } catch (IllegalStateException ex) {
+            log.warn("[APPROVE] Sincronización pendiente para solicitud ID={}: {}",
+                    requestId, ex.getMessage(), ex);
+            request.markOrganizationSyncFailure(ex.getMessage());
+            request.markRoleSyncFailure(ex.getMessage());
         } catch (RuntimeException ex) {
-            log.error("[APPROVE] Error al sincronizar usuario con organización Auth0 para solicitud ID={}: {}",
+            log.error("[APPROVE] Error inesperado al sincronizar usuario con organización Auth0 para solicitud ID={}: {}",
                     requestId, ex.getMessage(), ex);
             request.markOrganizationSyncFailure(ex.getMessage());
             request.markRoleSyncFailure(ex.getMessage());

@@ -168,7 +168,7 @@ public class AnnouncementService {
         try {
             media.delete(asset.publicId());
         } catch (RuntimeException cleanupError) {
-            log.error("No se pudo eliminar la imagen huérfana de Cloudinary publicId={}", asset.publicId(),
+            log.warn("No se pudo eliminar la imagen huérfana de Cloudinary publicId={}", asset.publicId(),
                     cleanupError);
         }
     }

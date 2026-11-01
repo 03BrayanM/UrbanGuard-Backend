@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.RejectedExecutionException;
 
 import org.slf4j.Logger;
@@ -60,7 +61,26 @@ public class AnnouncementPublishedPublisher {
         Runnable task = () -> {
             try {
                 rabbit.convertAndSend(props.exchange(), EVENT_TYPE, write(payload));
+            } catch (CancellationException ex) {
+                log.warn("Publicación de anuncio cancelada eventType={} complexId={} announcementId={}",
+                        EVENT_TYPE, complexId, announcementId, ex);
+            } catch (RuntimeException ex) {
+                Throwable cause = ex.getCause();
+                if (cause instanceof InterruptedException) {
+                    Thread.currentThread().interrupt();
+                    log.warn("Publicación de anuncio interrumpida eventType={} complexId={} announcementId={}",
+                            EVENT_TYPE, complexId, announcementId, ex);
+                    return;
+                }
+                log.error("No se pudo publicar evento de anuncio eventType={} complexId={} announcementId={}",
+                        EVENT_TYPE, complexId, announcementId, ex);
             } catch (Exception ex) {
+                if (ex instanceof InterruptedException) {
+                    Thread.currentThread().interrupt();
+                    log.warn("Publicación de anuncio interrumpida eventType={} complexId={} announcementId={}",
+                            EVENT_TYPE, complexId, announcementId, ex);
+                    return;
+                }
                 log.error("No se pudo publicar evento de anuncio eventType={} complexId={} announcementId={}",
                         EVENT_TYPE, complexId, announcementId, ex);
             }
@@ -81,7 +101,7 @@ public class AnnouncementPublishedPublisher {
         try {
             announcementEventExecutor.execute(task);
         } catch (RejectedExecutionException ex) {
-            log.error("No se pudo encolar evento de anuncio eventType={} complexId={} announcementId={}",
+            log.warn("No se pudo encolar evento de anuncio eventType={} complexId={} announcementId={}",
                     EVENT_TYPE, complexId, announcementId, ex);
         }
     }
