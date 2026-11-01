@@ -693,6 +693,13 @@ spring:
                   basedOnPreviousValue: true
 
         # Listado autenticado de conjuntos del usuario (ruta exacta, solo GET)
+        - id: community-service-apartment-census
+          uri: ${COMMUNITY_SERVICE_URI:http://localhost:8084}
+          predicates:
+            - Path=/api/complexes/{complexId}/census
+            - Method=GET
+          filters:
+            - RemoveRequestHeader=X-Internal-Key
         - id: community-service-complex-listing
           uri: ${COMMUNITY_SERVICE_URI:http://localhost:8082}
           predicates:

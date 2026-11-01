@@ -2,15 +2,18 @@ package co.edu.unicauca.notification_service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.List;
 import java.util.UUID;
 
 import co.edu.unicauca.notification_service.entity.DeviceToken;
+import co.edu.unicauca.notification_service.entity.InboxNotification;
 import co.edu.unicauca.notification_service.entity.NotificationDelivery;
 import co.edu.unicauca.notification_service.push.PushSender;
 import co.edu.unicauca.notification_service.repository.DeviceTokenRepository;
+import co.edu.unicauca.notification_service.repository.InboxNotificationRepository;
 import co.edu.unicauca.notification_service.repository.NotificationDeliveryRepository;
 import co.edu.unicauca.notification_service.repository.ProcessedEventRepository;
 import org.junit.jupiter.api.Test;
@@ -18,6 +21,7 @@ import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.mockito.ArgumentCaptor;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -69,6 +73,8 @@ class NotificationFlowPostgresIT {
 	NotificationDeliveryRepository deliveries;
 	@Autowired
 	ProcessedEventRepository processed;
+	@Autowired
+	InboxNotificationRepository inbox;
 	@Value("${app.rabbit.exchange}")
 	String exchange;
 	@Value("${app.rabbit.dead-letter-queue}")
@@ -96,6 +102,47 @@ class NotificationFlowPostgresIT {
 		assertThat(processed.existsById(eventId)).isTrue();
 		assertThat(resident.isActive()).isTrue();
 		assertThat(ajeno.isActive()).isTrue();
+	}
+
+	@Test
+	void newPqrsEventNotifiesAdminsAndPersistsRoleInboxEntry() {
+		UUID conjunto = UUID.randomUUID();
+		UUID otro = UUID.randomUUID();
+		UUID pqrsId = UUID.randomUUID();
+		UUID eventId = UUID.randomUUID();
+		DeviceToken admin = tokens.save(DeviceToken.register(UUID.randomUUID(), conjunto, "ADMIN", "fcm-admin-pqrs", null));
+		tokens.save(DeviceToken.register(UUID.randomUUID(), conjunto, "RESIDENT", "fcm-res-pqrs", null));
+		tokens.save(DeviceToken.register(UUID.randomUUID(), otro, "ADMIN", "fcm-admin-otro", null));
+		when(sender.sendBatch(any(), any())).thenAnswer(call -> ((List<PushSender.PushTarget>) call.getArgument(0))
+				.stream().map(t -> new PushSender.PushOutcome(t.tokenId(), NotificationDelivery.SENT, "m-pqrs", null))
+				.toList());
+		String payload = """
+				{"eventId":"%s","eventType":"community.pqrs.created","occurredAt":"2026-11-01T15:04:05Z",
+				"conjuntoId":"%s","audience":{"type":"ROLE","role":"ADMIN"},
+				"notification":{"title":"Nueva PQRS recibida","body":"Hay una nueva solicitud por revisar.",
+				"channel":"pqrs","priority":"HIGH"},
+				"data":{"deepLink":"urbanguard://pqrs/admin/%s","pqrsId":"%s"}}"""
+				.formatted(eventId, conjunto, pqrsId, pqrsId);
+
+		rabbit.convertAndSend(exchange, "community.pqrs.created", payload);
+
+		assertThat(await(() -> processed.existsById(eventId))).isTrue();
+		List<NotificationDelivery> eventDeliveries = deliveries.findAll().stream()
+				.filter(delivery -> eventId.equals(delivery.getEventId())).toList();
+		assertThat(eventDeliveries).hasSize(1);
+		assertThat(eventDeliveries.getFirst().getTokenId()).isEqualTo(admin.getId());
+
+		List<InboxNotification> eventInbox = inbox.findAll().stream()
+				.filter(notification -> eventId.equals(notification.getEventId())).toList();
+		assertThat(eventInbox).hasSize(1);
+		assertThat(eventInbox.getFirst().getComplexId()).isEqualTo(conjunto);
+		assertThat(eventInbox.getFirst().getRole()).isEqualTo("ADMIN");
+		assertThat(eventInbox.getFirst().getChannel()).isEqualTo("pqrs");
+		assertThat(eventInbox.getFirst().getDeepLink()).isEqualTo("urbanguard://pqrs/admin/" + pqrsId);
+		ArgumentCaptor<PushSender.PushContent> content = ArgumentCaptor.forClass(PushSender.PushContent.class);
+		verify(sender).sendBatch(any(), content.capture());
+		assertThat(content.getValue().channel()).isEqualTo("pqrs");
+		assertThat(content.getValue().title()).isEqualTo("Nueva PQRS recibida");
 	}
 
 	@Test
