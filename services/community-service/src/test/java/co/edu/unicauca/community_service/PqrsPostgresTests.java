@@ -2,6 +2,10 @@ package co.edu.unicauca.community_service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
@@ -35,6 +39,8 @@ import co.edu.unicauca.community_service.service.PqrsTransaction;
 import co.edu.unicauca.community_service.dto.request.CreatePqrsRequest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.amqp.AmqpException;
+import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -91,6 +97,7 @@ class PqrsPostgresTests {
     @MockitoBean JwtDecoder jwtDecoder;
     @MockitoBean IdentityClient identity;
     @MockitoBean(name = "pqrsClock") Clock clock;
+    @MockitoBean RabbitTemplate rabbit;
 
     @BeforeEach
     void setUp() {
@@ -126,6 +133,7 @@ class PqrsPostgresTests {
             assertThat(stored.getDescription()).isEqualTo("Revisar luminaria");
         }
         assertThat(pqrs.count()).isEqualTo(4);
+        verify(rabbit, times(4)).convertAndSend(anyString(), anyString(), any(Object.class));
     }
 
     @Test
@@ -215,6 +223,7 @@ class PqrsPostgresTests {
         assertThat(second.get("id").asText()).isNotEqualTo(first.get("id").asText());
         assertThat(pqrs.count()).isEqualTo(2);
         assertThat(keys.count()).isEqualTo(2);
+        verify(rabbit, times(2)).convertAndSend(anyString(), anyString(), any(Object.class));
     }
 
     @Test
@@ -228,6 +237,7 @@ class PqrsPostgresTests {
                     .andExpect(jsonPath("$.path").exists());
         }
         assertThat(pqrs.count()).isEqualTo(1);
+        verify(rabbit, times(1)).convertAndSend(anyString(), anyString(), any(Object.class));
     }
 
     @Test
@@ -277,6 +287,7 @@ class PqrsPostgresTests {
             assertThat(mapper.readTree(first.getContentAsString())).isEqualTo(mapper.readTree(second.getContentAsString()));
             assertThat(pqrs.count()).isEqualTo(1);
             assertThat(keys.count()).isEqualTo(1);
+            verify(rabbit, times(1)).convertAndSend(anyString(), anyString(), any(Object.class));
         } finally {
             pool.shutdownNow();
         }
@@ -317,6 +328,19 @@ class PqrsPostgresTests {
                 .isInstanceOf(DataIntegrityViolationException.class);
         assertThat(pqrs.count()).isZero();
         assertThat(keys.count()).isZero();
+    }
+
+    @Test
+    void brokerFailureDoesNotFailOrRollBackPqrsCreation() throws Exception {
+        UUID complexId = residentComplex("A").getId();
+        org.mockito.Mockito.doThrow(new AmqpException("broker unavailable"))
+                .when(rabbit).convertAndSend(anyString(), anyString(), any(Object.class));
+
+        JsonNode created = create(complexId, KEY, body("PETITION", "Asunto", "Detalle"));
+
+        assertThat(created.get("status").asText()).isEqualTo("SUBMITTED");
+        assertThat(pqrs.count()).isEqualTo(1);
+        assertThat(keys.count()).isEqualTo(1);
     }
 
     private void releaseAfterBothInsertsBlock(CountDownLatch start) throws Exception {

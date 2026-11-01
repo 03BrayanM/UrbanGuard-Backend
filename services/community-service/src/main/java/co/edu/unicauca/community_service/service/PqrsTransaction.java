@@ -34,29 +34,29 @@ public class PqrsTransaction {
     }
 
     @Transactional
-    public CreatePqrsResponse create(UUID complexId, UUID authorId, String key, String fingerprint,
+    public CreationResult create(UUID complexId, UUID authorId, String key, String fingerprint,
             CreatePqrsRequest body, Instant now) {
         ResidentialComplex complex = authorizedComplex(complexId, authorId);
         requests.deleteExpired(now);
         var existing = requests.findByComplexIdAndAuthorIdAndIdempotencyKey(complexId, authorId, key);
         if (existing.isPresent()) {
-            return result(existing.get(), fingerprint);
+            return replay(existing.get(), fingerprint);
         }
 
         Pqrs created = pqrs.saveAndFlush(new Pqrs(UUID.randomUUID(), complex, authorId,
                 body.type(), body.subject(), body.description(), now));
         requests.saveAndFlush(new PqrsIdempotency(complexId, authorId, key,
                 fingerprint, created.getId(), now));
-        return CreatePqrsResponse.from(created);
+        return new CreationResult(CreatePqrsResponse.from(created), true);
     }
 
     @Transactional(readOnly = true)
-    public CreatePqrsResponse replayAfterConcurrentInsert(UUID complexId, UUID authorId,
+    public CreationResult replayAfterConcurrentInsert(UUID complexId, UUID authorId,
             String key, String fingerprint) {
         authorizedComplex(complexId, authorId);
         PqrsIdempotency existing = requests.findByComplexIdAndAuthorIdAndIdempotencyKey(
                 complexId, authorId, key).orElseThrow(() -> new IllegalStateException("Resultado idempotente no disponible"));
-        return result(existing, fingerprint);
+        return replay(existing, fingerprint);
     }
 
     private ResidentialComplex authorizedComplex(UUID complexId, UUID authorId) {
@@ -68,12 +68,15 @@ public class PqrsTransaction {
         return complex;
     }
 
-    private CreatePqrsResponse result(PqrsIdempotency existing, String fingerprint) {
+    private CreationResult replay(PqrsIdempotency existing, String fingerprint) {
         if (!existing.getFingerprint().equals(fingerprint)) {
             throw new ApiException(HttpStatus.CONFLICT, "IDEMPOTENCY_CONFLICT");
         }
         Pqrs stored = pqrs.findById(existing.getPqrsId())
                 .orElseThrow(() -> new IllegalStateException("PQRS idempotente no disponible"));
-        return CreatePqrsResponse.from(stored);
+        return new CreationResult(CreatePqrsResponse.from(stored), false);
+    }
+
+    public record CreationResult(CreatePqrsResponse response, boolean created) {
     }
 }
