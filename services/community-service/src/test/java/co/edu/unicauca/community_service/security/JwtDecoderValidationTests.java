@@ -39,6 +39,8 @@ import co.edu.unicauca.community_service.service.PqrsQueryService;
 import co.edu.unicauca.community_service.service.PqrsAdminQueryService;
 import co.edu.unicauca.community_service.service.PqrsStatusUpdateService;
 import co.edu.unicauca.community_service.service.PqrsStatusUpdateTransaction;
+import co.edu.unicauca.community_service.repository.AnnouncementAttachmentRepository;
+import co.edu.unicauca.community_service.repository.AnnouncementRepository;
 import co.edu.unicauca.community_service.repository.JoinCodeRepository;
 import co.edu.unicauca.community_service.repository.JoinRequestRepository;
 import co.edu.unicauca.community_service.repository.MembershipRepository;
@@ -50,6 +52,7 @@ import co.edu.unicauca.community_service.service.ComplexOnboardingService;
 import co.edu.unicauca.community_service.service.JoinCodeService;
 import co.edu.unicauca.community_service.service.JoinCodeRotationTransaction;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -119,6 +122,15 @@ class JwtDecoderValidationTests {
 
 	@MockitoBean
 	private JoinCodeRotationTransaction joinCodeRotationTransaction;
+
+	@MockitoBean
+	private AnnouncementRepository announcementRepository;
+
+	@MockitoBean
+	private AnnouncementAttachmentRepository announcementAttachmentRepository;
+
+	@MockitoBean
+	private PlatformTransactionManager transactionManager;
 
 	@MockitoBean
 	private JoinCodeRepository joinCodeRepository;
