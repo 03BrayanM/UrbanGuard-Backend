@@ -646,6 +646,37 @@ class ApiGatewayApplicationTests {
     }
 
     @Test
+    void announcementDetailRoutesForwardUpdateAndDeleteWithBearer() {
+        var updateRoute = routeLocator.getRoutes()
+                .filter(route -> route.getId().equals("community-service-announcements-update")).blockFirst();
+        var deleteRoute = routeLocator.getRoutes()
+                .filter(route -> route.getId().equals("community-service-announcements-delete")).blockFirst();
+        assertThat(updateRoute).isNotNull();
+        assertThat(deleteRoute).isNotNull();
+
+        String bearer = "Bearer " + token(ISSUER, AUDIENCE, SIGNING_KEY, Instant.now().plusSeconds(300));
+        String detailPath = "/api/complexes/" + COMPLEX_ID + "/announcements/" + INVITATION_ID;
+
+        communityResponse.set(new DownstreamResponse(200, "{}",
+                Map.of("Content-Type", "application/json")));
+        int before = communityCalls.get();
+        webTestClient.put().uri(detailPath).header("Authorization", bearer)
+                .header("Content-Type", "application/json").bodyValue("{}")
+                .exchange().expectStatus().isOk();
+        assertThat(lastCommunityForwarded.get()).isEqualTo(new ForwardedRequest("PUT", detailPath, bearer));
+
+        communityResponse.set(new DownstreamResponse(204, "", Map.of()));
+        webTestClient.delete().uri(detailPath).header("Authorization", bearer)
+                .exchange().expectStatus().isNoContent();
+        assertThat(lastCommunityForwarded.get()).isEqualTo(new ForwardedRequest("DELETE", detailPath, bearer));
+        assertThat(communityCalls.get()).isEqualTo(before + 2);
+
+        int guarded = communityCalls.get();
+        webTestClient.delete().uri(detailPath).exchange().expectStatus().isUnauthorized();
+        assertThat(communityCalls.get()).isEqualTo(guarded);
+    }
+
+    @Test
     void visitorInvitationPostPreservesBearerBodyPathCreatedAndNoStore() {
         String bearer = "Bearer " + token(ISSUER, AUDIENCE, SIGNING_KEY, Instant.now().plusSeconds(300));
         String requestBody = "{\"visitorName\":\"Ana\",\"guestCount\":2,\"visitDate\":\"2026-10-02\"}";

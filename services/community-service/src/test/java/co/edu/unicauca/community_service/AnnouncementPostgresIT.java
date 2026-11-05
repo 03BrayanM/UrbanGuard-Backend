@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -272,6 +273,151 @@ class AnnouncementPostgresIT {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         ImageIO.write(new BufferedImage(2, 3, BufferedImage.TYPE_INT_RGB), "png", out);
         return out.toByteArray();
+    }
+
+    @Test
+    void putUpdatesAnnouncementWithRealService() throws Exception {
+        var created = announcementService.create(complex.getId(),
+                new CreateAnnouncementMetadata("Original", "Cuerpo original"), null, TOKEN);
+
+        mvc.perform(multipart(org.springframework.http.HttpMethod.PUT,
+                        "/api/complexes/{complexId}/announcements/{id}", complex.getId(), created.announcementId())
+                        .file(metadata("Actualizado", "Cuerpo actualizado"))
+                        .header("Authorization", "Bearer " + TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.title").value("Actualizado"))
+                .andExpect(jsonPath("$.body").value("Cuerpo actualizado"));
+
+        var stored = announcements.findById(created.announcementId()).orElseThrow();
+        assertThat(stored.getTitle()).isEqualTo("Actualizado");
+        assertThat(stored.getBody()).isEqualTo("Cuerpo actualizado");
+    }
+
+    @Test
+    void putKeepsExistingPdfAttachment() throws Exception {
+        byte[] pdf = new byte[]{0x25, 0x50, 0x44, 0x46, 0x31, 0x2E};
+        var created = announcementService.create(complex.getId(),
+                new CreateAnnouncementMetadata("Original", "Cuerpo original"),
+                new MockMultipartFile("attachment", "info.pdf", "application/pdf", pdf), TOKEN);
+
+        mvc.perform(multipart(org.springframework.http.HttpMethod.PUT,
+                        "/api/complexes/{complexId}/announcements/{id}", complex.getId(), created.announcementId())
+                        .file(metadata("Actualizado", "Cuerpo actualizado"))
+                        .header("Authorization", "Bearer " + TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.attachment.fileName").value("info.pdf"));
+
+        var stored = announcements.findById(created.announcementId()).orElseThrow();
+        assertThat(stored.getAttachment()).isNotNull();
+        assertThat(stored.getAttachment().getFileName()).isEqualTo("info.pdf");
+    }
+
+    @Test
+    void putReplacesExistingPdfAttachment() throws Exception {
+        byte[] pdf = new byte[]{0x25, 0x50, 0x44, 0x46, 0x31, 0x2E};
+        var created = announcementService.create(complex.getId(),
+                new CreateAnnouncementMetadata("Original", "Cuerpo original"),
+                new MockMultipartFile("attachment", "info.pdf", "application/pdf", pdf), TOKEN);
+        MockMultipartFile replacement = new MockMultipartFile("attachment", "nuevo.pdf",
+                "application/pdf", pdf);
+
+        mvc.perform(multipart(org.springframework.http.HttpMethod.PUT,
+                        "/api/complexes/{complexId}/announcements/{id}", complex.getId(), created.announcementId())
+                        .file(metadata("Actualizado", "Cuerpo actualizado"))
+                        .file(replacement)
+                        .header("Authorization", "Bearer " + TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.attachment.fileName").value("nuevo.pdf"));
+
+        var stored = announcements.findById(created.announcementId()).orElseThrow();
+        assertThat(stored.getAttachment()).isNotNull();
+        assertThat(stored.getAttachment().getFileName()).isEqualTo("nuevo.pdf");
+    }
+
+    @Test
+    void putRemovesExistingPdfAttachment() throws Exception {
+        byte[] pdf = new byte[]{0x25, 0x50, 0x44, 0x46, 0x31, 0x2E};
+        var created = announcementService.create(complex.getId(),
+                new CreateAnnouncementMetadata("Original", "Cuerpo original"),
+                new MockMultipartFile("attachment", "info.pdf", "application/pdf", pdf), TOKEN);
+
+        mvc.perform(multipart(org.springframework.http.HttpMethod.PUT,
+                        "/api/complexes/{complexId}/announcements/{id}", complex.getId(), created.announcementId())
+                        .file(metadata("Actualizado", "Cuerpo actualizado"))
+                        .param("removeAttachment", "true")
+                        .header("Authorization", "Bearer " + TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.attachment").doesNotExist());
+
+        var stored = announcements.findById(created.announcementId()).orElseThrow();
+        assertThat(stored.getAttachment()).isNull();
+    }
+
+    @Test
+    void putReturnsForbiddenForNonAdmin() throws Exception {
+        var created = announcementService.create(complex.getId(),
+                new CreateAnnouncementMetadata("Original", "Cuerpo original"), null, TOKEN);
+        when(jwtDecoder.decode(TOKEN)).thenReturn(Jwt.withTokenValue(TOKEN)
+                .header("alg", "none")
+                .claim("sub", residentId.toString())
+                .claim("https://urbanguard.com/rol", "RESIDENT")
+                .build());
+        when(identityClient.currentUserId(TOKEN)).thenReturn(residentId);
+
+        mvc.perform(multipart(org.springframework.http.HttpMethod.PUT,
+                        "/api/complexes/{complexId}/announcements/{id}", complex.getId(), created.announcementId())
+                        .file(metadata("Actualizado", "Cuerpo actualizado"))
+                        .header("Authorization", "Bearer " + TOKEN))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void deleteRemovesAnnouncementWithRealService() throws Exception {
+        var created = announcementService.create(complex.getId(),
+                new CreateAnnouncementMetadata("A borrar", "Cuerpo"), null, TOKEN);
+
+        mvc.perform(delete("/api/complexes/{complexId}/announcements/{id}", complex.getId(),
+                        created.announcementId())
+                        .header("Authorization", "Bearer " + TOKEN))
+                .andExpect(status().isNoContent());
+
+        assertThat(announcements.findById(created.announcementId())).isEmpty();
+    }
+
+    @Test
+    void deleteRemovesAnnouncementWithPdfAttachment() throws Exception {
+        byte[] pdf = new byte[]{0x25, 0x50, 0x44, 0x46, 0x31, 0x2E};
+        var created = announcementService.create(complex.getId(),
+                new CreateAnnouncementMetadata("A borrar", "Cuerpo"),
+                new MockMultipartFile("attachment", "info.pdf", "application/pdf", pdf), TOKEN);
+
+        mvc.perform(delete("/api/complexes/{complexId}/announcements/{id}", complex.getId(),
+                        created.announcementId())
+                        .header("Authorization", "Bearer " + TOKEN))
+                .andExpect(status().isNoContent());
+
+        assertThat(announcements.findById(created.announcementId())).isEmpty();
+        Integer remaining = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM announcement_attachments WHERE announcement_id = ?",
+                Integer.class, created.announcementId());
+        assertThat(remaining).isZero();
+    }
+
+    @Test
+    void deleteReturnsForbiddenForNonAdmin() throws Exception {
+        var created = announcementService.create(complex.getId(),
+                new CreateAnnouncementMetadata("A borrar", "Cuerpo"), null, TOKEN);
+        when(jwtDecoder.decode(TOKEN)).thenReturn(Jwt.withTokenValue(TOKEN)
+                .header("alg", "none")
+                .claim("sub", residentId.toString())
+                .claim("https://urbanguard.com/rol", "RESIDENT")
+                .build());
+        when(identityClient.currentUserId(TOKEN)).thenReturn(residentId);
+
+        mvc.perform(delete("/api/complexes/{complexId}/announcements/{id}", complex.getId(),
+                        created.announcementId())
+                        .header("Authorization", "Bearer " + TOKEN))
+                .andExpect(status().isForbidden());
     }
 
     @Test

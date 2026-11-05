@@ -604,6 +604,171 @@ class AnnouncementServiceTest {
         assertThat(result.getFirst().attachment().sizeBytes()).isEqualTo(15L);
     }
 
+    @Test
+    void updateAsAdminChangesTitleAndBody() {
+        UUID complexId = UUID.randomUUID();
+        UUID announcementId = UUID.randomUUID();
+        UUID adminId = UUID.randomUUID();
+        givenAdminMembership(complexId, adminId);
+        Announcement announcement = mock(Announcement.class);
+        when(announcement.getId()).thenReturn(announcementId);
+        when(announcement.getTitle()).thenReturn("Nuevo título");
+        when(announcement.getBody()).thenReturn("Nuevo cuerpo");
+        when(announcement.getPublishedAt()).thenReturn(Instant.parse("2026-10-31T12:00:00Z"));
+        when(announcements.findByIdAndComplex_Id(announcementId, complexId)).thenReturn(Optional.of(announcement));
+        when(announcements.save(announcement)).thenReturn(announcement);
+        when(validator.validate(any())).thenReturn(new CreateAnnouncementMetadata("Nuevo título", "Nuevo cuerpo"));
+
+        AnnouncementResponse response = service.update(complexId, announcementId,
+                new CreateAnnouncementMetadata("Nuevo título", "Nuevo cuerpo"), null, false, "t");
+
+        assertThat(response.title()).isEqualTo("Nuevo título");
+        assertThat(response.body()).isEqualTo("Nuevo cuerpo");
+        assertThat(response.attachment()).isNull();
+        verify(announcement).updateContent("Nuevo título", "Nuevo cuerpo");
+        verify(media, never()).delete(anyString());
+    }
+
+    @Test
+    void updateAsNonAdminForbidden() {
+        UUID complexId = UUID.randomUUID();
+        UUID announcementId = UUID.randomUUID();
+        when(identity.currentUserId("t")).thenReturn(UUID.randomUUID());
+        when(memberships.existsByUserIdAndComplex_IdAndRole(any(), eq(complexId), eq(MembershipRole.ADMIN)))
+                .thenReturn(false);
+
+        assertThatThrownBy(() -> service.update(complexId, announcementId,
+                new CreateAnnouncementMetadata("Aviso", "Cuerpo"), null, false, "t"))
+                .isInstanceOf(ApiException.class)
+                .hasFieldOrPropertyWithValue("status", HttpStatus.FORBIDDEN)
+                .hasMessageContaining("alcance");
+    }
+
+    @Test
+    void updateFailsWhenAnnouncementDoesNotExist() {
+        UUID complexId = UUID.randomUUID();
+        UUID announcementId = UUID.randomUUID();
+        givenAdminMembership(complexId, UUID.randomUUID());
+        when(validator.validate(any())).thenReturn(new CreateAnnouncementMetadata("Aviso", "Cuerpo"));
+        when(announcements.findByIdAndComplex_Id(announcementId, complexId)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.update(complexId, announcementId,
+                new CreateAnnouncementMetadata("Aviso", "Cuerpo"), null, false, "t"))
+                .isInstanceOf(ApiException.class)
+                .hasFieldOrPropertyWithValue("status", HttpStatus.NOT_FOUND)
+                .hasMessageContaining("Comunicado no encontrado");
+    }
+
+    @Test
+    void updateReplacesImageAndDeletesPreviousAsset() {
+        UUID complexId = UUID.randomUUID();
+        UUID announcementId = UUID.randomUUID();
+        givenAdminMembership(complexId, UUID.randomUUID());
+        Announcement announcement = mock(Announcement.class);
+        AnnouncementAttachment existing = mock(AnnouncementAttachment.class);
+        when(existing.getPublicId()).thenReturn("announcements/old");
+        when(announcement.getId()).thenReturn(announcementId);
+        when(announcement.getTitle()).thenReturn("Aviso");
+        when(announcement.getBody()).thenReturn("Cuerpo");
+        when(announcement.getPublishedAt()).thenReturn(Instant.now());
+        when(announcement.getAttachment()).thenReturn(existing);
+        when(announcements.findByIdAndComplex_Id(announcementId, complexId)).thenReturn(Optional.of(announcement));
+        when(announcements.save(announcement)).thenReturn(announcement);
+        when(validator.validate(any())).thenReturn(new CreateAnnouncementMetadata("Aviso", "Cuerpo"));
+        byte[] png = new byte[]{(byte) 0x89, 0x50, 0x4E, 0x47};
+        when(imageValidator.validate(any()))
+                .thenReturn(new AnnouncementImageValidator.Validated(png, "hash", "png", 2, 2));
+        MediaStorage.Asset asset = new MediaStorage.Asset("asset-new", "announcements/new", "image",
+                "authenticated", "png", 4, 2, 2);
+        when(media.upload(any(byte[].class), anyString())).thenReturn(asset);
+        when(attachments.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        MockMultipartFile image = new MockMultipartFile("attachment", "foto.png", "image/png", png);
+
+        AnnouncementResponse response = service.update(complexId, announcementId,
+                new CreateAnnouncementMetadata("Aviso", "Cuerpo"), image, false, "t");
+
+        assertThat(response.attachment()).isNotNull();
+        verify(attachments).delete(existing);
+        verify(attachments).flush();
+        verify(media).delete("announcements/old");
+    }
+
+    @Test
+    void updateRemovesAttachmentAndDeletesPreviousAsset() {
+        UUID complexId = UUID.randomUUID();
+        UUID announcementId = UUID.randomUUID();
+        givenAdminMembership(complexId, UUID.randomUUID());
+        Announcement announcement = mock(Announcement.class);
+        AnnouncementAttachment existing = mock(AnnouncementAttachment.class);
+        when(existing.getPublicId()).thenReturn("announcements/old");
+        when(announcement.getId()).thenReturn(announcementId);
+        when(announcement.getTitle()).thenReturn("Aviso");
+        when(announcement.getBody()).thenReturn("Cuerpo");
+        when(announcement.getPublishedAt()).thenReturn(Instant.now());
+        when(announcement.getAttachment()).thenReturn(existing);
+        when(announcements.findByIdAndComplex_Id(announcementId, complexId)).thenReturn(Optional.of(announcement));
+        when(announcements.save(announcement)).thenReturn(announcement);
+        when(validator.validate(any())).thenReturn(new CreateAnnouncementMetadata("Aviso", "Cuerpo"));
+
+        AnnouncementResponse response = service.update(complexId, announcementId,
+                new CreateAnnouncementMetadata("Aviso", "Cuerpo"), null, true, "t");
+
+        assertThat(response.attachment()).isNull();
+        verify(attachments).delete(existing);
+        verify(attachments).flush();
+        verify(media).delete("announcements/old");
+    }
+
+    @Test
+    void deleteAsAdminRemovesAnnouncementAndAsset() {
+        UUID complexId = UUID.randomUUID();
+        UUID announcementId = UUID.randomUUID();
+        givenAdminMembership(complexId, UUID.randomUUID());
+        Announcement announcement = mock(Announcement.class);
+        AnnouncementAttachment attachment = mock(AnnouncementAttachment.class);
+        when(attachment.getPublicId()).thenReturn("announcements/old");
+        when(announcement.getAttachment()).thenReturn(attachment);
+        when(announcements.findByIdAndComplex_Id(announcementId, complexId)).thenReturn(Optional.of(announcement));
+
+        service.delete(complexId, announcementId, "t");
+
+        verify(announcements).delete(announcement);
+        verify(media).delete("announcements/old");
+    }
+
+    @Test
+    void deleteAsNonAdminForbidden() {
+        UUID complexId = UUID.randomUUID();
+        UUID announcementId = UUID.randomUUID();
+        when(identity.currentUserId("t")).thenReturn(UUID.randomUUID());
+        when(memberships.existsByUserIdAndComplex_IdAndRole(any(), eq(complexId), eq(MembershipRole.ADMIN)))
+                .thenReturn(false);
+
+        assertThatThrownBy(() -> service.delete(complexId, announcementId, "t"))
+                .isInstanceOf(ApiException.class)
+                .hasFieldOrPropertyWithValue("status", HttpStatus.FORBIDDEN);
+        verify(announcements, never()).delete(any());
+    }
+
+    @Test
+    void deleteFailsWhenAnnouncementDoesNotExist() {
+        UUID complexId = UUID.randomUUID();
+        UUID announcementId = UUID.randomUUID();
+        givenAdminMembership(complexId, UUID.randomUUID());
+        when(announcements.findByIdAndComplex_Id(announcementId, complexId)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.delete(complexId, announcementId, "t"))
+                .isInstanceOf(ApiException.class)
+                .hasFieldOrPropertyWithValue("status", HttpStatus.NOT_FOUND);
+        verify(media, never()).delete(anyString());
+    }
+
+    private void givenAdminMembership(UUID complexId, UUID authorId) {
+        when(identity.currentUserId("t")).thenReturn(authorId);
+        when(memberships.existsByUserIdAndComplex_IdAndRole(authorId, complexId, MembershipRole.ADMIN))
+                .thenReturn(true);
+    }
+
     private void givenAdmin(UUID complexId, UUID authorId) {
         ResidentialComplex complex = new ResidentialComplex(complexId, "C", "D", "X", 10, "ORG-1");
         when(complexes.findById(complexId)).thenReturn(Optional.of(complex));

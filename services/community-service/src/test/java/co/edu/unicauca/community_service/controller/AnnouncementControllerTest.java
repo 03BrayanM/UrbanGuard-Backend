@@ -6,6 +6,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -96,6 +97,73 @@ class AnnouncementControllerTest {
         when(service.create(eq(complexId), any(), any(), any())).thenThrow(new ApiException(HttpStatus.FORBIDDEN, "forbidden"));
         mvc.perform(multipart("/api/complexes/{complexId}/announcements", complexId).file(metadata).with(adminJwt()))
                 .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void put200UpdatesAnnouncement() throws Exception {
+        UUID complexId = UUID.randomUUID();
+        UUID announcementId = UUID.randomUUID();
+        when(parser.parse(any(String.class), eq(co.edu.unicauca.community_service.dto.request.CreateAnnouncementMetadata.class)))
+                .thenReturn(new co.edu.unicauca.community_service.dto.request.CreateAnnouncementMetadata("Aviso", "Cuerpo"));
+        when(service.update(eq(complexId), eq(announcementId), any(), any(), eq(false), any())).thenReturn(
+                new AnnouncementResponse(announcementId, "Aviso", "Cuerpo", Instant.now(), null));
+        MockMultipartFile metadata = new MockMultipartFile("metadata", "metadata.json", "application/json",
+                "{\"title\":\"Aviso\",\"body\":\"Cuerpo\"}".getBytes());
+
+        mvc.perform(multipart(org.springframework.http.HttpMethod.PUT,
+                        "/api/complexes/{complexId}/announcements/{announcementId}", complexId, announcementId)
+                        .file(metadata).with(adminJwt()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.announcementId").value(announcementId.toString()))
+                .andExpect(jsonPath("$.title").value("Aviso"));
+    }
+
+    @Test
+    void put400WhenMetadataIsMissing() throws Exception {
+        UUID complexId = UUID.randomUUID();
+        UUID announcementId = UUID.randomUUID();
+
+        mvc.perform(multipart(org.springframework.http.HttpMethod.PUT,
+                        "/api/complexes/{complexId}/announcements/{announcementId}", complexId, announcementId)
+                        .with(adminJwt()))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void put403WhenNotAdmin() throws Exception {
+        UUID complexId = UUID.randomUUID();
+        UUID announcementId = UUID.randomUUID();
+        when(parser.parse(any(String.class), eq(co.edu.unicauca.community_service.dto.request.CreateAnnouncementMetadata.class)))
+                .thenReturn(new co.edu.unicauca.community_service.dto.request.CreateAnnouncementMetadata("Aviso", "Cuerpo"));
+        when(service.update(eq(complexId), eq(announcementId), any(), any(), eq(false), any()))
+                .thenThrow(new ApiException(HttpStatus.FORBIDDEN, "forbidden"));
+        MockMultipartFile metadata = new MockMultipartFile("metadata", "metadata.json", "application/json",
+                "{\"title\":\"Aviso\",\"body\":\"Cuerpo\"}".getBytes());
+
+        mvc.perform(multipart(org.springframework.http.HttpMethod.PUT,
+                        "/api/complexes/{complexId}/announcements/{announcementId}", complexId, announcementId)
+                        .file(metadata).with(adminJwt()))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void delete204() throws Exception {
+        UUID complexId = UUID.randomUUID();
+        UUID announcementId = UUID.randomUUID();
+
+        mvc.perform(delete("/api/complexes/{complexId}/announcements/{announcementId}", complexId, announcementId)
+                        .with(adminJwt()))
+                .andExpect(status().isNoContent());
+    }
+
+    @Test
+    void delete401WithoutToken() throws Exception {
+        UUID complexId = UUID.randomUUID();
+        UUID announcementId = UUID.randomUUID();
+
+        mvc.perform(delete("/api/complexes/{complexId}/announcements/{announcementId}", complexId, announcementId)
+                        .with(csrf()))
+                .andExpect(status().isUnauthorized());
     }
 
     @Test

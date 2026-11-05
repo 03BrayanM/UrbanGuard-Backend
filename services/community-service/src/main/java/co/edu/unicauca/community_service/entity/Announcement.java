@@ -75,6 +75,15 @@ public class Announcement implements Persistable<UUID> {
         this.newEntity = false;
     }
 
+    public void updateContent(String title, String body) {
+        this.title = Objects.requireNonNull(title);
+        this.body = Objects.requireNonNull(body);
+    }
+
+    public void clearAttachment() {
+        this.attachment = null;
+    }
+
     public ResidentialComplex getComplex() {
         return complex;
     }

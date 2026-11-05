@@ -79,20 +79,12 @@ public class AnnouncementService {
         if (complexes.findById(complexId).isEmpty()) {
             throw new ApiException(HttpStatus.NOT_FOUND, "Conjunto no encontrado");
         }
-        UUID authorId = identity.currentUserId(jwt);
-        if (!memberships.existsByUserIdAndComplex_IdAndRole(authorId, complexId, MembershipRole.ADMIN)) {
-            throw new ApiException(HttpStatus.FORBIDDEN, "El administrador no tiene alcance sobre el conjunto");
-        }
+        UUID authorId = requireAdmin(complexId, jwt);
         CreateAnnouncementMetadata valid = validator.validate(metadata);
         AttachmentPayload payload = classify(attachment);
         UUID announcementId = UUID.randomUUID();
 
-        MediaStorage.Asset uploaded = null;
-        if (payload.image() != null) {
-            String publicId = "announcements/" + complexId + "/" + announcementId;
-            uploaded = uploadImage(payload.image().bytes(), publicId);
-        }
-        MediaStorage.Asset asset = uploaded;
+        MediaStorage.Asset asset = prepareImageAsset(complexId, announcementId, payload);
         try {
             return transaction.execute(status -> persist(complexId, authorId, announcementId, valid, payload, asset));
         } catch (RuntimeException ex) {
@@ -100,6 +92,150 @@ public class AnnouncementService {
                 compensate(asset);
             }
             throw ex;
+        }
+    }
+
+    public AnnouncementResponse update(UUID complexId, UUID announcementId, CreateAnnouncementMetadata metadata,
+            MultipartFile attachment, boolean removeAttachment, String jwt) {
+        requireAdmin(complexId, jwt);
+        CreateAnnouncementMetadata valid = validator.validate(metadata);
+        AttachmentPayload payload = classify(attachment);
+        MediaStorage.Asset asset = prepareImageAsset(complexId, announcementId, payload);
+        try {
+            UpdateResult result = transaction.execute(status -> persistUpdate(complexId, announcementId, valid, payload,
+                    asset, removeAttachment));
+            if (result.previousPublicId() != null && result.assetChanged()) {
+                deleteAsset(result.previousPublicId());
+            }
+            return result.response();
+        } catch (RuntimeException ex) {
+            if (asset != null) {
+                compensate(asset);
+            }
+            throw ex;
+        }
+    }
+
+    private MediaStorage.Asset prepareImageAsset(UUID complexId, UUID announcementId, AttachmentPayload payload) {
+        if (payload.image() == null) {
+            return null;
+        }
+        String publicId = "announcements/" + complexId + "/" + announcementId;
+        return uploadImage(payload.image().bytes(), publicId);
+    }
+
+    public void delete(UUID complexId, UUID announcementId, String jwt) {
+        requireAdmin(complexId, jwt);
+        String publicId = transaction.execute(status -> {
+            Announcement announcement = findAnnouncement(complexId, announcementId);
+            AnnouncementAttachment attachment = announcement.getAttachment();
+            String currentPublicId = attachment == null ? null : attachment.getPublicId();
+            if (attachment != null) {
+                announcement.clearAttachment();
+                attachments.delete(attachment);
+                attachments.flush();
+            }
+            announcements.delete(announcement);
+            return currentPublicId;
+        });
+        if (publicId != null) {
+            deleteAsset(publicId);
+        }
+    }
+
+    private UpdateResult persistUpdate(UUID complexId, UUID announcementId, CreateAnnouncementMetadata metadata,
+            AttachmentPayload payload, MediaStorage.Asset asset, boolean removeAttachment) {
+        Announcement announcement = findAnnouncement(complexId, announcementId);
+        AnnouncementAttachment existing = announcement.getAttachment();
+        String previousPublicId = existing == null ? null : existing.getPublicId();
+        boolean replaceAttachment = payload.image() != null || payload.pdf() != null;
+        boolean removeExisting = replaceAttachment || removeAttachment;
+        announcement.updateContent(metadata.title(), metadata.body());
+        announcement = announcements.save(announcement);
+        if (removeExisting && existing != null) {
+            announcement.clearAttachment();
+            attachments.delete(existing);
+            attachments.flush();
+        }
+        AnnouncementAttachmentResponse attachmentResponse = saveAttachment(announcement, payload, asset);
+        if (attachmentResponse == null && !removeExisting && existing != null) {
+            attachmentResponse = toResponse(existing);
+        }
+        boolean assetChanged = removeExisting && previousPublicId != null
+                && (asset == null || !previousPublicId.equals(asset.publicId()));
+        return new UpdateResult(toResponse(announcement, attachmentResponse), previousPublicId, assetChanged);
+    }
+
+    private AnnouncementAttachmentResponse saveAttachment(Announcement announcement, AttachmentPayload payload,
+            MediaStorage.Asset asset) {
+        if (payload.image() != null && asset != null) {
+            return saveImageAttachment(announcement, payload, asset);
+        }
+        if (payload.pdf() != null) {
+            return savePdfAttachment(announcement, payload.pdf());
+        }
+        return null;
+    }
+
+    private AnnouncementAttachmentResponse saveImageAttachment(Announcement announcement, AttachmentPayload payload,
+            MediaStorage.Asset asset) {
+        AnnouncementAttachment entity = new AnnouncementAttachment(announcement, payload.imageFileName(),
+                imageContentType(payload.image().format()), asset.assetId(), asset.publicId(),
+                asset.resourceType(), asset.deliveryType(), asset.format(), asset.bytes(),
+                asset.width(), asset.height());
+        return toResponse(attachments.save(entity));
+    }
+
+    private AnnouncementAttachmentResponse savePdfAttachment(Announcement announcement,
+            AnnouncementAttachmentValidator.Validated validated) {
+        AnnouncementAttachment entity = new AnnouncementAttachment(announcement, validated.fileName(),
+                validated.contentType(), validated.bytes());
+        return toResponse(attachments.save(entity));
+    }
+
+    private static AnnouncementAttachmentResponse toResponse(AnnouncementAttachment attachment) {
+        return new AnnouncementAttachmentResponse(attachment.getFileName(), attachment.getContentType(),
+                attachment.getSizeBytes(), attachment.isImage());
+    }
+
+    private static AnnouncementResponse toResponse(Announcement announcement,
+            AnnouncementAttachmentResponse attachment) {
+        return new AnnouncementResponse(announcement.getId(), announcement.getTitle(), announcement.getBody(),
+                announcement.getPublishedAt(), attachment);
+    }
+
+    private record UpdateResult(AnnouncementResponse response, String previousPublicId, boolean assetChanged) {
+    }
+
+    private UUID requireAdmin(UUID complexId, String jwt) {
+        UUID userId = identity.currentUserId(jwt);
+        if (!memberships.existsByUserIdAndComplex_IdAndRole(userId, complexId, MembershipRole.ADMIN)) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "El administrador no tiene alcance sobre el conjunto");
+        }
+        return userId;
+    }
+
+    private void requireMember(UUID complexId, String jwt) {
+        UUID userId = identity.currentUserId(jwt);
+        if (!memberships.findByUserIdAndComplex_Id(userId, complexId).isPresent()) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "No pertenece al conjunto");
+        }
+    }
+
+    private Announcement findAnnouncement(UUID complexId, UUID announcementId) {
+        return announcements.findByIdAndComplex_Id(announcementId, complexId)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Comunicado no encontrado"));
+    }
+
+    private void deleteAsset(String publicId) {
+        deleteAsset(publicId, "No se pudo eliminar la imagen de Cloudinary");
+    }
+
+    private void deleteAsset(String publicId, String failureMessage) {
+        try {
+            media.delete(publicId);
+        } catch (RuntimeException cleanupError) {
+            log.warn("{} publicId={}", failureMessage, publicId, cleanupError);
         }
     }
 
@@ -139,38 +275,15 @@ public class AnnouncementService {
         Announcement announcement = new Announcement(announcementId, complex, authorId, metadata.title(),
                 metadata.body(), Instant.now());
         announcement = announcements.save(announcement);
-        AnnouncementAttachmentResponse attachmentResponse = null;
-        if (payload.image() != null && asset != null) {
-            String fileName = payload.imageFileName();
-            String contentType = imageContentType(payload.image().format());
-            AnnouncementAttachment entity = new AnnouncementAttachment(announcement, fileName, contentType,
-                    asset.assetId(), asset.publicId(), asset.resourceType(), asset.deliveryType(),
-                    asset.format(), asset.bytes(), asset.width(), asset.height());
-            entity = attachments.save(entity);
-            attachmentResponse = new AnnouncementAttachmentResponse(entity.getFileName(), entity.getContentType(),
-                    entity.getSizeBytes(), entity.isImage());
-        } else if (payload.pdf() != null) {
-            AnnouncementAttachmentValidator.Validated validated = payload.pdf();
-            AnnouncementAttachment entity = new AnnouncementAttachment(announcement, validated.fileName(),
-                    validated.contentType(), validated.bytes());
-            entity = attachments.save(entity);
-            attachmentResponse = new AnnouncementAttachmentResponse(entity.getFileName(), entity.getContentType(),
-                    entity.getSizeBytes(), entity.isImage());
-        }
+        AnnouncementAttachmentResponse attachmentResponse = saveAttachment(announcement, payload, asset);
         List<UUID> residentIds = memberships.findUserIdsByComplex_IdAndRoleAndUserIdNot(complexId, MembershipRole.RESIDENT,
                 authorId);
         publisher.publishAfterCommit(complexId, announcement.getId(), announcement.getTitle(), residentIds);
-        return new AnnouncementResponse(announcement.getId(), announcement.getTitle(), announcement.getBody(),
-                announcement.getPublishedAt(), attachmentResponse);
+        return toResponse(announcement, attachmentResponse);
     }
 
     private void compensate(MediaStorage.Asset asset) {
-        try {
-            media.delete(asset.publicId());
-        } catch (RuntimeException cleanupError) {
-            log.warn("No se pudo eliminar la imagen huérfana de Cloudinary publicId={}", asset.publicId(),
-                    cleanupError);
-        }
+        deleteAsset(asset.publicId(), "No se pudo eliminar la imagen huérfana de Cloudinary");
     }
 
     private boolean isImage(String contentType) {
@@ -207,10 +320,7 @@ public class AnnouncementService {
 
     @Transactional(readOnly = true)
     public List<AnnouncementResponse> list(UUID complexId, String jwt) {
-        UUID userId = identity.currentUserId(jwt);
-        if (!memberships.findByUserIdAndComplex_Id(userId, complexId).isPresent()) {
-            throw new ApiException(HttpStatus.FORBIDDEN, "No pertenece al conjunto");
-        }
+        requireMember(complexId, jwt);
         List<AnnouncementSummary> list = announcements.findSummariesByComplexId(complexId);
         List<AnnouncementResponse> responses = new ArrayList<>();
         for (AnnouncementSummary row : list) {
@@ -246,12 +356,8 @@ public class AnnouncementService {
     }
 
     private AnnouncementAttachment requireAttachment(UUID complexId, UUID announcementId, String jwt) {
-        UUID userId = identity.currentUserId(jwt);
-        if (!memberships.findByUserIdAndComplex_Id(userId, complexId).isPresent()) {
-            throw new ApiException(HttpStatus.FORBIDDEN, "No pertenece al conjunto");
-        }
-        Announcement announcement = announcements.findByIdAndComplex_Id(announcementId, complexId)
-                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Comunicado no encontrado"));
+        requireMember(complexId, jwt);
+        Announcement announcement = findAnnouncement(complexId, announcementId);
         AnnouncementAttachment attachment = announcement.getAttachment();
         if (attachment == null) {
             throw new ApiException(HttpStatus.NOT_FOUND, "El comunicado no tiene adjunto");
