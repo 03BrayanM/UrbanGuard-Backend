@@ -10,10 +10,13 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
@@ -51,6 +54,27 @@ public class AnnouncementController {
         }
         CreateAnnouncementMetadata metadata = parser.parse(metadataJson, CreateAnnouncementMetadata.class);
         return service.create(complexId, metadata, attachment, jwt.getTokenValue());
+    }
+
+    @PutMapping(value = "/{announcementId}", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public AnnouncementResponse update(@PathVariable UUID complexId, @PathVariable UUID announcementId,
+            @RequestPart(value = "metadata", required = false) String metadataJson,
+            @RequestPart(value = "attachment", required = false) MultipartFile attachment,
+            @RequestParam(value = "removeAttachment", defaultValue = "false") boolean removeAttachment,
+            @AuthenticationPrincipal Jwt jwt) {
+        if (metadataJson == null || metadataJson.isBlank()) {
+            throw new ApiException(HttpStatus.BAD_REQUEST,
+                    "El campo metadata es obligatorio y no puede estar vacío");
+        }
+        CreateAnnouncementMetadata metadata = parser.parse(metadataJson, CreateAnnouncementMetadata.class);
+        return service.update(complexId, announcementId, metadata, attachment, removeAttachment, jwt.getTokenValue());
+    }
+
+    @DeleteMapping("/{announcementId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void delete(@PathVariable UUID complexId, @PathVariable UUID announcementId,
+            @AuthenticationPrincipal Jwt jwt) {
+        service.delete(complexId, announcementId, jwt.getTokenValue());
     }
 
     @GetMapping

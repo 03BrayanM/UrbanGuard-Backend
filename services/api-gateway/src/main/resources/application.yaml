@@ -692,6 +692,50 @@ spring:
                   factor: 2
                   basedOnPreviousValue: true
 
+        - id: community-service-announcements-update
+          uri: ${COMMUNITY_SERVICE_URI:http://localhost:8082}
+          predicates:
+            - Path=/api/complexes/{complexId}/announcements/{announcementId}
+            - Method=PUT
+          metadata:
+            response-timeout: 60000
+          filters:
+            - AddRequestHeader=X-Gateway-Source, UrbanGuard-Gateway
+            - AddResponseHeader=X-Gateway-Version, 1.0.0
+
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: 10
+                redis-rate-limiter.burstCapacity: 20
+                redis-rate-limiter.requestedTokens: 1
+                key-resolver: "#{@userKeyResolver}"
+
+            - name: CircuitBreaker
+              args:
+                name: communityAnnouncementUploadCB
+                fallbackUri: forward:/fallback/community
+
+        - id: community-service-announcements-delete
+          uri: ${COMMUNITY_SERVICE_URI:http://localhost:8082}
+          predicates:
+            - Path=/api/complexes/{complexId}/announcements/{announcementId}
+            - Method=DELETE
+          filters:
+            - AddRequestHeader=X-Gateway-Source, UrbanGuard-Gateway
+            - AddResponseHeader=X-Gateway-Version, 1.0.0
+
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: 10
+                redis-rate-limiter.burstCapacity: 20
+                redis-rate-limiter.requestedTokens: 1
+                key-resolver: "#{@userKeyResolver}"
+
+            - name: CircuitBreaker
+              args:
+                name: communityServiceCB
+                fallbackUri: forward:/fallback/community
+
         # Listado autenticado de conjuntos del usuario (ruta exacta, solo GET)
         - id: community-service-apartment-census
           uri: ${COMMUNITY_SERVICE_URI:http://localhost:8084}
