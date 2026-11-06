@@ -91,7 +91,9 @@ public class PackageMetricsService {
                     .filter(parcel -> parcel.deliveredAt != null)
                     .filter(parcel -> LocalDate.ofInstant(parcel.deliveredAt, ZoneOffset.UTC).equals(currentDate))
                     .count();
-            result.add(new PackageMetricsResponse.PackageTrendMetric(date.toString(), received, delivered));
+            if (received > 0 || delivered > 0) {
+                result.add(new PackageMetricsResponse.PackageTrendMetric(date.toString(), received, delivered));
+            }
         }
         return result;
     }
