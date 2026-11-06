@@ -63,6 +63,7 @@ class JwtSecurityTests {
     @MockitoBean co.edu.unicauca.security_service.repository.PatrolGuardSnapshotRepository patrolGuardSnapshotRepository;
     @MockitoBean org.springframework.jdbc.core.JdbcTemplate patrolTimeoutJdbcTemplate;
     @MockitoBean co.edu.unicauca.security_service.repository.PatrolReportRepository patrolReportRepository;
+    @MockitoBean co.edu.unicauca.security_service.repository.PackageDeliveryRepository packageDeliveryRepository;
     @MockitoBean org.springframework.transaction.PlatformTransactionManager patrolReportTransactionManager;
     @MockitoBean CommunityAuthorizationClient communityAuthorizationClient;
     private static final String ISSUER = "https://issuer.test/";
