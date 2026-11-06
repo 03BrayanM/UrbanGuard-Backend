@@ -1,6 +1,10 @@
 spring:
   application:
     name: identity-service
+  servlet:
+    multipart:
+      max-file-size: 5MB
+      max-request-size: 6MB
   config:
     import: "optional:file:../../.env[.properties]"
 
@@ -43,6 +47,10 @@ spring:
 
 # ---- Auth0 Management API (User Service es el ÚNICO consumidor autorizado) ----
 app:
+  cloudinary:
+    cloud-name: ${CLOUDINARY_CLOUD_NAME:}
+    api-key: ${CLOUDINARY_API_KEY:}
+    api-secret: ${CLOUDINARY_API_SECRET:}
   internal:
     # Secreto S2S compartido con community-service; requerido en producción.
     shared-secret: ${INTERNAL_SHARED_SECRET:}

@@ -3,6 +3,7 @@ package co.edu.unicauca.identity_service.service;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.List;
+import java.time.Instant;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CyclicBarrier;
@@ -56,6 +57,7 @@ class UserJitPostgresIT {
 
     @Test
     void solicitudesSimultaneasDevuelvenUnSoloUuidYUnaSolaFila() throws Exception {
+        long before = repository.count();
         int requests = 8;
         CyclicBarrier barrier = new CyclicBarrier(requests);
         try (ExecutorService executor = Executors.newFixedThreadPool(requests)) {
@@ -69,9 +71,51 @@ class UserJitPostgresIT {
             for (Future<UUID> result : results) {
                 assertThat(result.get()).isEqualTo(expected);
             }
-            assertThat(repository.count()).isEqualTo(1);
+            assertThat(repository.count()).isEqualTo(before + 1);
             assertThat(repository.findByAuth0Subject("auth0|parallel").orElseThrow().getPublicId())
                     .isEqualTo(expected);
         }
+    }
+
+    @Test
+    void photoRevisionCompareAndSwapKeepsUnSoloGanador() throws Exception {
+        UUID id = service.resolveAuthenticatedSubject("auth0|photo-cas");
+        assertThat(repository.findByPublicId(id).orElseThrow().getProfilePhotoRevision()).isZero();
+        CyclicBarrier barrier = new CyclicBarrier(2);
+        int first;
+        int second;
+        try (ExecutorService executor = Executors.newFixedThreadPool(2)) {
+            Future<Integer> a = executor.submit(() -> {
+                barrier.await();
+                return repository.replaceProfilePhoto(id, 0, "asset-a", "profiles/a", "jpg", Instant.now());
+            });
+            Future<Integer> b = executor.submit(() -> {
+                barrier.await();
+                return repository.replaceProfilePhoto(id, 0, "asset-b", "profiles/b", "png", Instant.now());
+            });
+            first = a.get();
+            second = b.get();
+        }
+        assertThat(first + second).isEqualTo(1);
+        var current = repository.findByPublicId(id).orElseThrow();
+        assertThat(current.getProfilePhotoPublicId()).isEqualTo(first == 1 ? "profiles/a" : "profiles/b");
+        assertThat(current.getProfilePhotoAssetId()).isEqualTo(first == 1 ? "asset-a" : "asset-b");
+        assertThat(current.getProfilePhotoRevision()).isEqualTo(1);
+        assertThat(current.getUpdatedAt()).isNotNull();
+    }
+
+    @Test
+    void staleProfileMirrorCannotOverwritePhotoCas() {
+        UUID id = service.resolveAuthenticatedSubject("auth0|photo-mirror-race");
+        var stale = repository.findByPublicId(id).orElseThrow();
+        assertThat(repository.replaceProfilePhoto(id, 0, "asset-winner", "profiles/winner", "jpg", Instant.now()))
+                .isEqualTo(1);
+        stale.setNombres("Nombre de Auth0");
+        repository.saveAndFlush(stale);
+        var current = repository.findByPublicId(id).orElseThrow();
+        assertThat(current.getNombres()).isEqualTo("Nombre de Auth0");
+        assertThat(current.getProfilePhotoPublicId()).isEqualTo("profiles/winner");
+        assertThat(current.getProfilePhotoAssetId()).isEqualTo("asset-winner");
+        assertThat(current.getProfilePhotoRevision()).isEqualTo(1);
     }
 }

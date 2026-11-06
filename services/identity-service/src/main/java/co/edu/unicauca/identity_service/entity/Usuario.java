@@ -61,6 +61,18 @@ public class Usuario {
     @Column(length = 30)
     private String telefono;
 
+    @Column(name = "profile_photo_asset_id", length = 255, updatable = false)
+    private String profilePhotoAssetId;
+
+    @Column(name = "profile_photo_public_id", length = 512, updatable = false)
+    private String profilePhotoPublicId;
+
+    @Column(name = "profile_photo_format", length = 16, updatable = false)
+    private String profilePhotoFormat;
+
+    @Column(name = "profile_photo_revision", nullable = false, updatable = false)
+    private long profilePhotoRevision;
+
     /** Soft delete (HU-006): {@code false} = cuenta desactivada. */
     @Column(nullable = false)
     private boolean activo = true;
@@ -132,6 +144,14 @@ public class Usuario {
     public String getTelefono() {
         return telefono;
     }
+
+    public String getProfilePhotoAssetId() { return profilePhotoAssetId; }
+
+    public String getProfilePhotoPublicId() { return profilePhotoPublicId; }
+
+    public String getProfilePhotoFormat() { return profilePhotoFormat; }
+
+    public long getProfilePhotoRevision() { return profilePhotoRevision; }
 
     public void setTelefono(String telefono) {
         this.telefono = telefono;

@@ -186,6 +186,9 @@ services:
       AUTH0_ADMIN_ROLE_ID: ${AUTH0_ADMIN_ROLE_ID:-}
       AUTH0_RESIDENT_ROLE_ID: ${AUTH0_RESIDENT_ROLE_ID:-}
       AUTH0_GUARD_ROLE_ID: ${AUTH0_GUARD_ROLE_ID:-}
+      CLOUDINARY_CLOUD_NAME: ${CLOUDINARY_CLOUD_NAME:-}
+      CLOUDINARY_API_KEY: ${CLOUDINARY_API_KEY:-}
+      CLOUDINARY_API_SECRET: ${CLOUDINARY_API_SECRET:-}
     secrets:
       - source: identity_db_password
         target: spring.datasource.password

@@ -6,6 +6,9 @@ import co.edu.unicauca.identity_service.dto.CreateUserRequest;
 import co.edu.unicauca.identity_service.dto.PasswordChangeTicketResponse;
 import co.edu.unicauca.identity_service.dto.CurrentUserResponse;
 import co.edu.unicauca.identity_service.dto.UserResponse;
+import co.edu.unicauca.identity_service.dto.OwnProfileResponse;
+import co.edu.unicauca.identity_service.exception.ProfilePhotoException;
+import co.edu.unicauca.identity_service.service.ProfilePhotoService;
 import co.edu.unicauca.identity_service.service.UserService;
 import jakarta.validation.Valid;
 import org.springframework.http.CacheControl;
@@ -18,10 +21,15 @@ import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.multipart.MultipartHttpServletRequest;
+import org.springframework.http.MediaType;
 
 /**
  * Endpoints de Identity Service — usuario puro (sección 11).
@@ -56,9 +64,11 @@ import org.springframework.web.bind.annotation.RestController;
 public class UserController {
 
     private final UserService userService;
+    private final ProfilePhotoService profilePhotos;
 
-    public UserController(UserService userService) {
+    public UserController(UserService userService, ProfilePhotoService profilePhotos) {
         this.userService = userService;
+        this.profilePhotos = profilePhotos;
     }
 
     /** Provisión invocada por Resident Service / superadmins de plataforma (HU-039, lado receptor). */
@@ -74,6 +84,25 @@ public class UserController {
     @PreAuthorize("isAuthenticated()")
     public CurrentUserResponse me(@AuthenticationPrincipal Jwt jwt) {
         return new CurrentUserResponse(userService.resolveAuthenticatedSubject(jwt.getSubject()));
+    }
+
+    @GetMapping("/me/profile")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<OwnProfileResponse> profile(@AuthenticationPrincipal Jwt jwt) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(profilePhotos.getProfile(jwt.getSubject()));
+    }
+
+    @PutMapping(value = "/me/profile-photo", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<OwnProfileResponse> replaceProfilePhoto(@AuthenticationPrincipal Jwt jwt,
+            @RequestPart(value = "image", required = false) MultipartFile image,
+            MultipartHttpServletRequest request) {
+        if (request.getMultiFileMap().size() != 1 || request.getMultiFileMap().get("image") == null
+                || request.getMultiFileMap().get("image").size() != 1 || !request.getParameterMap().isEmpty())
+            throw new ProfilePhotoException(HttpStatus.BAD_REQUEST, "Se requiere una sola parte image");
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(profilePhotos.replacePhoto(jwt.getSubject(), image));
     }
 
     /**

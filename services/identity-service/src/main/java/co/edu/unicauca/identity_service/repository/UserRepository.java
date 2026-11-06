@@ -6,6 +6,11 @@ import java.util.UUID;
 
 import co.edu.unicauca.identity_service.entity.Usuario;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Transactional;
+import java.time.Instant;
 
 /**
  * Acceso a datos de {@code Usuario}. Spring Data JPA provee:
@@ -31,4 +36,16 @@ public interface UserRepository extends JpaRepository<Usuario, Long> {
 
     /** Consulta administrativa típica: usuarios activos. */
     List<Usuario> findAllByActivoTrue();
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Transactional
+    @Query("""
+            update Usuario u set u.profilePhotoAssetId = :assetId,
+                u.profilePhotoPublicId = :publicId, u.profilePhotoFormat = :format,
+                u.profilePhotoRevision = u.profilePhotoRevision + 1, u.updatedAt = :updatedAt
+            where u.publicId = :userId and u.profilePhotoRevision = :expectedRevision and u.activo = true
+            """)
+    int replaceProfilePhoto(@Param("userId") UUID userId, @Param("expectedRevision") long expectedRevision,
+            @Param("assetId") String assetId, @Param("publicId") String publicId,
+            @Param("format") String format, @Param("updatedAt") Instant updatedAt);
 }
