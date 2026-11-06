@@ -16,6 +16,7 @@ import java.security.interfaces.RSAPrivateKey;
 import java.security.interfaces.RSAPublicKey;
 import java.time.Instant;
 import java.util.List;
+import javax.sql.DataSource;
 
 import com.nimbusds.jose.jwk.JWKSet;
 import com.nimbusds.jose.jwk.RSAKey;
@@ -47,6 +48,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 })
 @AutoConfigureMockMvc
 class JwtSecurityTests {
+    @MockitoBean DataSource dataSource;
     @MockitoBean CheckpointStore checkpointStore;
     @MockitoBean PatrolRouteStore patrolRouteStore;
     @MockitoBean co.edu.unicauca.security_service.repository.PatrolRouteRepository patrolRouteRepository;
@@ -61,6 +63,7 @@ class JwtSecurityTests {
     @MockitoBean co.edu.unicauca.security_service.repository.PatrolGuardSnapshotRepository patrolGuardSnapshotRepository;
     @MockitoBean org.springframework.jdbc.core.JdbcTemplate patrolTimeoutJdbcTemplate;
     @MockitoBean co.edu.unicauca.security_service.repository.PatrolReportRepository patrolReportRepository;
+    @MockitoBean co.edu.unicauca.security_service.repository.PackageDeliveryRepository packageDeliveryRepository;
     @MockitoBean org.springframework.transaction.PlatformTransactionManager patrolReportTransactionManager;
     @MockitoBean CommunityAuthorizationClient communityAuthorizationClient;
     private static final String ISSUER = "https://issuer.test/";

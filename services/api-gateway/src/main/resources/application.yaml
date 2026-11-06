@@ -234,6 +234,27 @@ spring:
             - Method=POST
           filters:
             - RemoveRequestHeader=X-Internal-Key
+        - id: security-service-packages
+          uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
+          predicates:
+            - Path=/api/complexes/{complexId}/packages
+            - Method=GET,POST
+          filters:
+            - RemoveRequestHeader=X-Internal-Key
+        - id: security-service-package-detail
+          uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
+          predicates:
+            - Path=/api/complexes/{complexId}/packages/{packageId}
+            - Method=GET
+          filters:
+            - RemoveRequestHeader=X-Internal-Key
+        - id: security-service-package-delivery
+          uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
+          predicates:
+            - Path=/api/complexes/{complexId}/packages/{packageId}/deliver
+            - Method=POST
+          filters:
+            - RemoveRequestHeader=X-Internal-Key
 
         # ───────────────────────────────────────────────────────
         # IDENTITY SERVICE - Password Change Ticket
