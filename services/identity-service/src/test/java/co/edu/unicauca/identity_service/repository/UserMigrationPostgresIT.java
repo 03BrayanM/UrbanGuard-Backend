@@ -17,7 +17,7 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
-/** Valida V1 → V2 sobre PostgreSQL 17 sin tocar ninguna base de desarrollo. */
+/** Valida V1 → V3 sobre PostgreSQL 17 sin tocar ninguna base de desarrollo. */
 @Testcontainers
 class UserMigrationPostgresIT {
 
@@ -61,7 +61,9 @@ class UserMigrationPostgresIT {
         UUID uuid;
         try (Connection connection = connect();
              PreparedStatement query = connection.prepareStatement(
-                     "SELECT id, public_id, user_id, email, nombres, apellidos, telefono, activo "
+                     "SELECT id, public_id, user_id, email, nombres, apellidos, telefono, activo, "
+                             + "profile_photo_asset_id, profile_photo_public_id, profile_photo_format, "
+                             + "profile_photo_revision "
                              + "FROM users WHERE user_id = ?")) {
             query.setString(1, "auth0|existing");
             try (ResultSet row = query.executeQuery()) {
@@ -75,6 +77,10 @@ class UserMigrationPostgresIT {
                 assertThat(row.getString("apellidos")).isEqualTo("Pérez");
                 assertThat(row.getString("telefono")).isEqualTo("+57300");
                 assertThat(row.getBoolean("activo")).isFalse();
+                assertThat(row.getString("profile_photo_asset_id")).isNull();
+                assertThat(row.getString("profile_photo_public_id")).isNull();
+                assertThat(row.getString("profile_photo_format")).isNull();
+                assertThat(row.getLong("profile_photo_revision")).isZero();
             }
         }
 

@@ -76,6 +76,10 @@ class ApiGatewayApplicationTests {
     private static final AtomicBoolean failSecurity = new AtomicBoolean();
     private static final AtomicReference<ForwardedRequest> lastCommunityForwarded = new AtomicReference<>();
     private static final AtomicReference<ForwardedRequest> lastIdentityForwarded = new AtomicReference<>();
+    private static final AtomicReference<String> lastIdentityBody = new AtomicReference<>();
+    private static final AtomicReference<String> lastIdentityContentType = new AtomicReference<>();
+    private static final AtomicReference<String> lastIdentityInternalKey = new AtomicReference<>();
+    private static final AtomicInteger identityStatus = new AtomicInteger(202);
     private static final AtomicReference<ForwardedRequest> lastNotificationForwarded = new AtomicReference<>();
     private static final AtomicReference<String> lastCommunityBody = new AtomicReference<>();
     private static final AtomicReference<Map<String, String>> lastCommunityHeaders = new AtomicReference<>();
@@ -106,6 +110,7 @@ class ApiGatewayApplicationTests {
         failCommunity.set(false);
         failSecurity.set(false);
         securityStatus.set(200);
+        identityStatus.set(202);
         communityResponse.set(null);
         when(redisRateLimiter.isAllowed(anyString(), anyString()))
                 .thenReturn(Mono.just(new RateLimiter.Response(true, Map.of())));
@@ -458,6 +463,41 @@ class ApiGatewayApplicationTests {
         assertThat(communityCalls.get()).isEqualTo(communityBefore);
         assertThat(lastIdentityForwarded.get()).isEqualTo(
                 new ForwardedRequest("POST", "/api/users/me/password-change", bearer));
+    }
+
+    @Test
+    void ownProfileGetAndMultipartPutRouteOnlyWithJwtAndStripClientKey() {
+        String bearer = "Bearer " + token(ISSUER, AUDIENCE, SIGNING_KEY, Instant.now().plusSeconds(300));
+        String profile = "/api/users/me/profile";
+        String photo = "/api/users/me/profile-photo";
+        int before = identityCalls.get();
+        webTestClient.get().uri(profile).header("Authorization", bearer)
+                .header("X-Internal-Key", "forged").exchange().expectStatus().isEqualTo(202);
+        assertThat(identityCalls.get()).isEqualTo(before + 1);
+        assertThat(lastIdentityForwarded.get()).isEqualTo(new ForwardedRequest("GET", profile, bearer));
+        assertThat(lastIdentityInternalKey.get()).isNull();
+
+        String body = "--test-boundary\r\nContent-Disposition: form-data; name=\"image\"; filename=\"x.png\"\r\n"
+                + "Content-Type: image/png\r\n\r\nimage-bytes\r\n--test-boundary--\r\n";
+        webTestClient.put().uri(photo).header("Authorization", bearer)
+                .header("X-Internal-Key", "forged")
+                .header("Content-Type", "multipart/form-data; boundary=test-boundary")
+                .bodyValue(body).exchange().expectStatus().isEqualTo(202);
+        assertThat(identityCalls.get()).isEqualTo(before + 2);
+        assertThat(lastIdentityForwarded.get()).isEqualTo(new ForwardedRequest("PUT", photo, bearer));
+        assertThat(lastIdentityInternalKey.get()).isNull();
+        assertThat(lastIdentityContentType.get()).startsWith("multipart/form-data;");
+        assertThat(lastIdentityBody.get()).isEqualTo(body);
+
+        webTestClient.get().uri(profile).exchange().expectStatus().isUnauthorized();
+        webTestClient.put().uri(photo).bodyValue(body).exchange().expectStatus().isUnauthorized();
+        assertThat(identityCalls.get()).isEqualTo(before + 2);
+
+        identityStatus.set(502);
+        webTestClient.put().uri(photo).header("Authorization", bearer)
+                .header("Content-Type", "multipart/form-data; boundary=test-boundary")
+                .bodyValue(body).exchange().expectStatus().isEqualTo(502);
+        assertThat(identityCalls.get()).isEqualTo(before + 3);
     }
 
     @Test
@@ -1179,12 +1219,14 @@ class ApiGatewayApplicationTests {
         try {
             HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
             server.createContext("/", exchange -> {
-                exchange.getRequestBody().readAllBytes();
+                lastIdentityBody.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+                lastIdentityContentType.set(exchange.getRequestHeaders().getFirst("Content-Type"));
+                lastIdentityInternalKey.set(exchange.getRequestHeaders().getFirst("X-Internal-Key"));
                 lastIdentityForwarded.set(new ForwardedRequest(exchange.getRequestMethod(),
                         exchange.getRequestURI().getRawPath(),
                         exchange.getRequestHeaders().getFirst("Authorization")));
                 identityCalls.incrementAndGet();
-                exchange.sendResponseHeaders(202, -1);
+                exchange.sendResponseHeaders(identityStatus.get(), -1);
                 exchange.close();
             });
             server.start();

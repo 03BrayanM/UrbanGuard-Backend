@@ -257,6 +257,48 @@ spring:
             - RemoveRequestHeader=X-Internal-Key
 
         # ───────────────────────────────────────────────────────
+        # IDENTITY SERVICE - perfil propio y foto global UG-134
+        # ───────────────────────────────────────────────────────
+        - id: identity-service-own-profile
+          uri: ${IDENTITY_SERVICE_URI:http://localhost:8081}
+          predicates:
+            - Path=/api/users/me/profile
+            - Method=GET
+          filters:
+            - RemoveRequestHeader=X-Internal-Key
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: 10
+                redis-rate-limiter.burstCapacity: 20
+                redis-rate-limiter.requestedTokens: 1
+                key-resolver: "#{@userKeyResolver}"
+            - name: CircuitBreaker
+              args:
+                name: identityServiceCB
+                fallbackUri: forward:/fallback/identity
+
+        - id: identity-service-profile-photo
+          uri: ${IDENTITY_SERVICE_URI:http://localhost:8081}
+          predicates:
+            - Path=/api/users/me/profile-photo
+            - Method=PUT
+          filters:
+            - RemoveRequestHeader=X-Internal-Key
+            - name: RequestSize
+              args:
+                maxSize: 6MB
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: 2
+                redis-rate-limiter.burstCapacity: 10
+                redis-rate-limiter.requestedTokens: 1
+                key-resolver: "#{@userKeyResolver}"
+            - name: CircuitBreaker
+              args:
+                name: identityServiceCB
+                fallbackUri: forward:/fallback/identity
+
+        # ───────────────────────────────────────────────────────
         # IDENTITY SERVICE - Password Change Ticket
         # ───────────────────────────────────────────────────────
         - id: identity-service-password-change
