@@ -20,9 +20,17 @@ public class ProfilePhotoImageValidator {
     public static final int MAX_BYTES = 5 * 1024 * 1024;
     private static final long MAX_PIXELS = 64_000_000L;
 
-    public record Validated(byte[] bytes, String format) {
-        public Validated { bytes = bytes.clone(); }
-        @Override public byte[] bytes() { return bytes.clone(); }
+    public static final class Validated {
+        private final byte[] bytes;
+        private final String format;
+
+        public Validated(byte[] bytes, String format) {
+            this.bytes = bytes.clone();
+            this.format = format;
+        }
+
+        public byte[] bytes() { return bytes.clone(); }
+        public String format() { return format; }
     }
 
     public Validated validate(MultipartFile file) {

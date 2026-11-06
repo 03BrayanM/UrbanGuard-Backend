@@ -56,12 +56,13 @@ class ProfilePhotoImageValidatorTest {
     @Test
     void validatedBytesAreDefensiveCopies() throws Exception {
         byte[] original = file("png", "image/png").getBytes();
-        var validated = validator.validate(new MockMultipartFile("image", "x.png", "image/png", original));
+        var validated = new ProfilePhotoImageValidator.Validated(original, "png");
         byte first = validated.bytes()[0];
         original[0] = 0;
         byte[] exposed = validated.bytes();
         exposed[0] = 0;
         assertThat(validated.bytes()[0]).isEqualTo(first);
+        assertThat(validated.format()).isEqualTo("png");
     }
 
     private MockMultipartFile file(String format, String mime) throws Exception {
