@@ -466,6 +466,24 @@ class ApiGatewayApplicationTests {
     }
 
     @Test
+    void reactivatePostRoutesToIdentityServicePreservingBearer() {
+        String bearer = "Bearer " + token(ISSUER, AUDIENCE, SIGNING_KEY, Instant.now().plusSeconds(300));
+        int communityBefore = communityCalls.get();
+        int identityBefore = identityCalls.get();
+
+        webTestClient.post()
+                .uri("/api/users/auth0-target/reactivate")
+                .header("Authorization", bearer)
+                .exchange()
+                .expectStatus().isEqualTo(202);
+
+        assertThat(identityCalls.get()).isEqualTo(identityBefore + 1);
+        assertThat(communityCalls.get()).isEqualTo(communityBefore);
+        assertThat(lastIdentityForwarded.get()).isEqualTo(
+                new ForwardedRequest("POST", "/api/users/auth0-target/reactivate", bearer));
+    }
+
+    @Test
     void ownProfileGetAndMultipartPutRouteOnlyWithJwtAndStripClientKey() {
         String bearer = "Bearer " + token(ISSUER, AUDIENCE, SIGNING_KEY, Instant.now().plusSeconds(300));
         String profile = "/api/users/me/profile";

@@ -10,12 +10,15 @@ import co.edu.unicauca.identity_service.dto.CreateUserRequest;
 import co.edu.unicauca.identity_service.dto.UserResponse;
 import co.edu.unicauca.identity_service.entity.Usuario;
 import co.edu.unicauca.identity_service.config.ClaimsProperties;
+import co.edu.unicauca.identity_service.exception.AccountDisabledException;
 import co.edu.unicauca.identity_service.exception.Auth0Exception;
+import co.edu.unicauca.identity_service.exception.BadRequestException;
 import co.edu.unicauca.identity_service.exception.ExternalServiceException;
 import co.edu.unicauca.identity_service.exception.InvalidAuthenticatedSubjectException;
 import co.edu.unicauca.identity_service.exception.PasswordChangeNotAllowedException;
 import co.edu.unicauca.identity_service.exception.ReauthenticationRequiredException;
 import co.edu.unicauca.identity_service.exception.ResourceNotFoundException;
+import co.edu.unicauca.identity_service.exception.SelfDeactivationException;
 import co.edu.unicauca.identity_service.mapper.UserMapper;
 import co.edu.unicauca.identity_service.repository.UserRepository;
 import co.edu.unicauca.identity_service.security.Claims;
@@ -44,6 +47,15 @@ import java.time.Instant;
  * los endpoints administrativos es de plataforma —claim {@code staff} →
  * {@code ROLE_SUPERADMIN}, o scope M2M {@code write:users}/{@code read:users}—:
  * los roles de negocio (RESIDENT/GUARD/ADMIN) nunca autorizan en este servicio.
+ *
+ * <p><strong>Auth0 es la fuente de verdad del acceso; la base local es espejo.</strong>
+ * Provisionar (HU-039), desactivar (HU-006) y reactivar tocan Auth0 primero y
+ * actualizan la DB después <em>en la dirección del estado deseado</em>. El flag
+ * {@code activo} es solo la última sincronización del espejo, nunca lo que decide
+ * si el usuario puede entrar: Auth0 ({@code blocked}) lo gobierna. Por eso las
+ * operaciones de escritura llaman a la Management API incluso cuando el espejo
+ * ya aparenta el estado final (idempotencia por semántica de Auth0, no por
+ * lectura local).
  *
  * <p><strong>Consistencia Auth0 vs User Database (§19).</strong> Provisionar
  * (HU-039) y desactivar (HU-006) tocan Auth0 y la base local. Estrategia —
@@ -107,7 +119,7 @@ public class UserService {
         Usuario user = repository.findByAuth0Subject(sub)
                 .orElseThrow(() -> new AccessDeniedException("Usuario no encontrado o inactivo"));
         if (!user.isActivo()) {
-            throw new AccessDeniedException("Cuenta de usuario inactiva");
+            throw new AccountDisabledException();
         }
 
         // 2. Token no M2M (sub termina en @clients)
@@ -152,7 +164,7 @@ public class UserService {
         if (existing.isPresent()) {
             Usuario user = existing.get();
             if (!user.isActivo()) {
-                throw new AccessDeniedException("Cuenta de usuario inactiva");
+                throw new AccountDisabledException();
             }
             if (mirrorProfileIfMissing(user)) {
                 repository.saveAndFlush(user);
@@ -209,7 +221,7 @@ public class UserService {
 
     private UUID activePublicId(Usuario user) {
         if (!user.isActivo()) {
-            throw new AccessDeniedException("Cuenta de usuario inactiva");
+            throw new AccountDisabledException();
         }
         return user.getPublicId();
     }
@@ -379,9 +391,29 @@ public class UserService {
         return UserMapper.toResponse(getActive(targetUserId));
     }
 
-    /** GET — listado de usuarios activos. */
-    public List<UserResponse> list() {
-        return repository.findAllByActivoTrue().stream().map(UserMapper::toResponse).toList();
+    /** GET — listado de usuarios por estado: activos (default), inactivos o todos. */
+    public List<UserResponse> list(String estado) {
+        switch (filtroEstado(estado)) {
+            case "activos" -> {
+                return repository.findAllByActivoTrue().stream().map(UserMapper::toResponse).toList();
+            }
+            case "inactivos" -> {
+                return repository.findAllByActivoFalse().stream().map(UserMapper::toResponse).toList();
+            }
+            default -> {
+                return repository.findAll().stream().map(UserMapper::toResponse).toList();
+            }
+        }
+    }
+
+    /** Normaliza y valida el filtro de estado del listado; valor no reconocido → 400. */
+    private String filtroEstado(String estado) {
+        String filtro = estado == null ? "activos" : estado.trim().toLowerCase();
+        return switch (filtro) {
+            case "activos", "inactivos", "todos" -> filtro;
+            default -> throw new BadRequestException(
+                    "Parámetro 'estado' inválido: valores permitidos son activos, inactivos o todos");
+        };
     }
 
     /**
@@ -389,9 +421,57 @@ public class UserService {
      * de administración de plataforma: solo SUPERADMIN o M2M con {@code write:users}.
      * Auth0 primero (bloquear acceso), DB después ({@code activo=false}). El endpoint
      * es idempotente.
+     *
+     * <p><strong>Guardia anti-autodesactivación.</strong> El actor se compara con el
+     * objetivo antes de tocar Auth0 o la BD: un superadministrador no puede
+     * desactivar su propia cuenta (409). Dejar la plataforma sin administradores
+     * por una operación accidental o malintencionada es una brecha intolerable.
      */
-    public void deactivate(String targetUserId) {
+    public void deactivate(String actorSubject, String targetUserId) {
+        if (actorSubject != null && actorSubject.equals(targetUserId)) {
+            log.warn("Intento de auto-desactivación bloqueado para actor={}", actorSubject);
+            throw new SelfDeactivationException(
+                    "No puedes desactivar tu propia cuenta; solicita a otro superadministrador que lo haga");
+        }
         deactivateAccount(getActive(targetUserId));
+    }
+
+    /**
+     * Reactivación de una cuenta desactivada (soft delete) por subject de Auth0.
+     * Inverso de la desactivación: Auth0 primero (desbloquear con
+     * {@code blocked=false}), DB después ({@code activo=true}). Busca sin filtrar
+     * por {@code activo} (a diferencia de {@link #get}): el objetivo puede ser una
+     * cuenta inactiva; inexistente → 404.
+     *
+     * <p><strong>Auth0 es la fuente de verdad; este servicio solo la refleja.</strong>
+     * Por eso el desbloqueo en Auth0 <em>siempre</em> se ejecuta, aunque el espejo
+     * local diga {@code activo=true}: si una desactivación previa fallara a mitad
+     * del 502 idempotente (Auth0 bloqueado, espejo aún activo), cortocircuitar
+     * contra la DB dejaría la cuenta bloqueada "para siempre" mientras el espejo
+     * insiste en lo contrario. {@code setBlocked(false)} es idempotente en la
+     * Management API: repetirlo sobre una cuenta desbloqueada es un no-op.
+     */
+    public UserResponse reactivate(String targetUserId) {
+        Usuario target = repository.findByAuth0Subject(targetUserId)
+                .orElseThrow(() -> new ResourceNotFoundException("Usuario no encontrado: " + targetUserId));
+
+        // Siempre Auth0 primero, en la dirección del estado deseado.
+        auth0Client.setBlocked(targetUserId, false);
+
+        if (target.isActivo()) {
+            log.info("Reactivación convergente: Auth0 desbloqueado; el espejo local ya estaba activo");
+            return UserMapper.toResponse(target);
+        }
+
+        try {
+            target.setActivo(true);
+            repository.saveAndFlush(target);
+            log.info("Cuenta de usuario reactivada");
+        } catch (DataAccessException e) {
+            throw new ExternalServiceException(HttpStatus.BAD_GATEWAY,
+                    "Auth0 ya quedó desbloqueado; reintenta la misma petición para completar la reactivación local", e);
+        }
+        return UserMapper.toResponse(target);
     }
 
     /**

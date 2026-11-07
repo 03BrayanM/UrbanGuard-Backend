@@ -163,6 +163,25 @@ class EventContractTest {
 	}
 
 	@Test
+	void acceptsThePackagesChannel() {
+		UUID packageId = UUID.randomUUID();
+		String payload = """
+				{"eventId":"%s","eventType":"security.packages.registered","occurredAt":"2026-11-07T12:00:00Z",
+				"conjuntoId":"%s","audience":{"type":"USER","userIds":["%s"]},
+				"notification":{"title":"Paquete recibido","body":"Paquete para Ana Gomez","channel":"packages",
+				"priority":"NORMAL"},"data":{"packageId":"%s","deepLink":"urbanguard://packages?packageId=%s"}}"""
+				.formatted(packageId, UUID.randomUUID(), UUID.randomUUID(), packageId, packageId);
+
+		EventContract.DomainEvent event = EventContract.parse(payload, mapper);
+
+		assertThat(event.eventType()).isEqualTo("security.packages.registered");
+		assertThat(event.notification().channel()).isEqualTo("packages");
+		assertThat(event.notification().priority()).isEqualTo("NORMAL");
+		assertThat(event.data()).containsEntry("packageId", packageId.toString());
+		assertThat(event.data().get("deepLink")).isEqualTo("urbanguard://packages?packageId=" + packageId);
+	}
+
+	@Test
 	void rejectsInvalidNotificationAndNonStringData() {
 		String base = """
 				{"eventId":"%s","eventType":"x","occurredAt":"2026-10-11T15:04:05Z","conjuntoId":"%s",

@@ -18,7 +18,8 @@ import tools.jackson.databind.ObjectMapper;
 public final class EventContract {
 
 	private static final List<String> ROLES = List.of("RESIDENT", "GUARD", "ADMIN");
-	private static final List<String> CHANNELS = List.of("visitors", "requests", "announcements", "patrol", "pqrs");
+	private static final List<String> CHANNELS = List.of("visitors", "requests", "announcements", "patrol", "pqrs",
+			"packages");
 	private static final List<String> PRIORITIES = List.of("HIGH", "NORMAL");
 
 	private EventContract() {

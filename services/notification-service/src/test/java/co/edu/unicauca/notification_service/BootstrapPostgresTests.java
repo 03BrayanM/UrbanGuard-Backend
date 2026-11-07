@@ -77,18 +77,20 @@ class BootstrapPostgresTests {
         }
         assertThat(flyway.info().applied())
             .extracting(migration -> migration.getVersion().getVersion())
-            .containsExactly("1", "2", "3", "4");
+            .containsExactly("1", "2", "3", "4", "5");
     }
 
     /**
-     * V4 habilita el canal {@code pqrs} en el CHECK de la bandeja. Se comprueba con
-     * un INSERT real: el contrato de Java ({@code EventContract.CHANNELS}) y la
-     * restriccion de la base tienen que aceptar el mismo conjunto.
+     * V4 y V5 habilitan los canales {@code pqrs} y {@code packages} en el CHECK de
+     * la bandeja. Se comprueba con un INSERT real: el contrato de Java
+     * ({@code EventContract.CHANNELS}) y la restricción de la base tienen que
+     * aceptar el mismo conjunto.
      */
     @Test
-    void acceptsThePqrsChannelAndStillRejectsUnknownChannels() throws Exception {
+    void acceptsPqrsAndPackagesChannelsAndStillRejectsUnknownChannels() throws Exception {
         try (Connection connection = dataSource.getConnection()) {
             assertThatCode(() -> insertInboxRow(connection, "pqrs")).doesNotThrowAnyException();
+            assertThatCode(() -> insertInboxRow(connection, "packages")).doesNotThrowAnyException();
             assertThatThrownBy(() -> insertInboxRow(connection, "sms"))
                 .isInstanceOf(SQLException.class)
                 .hasMessageContaining("chk_inbox_notifications_channel");

@@ -6,22 +6,37 @@ import co.edu.unicauca.security_service.dto.response.PackageView;
 import co.edu.unicauca.security_service.entity.PackageDelivery;
 import co.edu.unicauca.security_service.entity.PackageStatus;
 import co.edu.unicauca.security_service.exception.CheckpointApiException;
+import co.edu.unicauca.security_service.entity.PatrolEventOutboxEntity;
+import co.edu.unicauca.security_service.repository.PatrolEventOutboxJpaRepository;
 import co.edu.unicauca.security_service.repository.PackageDeliveryRepository;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.ObjectMapper;
 
 @Service
 public class PackageService {
+    private static final Logger log = LoggerFactory.getLogger(PackageService.class);
+    private static final String ROUTING_KEY = "security.packages.registered";
+
     private final PackageDeliveryRepository packages;
+    private final PatrolEventOutboxJpaRepository outbox;
+    private final ObjectMapper json;
     private final Clock clock;
 
-    public PackageService(PackageDeliveryRepository packages, Clock clock) {
+    public PackageService(PackageDeliveryRepository packages, PatrolEventOutboxJpaRepository outbox,
+            ObjectMapper json, Clock clock) {
         this.packages = packages;
+        this.outbox = outbox;
+        this.json = json;
         this.clock = clock;
     }
 
@@ -44,7 +59,9 @@ public class PackageService {
         parcel.evidenceUrl = blankToNull(request.evidenceUrl());
         parcel.createdAt = now;
         parcel.updatedAt = now;
-        return view(packages.save(parcel));
+        PackageDelivery saved = packages.save(parcel);
+        enqueueArrivalNotification(saved, now);
+        return view(saved);
     }
 
     @Transactional(readOnly = true)
@@ -83,6 +100,50 @@ public class PackageService {
                 : request.observations().trim();
         parcel.updatedAt = now;
         return view(parcel);
+    }
+
+    /**
+     * Encola (outbox) el evento de llegada del paquete para que
+     * PatrolEventOutboxPublisher lo publique en Rabbit y notification-service
+     * envie el push al residente. Sin residentId no hay audiencia valida
+     * (EventContract USER exige userIds no vacio), asi que no se genera evento.
+     */
+    private void enqueueArrivalNotification(PackageDelivery parcel, Instant now) {
+        if (parcel.residentId == null) {
+            return;
+        }
+        try {
+            StringBuilder body = new StringBuilder("Paquete para ").append(parcel.recipientName);
+            if (parcel.sender != null && !parcel.sender.isBlank()) {
+                body.append(" remitido por ").append(parcel.sender);
+            }
+            body.append(". Reclama el paquete en la porteria del conjunto.");
+            Map<String, String> data = new LinkedHashMap<>();
+            data.put("packageId", parcel.id.toString());
+            data.put("complexId", parcel.complexId.toString());
+            if (parcel.sender != null) {
+                data.put("sender", parcel.sender);
+            }
+            if (parcel.residentialUnitLabel != null) {
+                data.put("residentialUnitLabel", parcel.residentialUnitLabel);
+            }
+            data.put("deepLink", "urbanguard://packages?packageId=" + parcel.id);
+            Map<String, Object> event = new LinkedHashMap<>();
+            event.put("eventId", parcel.id.toString());
+            event.put("eventType", ROUTING_KEY);
+            event.put("occurredAt", now.toString());
+            event.put("conjuntoId", parcel.complexId.toString());
+            event.put("audience", Map.of("type", "USER", "userIds", List.of(parcel.residentId.toString())));
+            event.put("notification", Map.of(
+                    "title", "Paquete recibido",
+                    "body", body.toString(),
+                    "channel", "packages",
+                    "priority", "NORMAL"));
+            event.put("data", data);
+            outbox.save(new PatrolEventOutboxEntity(parcel.id, ROUTING_KEY, json.writeValueAsString(event), now));
+        } catch (Exception ex) {
+            log.warn("No se pudo encolar notificacion de paquete packageId={}", parcel.id, ex);
+        }
     }
 
     private PackageView view(PackageDelivery p) {
