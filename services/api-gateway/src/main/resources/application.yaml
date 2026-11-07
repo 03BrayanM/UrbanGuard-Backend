@@ -331,8 +331,9 @@ spring:
           uri: ${IDENTITY_SERVICE_URI:http://localhost:8081}
           predicates:
             # El endpoint interno de promoción (/api/users/{id}/rol) no se
-            # publica por el gateway; solo se enrutan las rutas de usuario.
-            - Path=/api/users, /api/users/me, /api/users/{userId}
+            # publica por el gateway; solo se enrutan las rutas de usuario
+            # (incluida la reactivación de cuentas desactivadas).
+            - Path=/api/users, /api/users/me, /api/users/{userId}, /api/users/{userId}/reactivate
           filters:
             - AddRequestHeader=X-Gateway-Source, UrbanGuard-Gateway
             - AddResponseHeader=X-Gateway-Version, 1.0.0

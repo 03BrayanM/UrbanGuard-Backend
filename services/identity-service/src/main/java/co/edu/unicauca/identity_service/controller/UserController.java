@@ -25,6 +25,7 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
@@ -46,8 +47,12 @@ import org.springframework.http.MediaType;
  *   <dd>Generación de ticket Auth0 para cambio seguro de contraseña (con auth_time reciente).</dd>
  *   <dt>{@code DELETE /api/users/{userId}}</dt>
  *   <dd>Desactivación (HU-006): solo SUPERADMIN o M2M con scope {@code write:users}.
+ *       El actor (sub del JWT) no puede desactivarse a sí mismo → 409.
  *       La compensación S2S de las altas de personal viaja por
  *       {@code DELETE /api/users/internal/{publicId}} (ver {@link InternalUserController}).</dd>
+ *   <dt>{@code POST /api/users/{userId}/reactivate}</dt>
+ *   <dd>Reactivación de una cuenta desactivada: solo SUPERADMIN (sin scope M2M).
+ *       Auth0 primero ({@code blocked=false}), DB después ({@code activo=true}).</dd>
  * </dl>
  * El controller no contiene lógica de negocio: valida y delega en {@link UserService}.
  *
@@ -126,15 +131,22 @@ public class UserController {
 
     @GetMapping
     @PreAuthorize("hasRole('SUPERADMIN') or hasAuthority('SCOPE_read:users')")
-    public List<UserResponse> list() {
-        return userService.list();
+    public List<UserResponse> list(@RequestParam(name = "estado", required = false) String estado) {
+        return userService.list(estado);
     }
 
-    /** HU-006: soft delete / desactivación de cuenta. */
+    /** HU-006: soft delete / desactivación de cuenta. El actor no puede desactivarse a sí mismo (409). */
     @DeleteMapping("/{userId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @PreAuthorize("hasRole('SUPERADMIN') or hasAuthority('SCOPE_write:users')")
-    public void delete(@PathVariable("userId") String userId) {
-        userService.deactivate(userId);
+    public void delete(@AuthenticationPrincipal Jwt jwt, @PathVariable("userId") String userId) {
+        userService.deactivate(jwt.getSubject(), userId);
+    }
+
+    /** Reactivación de cuenta desactivada; solo SUPERADMIN de plataforma. */
+    @PostMapping("/{userId}/reactivate")
+    @PreAuthorize("hasRole('SUPERADMIN')")
+    public UserResponse reactivate(@PathVariable("userId") String userId) {
+        return userService.reactivate(userId);
     }
 }

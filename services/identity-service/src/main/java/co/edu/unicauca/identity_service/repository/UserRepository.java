@@ -37,6 +37,9 @@ public interface UserRepository extends JpaRepository<Usuario, Long> {
     /** Consulta administrativa típica: usuarios activos. */
     List<Usuario> findAllByActivoTrue();
 
+    /** Listado administrativo de cuentas desactivadas (soft delete, historial conservado). */
+    List<Usuario> findAllByActivoFalse();
+
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Transactional
     @Query("""

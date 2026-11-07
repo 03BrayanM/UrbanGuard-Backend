@@ -22,10 +22,13 @@ import co.edu.unicauca.identity_service.client.auth0.Auth0Client.Auth0User;
 import co.edu.unicauca.identity_service.dto.CreateUserRequest;
 import co.edu.unicauca.identity_service.dto.UserResponse;
 import co.edu.unicauca.identity_service.entity.Usuario;
+import co.edu.unicauca.identity_service.exception.AccountDisabledException;
 import co.edu.unicauca.identity_service.exception.Auth0Exception;
+import co.edu.unicauca.identity_service.exception.BadRequestException;
 import co.edu.unicauca.identity_service.exception.ExternalServiceException;
 import co.edu.unicauca.identity_service.exception.InvalidAuthenticatedSubjectException;
 import co.edu.unicauca.identity_service.exception.ResourceNotFoundException;
+import co.edu.unicauca.identity_service.exception.SelfDeactivationException;
 import co.edu.unicauca.identity_service.repository.UserRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -208,7 +211,7 @@ class UserServiceTest {
             when(repository.findByAuth0Subject(AUTH0_ID)).thenReturn(Optional.of(existing));
 
             assertThatThrownBy(() -> service.resolveAuthenticatedSubject(AUTH0_ID))
-                    .isInstanceOf(AccessDeniedException.class);
+                    .isInstanceOf(AccountDisabledException.class);
             assertThat(existing.isActivo()).isFalse();
             verify(repository, never()).saveAndFlush(any());
         }
@@ -254,7 +257,7 @@ class UserServiceTest {
                     "unique", new SQLException("duplicate", "23505"), "users_user_id_key")));
 
             assertThatThrownBy(() -> service.resolveAuthenticatedSubject(AUTH0_ID))
-                    .isInstanceOf(AccessDeniedException.class);
+                    .isInstanceOf(AccountDisabledException.class);
             assertThat(winner.isActivo()).isFalse();
         }
 
@@ -796,10 +799,38 @@ class UserServiceTest {
             when(repository.findByAuth0Subject(AUTH0_ID)).thenReturn(Optional.of(target));
             when(repository.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
 
-            service.deactivate(AUTH0_ID);
+            service.deactivate("auth0|otro-actor", AUTH0_ID);
 
             assertThat(target.isActivo()).isFalse();
             verify(auth0Client).setBlocked(AUTH0_ID, true);
+        }
+
+        @Test
+        @DisplayName("el actor no puede desactivarse a sí mismo → 409 sin tocar Auth0 ni la BD")
+        void autodesactivacion409() {
+            Usuario target = usuarioActivo();
+
+            assertThatThrownBy(() -> service.deactivate(AUTH0_ID, AUTH0_ID))
+                    .isInstanceOf(SelfDeactivationException.class)
+                    .satisfies(e -> assertThat(((SelfDeactivationException) e).getStatus())
+                            .isEqualTo(HttpStatus.CONFLICT));
+
+            assertThat(target.isActivo()).isTrue();
+            verify(auth0Client, never()).setBlocked(any(), anyBoolean());
+            verify(repository, never()).saveAndFlush(target);
+        }
+
+        @Test
+        @DisplayName("la guardia de autodesactivación compara con el objetivo, no con prefijos similares")
+        void puedeDesactivarAOtroConSubjectSimilar() {
+            String targetId = "auth0|abc123-diferente";
+            Usuario target = Usuario.of(targetId, EMAIL, NOMBRES, APELLIDOS, TELEFONO);
+            when(repository.findByAuth0Subject(targetId)).thenReturn(Optional.of(target));
+
+            service.deactivate(AUTH0_ID, targetId);
+
+            assertThat(target.isActivo()).isFalse();
+            verify(auth0Client).setBlocked(targetId, true);
         }
 
         @Test
@@ -817,7 +848,7 @@ class UserServiceTest {
             inactive.setActivo(false);
             when(repository.findByAuth0Subject(AUTH0_ID)).thenReturn(Optional.of(inactive));
 
-            assertThatThrownBy(() -> service.deactivate(AUTH0_ID))
+            assertThatThrownBy(() -> service.deactivate("auth0|otro-actor", AUTH0_ID))
                     .isInstanceOf(ResourceNotFoundException.class);
             verify(auth0Client, never()).setBlocked(any(), anyBoolean());
         }
@@ -828,7 +859,7 @@ class UserServiceTest {
             when(repository.findByAuth0Subject(AUTH0_ID)).thenReturn(Optional.of(target));
             when(repository.saveAndFlush(any())).thenThrow(new DataAccessResourceFailureException("db caída"));
 
-            assertThatThrownBy(() -> service.deactivate(AUTH0_ID))
+            assertThatThrownBy(() -> service.deactivate("auth0|otro-actor", AUTH0_ID))
                     .isInstanceOf(ExternalServiceException.class)
                     .satisfies(e -> assertThat(((ExternalServiceException) e).getStatus())
                             .isEqualTo(HttpStatus.BAD_GATEWAY));
@@ -850,11 +881,46 @@ class UserServiceTest {
             Usuario segundo = Usuario.of("auth0|def456", "segundo@example.com", NOMBRES, APELLIDOS, TELEFONO);
             when(repository.findAllByActivoTrue()).thenReturn(List.of(usuarioActivo(), segundo));
 
-            List<UserResponse> result = service.list();
+            List<UserResponse> result = service.list(null);
 
             assertThat(result).hasSize(2);
             assertThat(result).extracting(UserResponse::userId).containsExactly(AUTH0_ID, "auth0|def456");
             verify(repository).findAllByActivoTrue();
+        }
+
+        @Test
+        void shouldListOnlyInactiveUsersWhenEstadoInactivos() {
+            Usuario inactive = usuarioActivo();
+            inactive.setActivo(false);
+            when(repository.findAllByActivoFalse()).thenReturn(List.of(inactive));
+
+            List<UserResponse> result = service.list("inactivos");
+
+            assertThat(result).hasSize(1);
+            assertThat(result.get(0).userId()).isEqualTo(AUTH0_ID);
+            assertThat(result.get(0).activo()).isFalse();
+            verify(repository).findAllByActivoFalse();
+            verify(repository, never()).findAllByActivoTrue();
+        }
+
+        @Test
+        void shouldListAllUsersWhenEstadoTodos() {
+            when(repository.findAll()).thenReturn(List.of(usuarioActivo()));
+
+            List<UserResponse> result = service.list("todos");
+
+            assertThat(result).hasSize(1);
+            verify(repository).findAll();
+        }
+
+        @Test
+        void shouldRejectUnknownEstadoFilter() {
+            assertThatThrownBy(() -> service.list("eliminados"))
+                    .isInstanceOf(BadRequestException.class)
+                    .satisfies(e -> assertThat(((BadRequestException) e).getStatus())
+                            .isEqualTo(HttpStatus.BAD_REQUEST));
+            verify(repository, never()).findAllByActivoTrue();
+            verify(repository, never()).findAllByActivoFalse();
         }
 
         @Test
@@ -901,6 +967,75 @@ class UserServiceTest {
 
             assertThatThrownBy(() -> service.getByPublicId(inactive.getPublicId()))
                     .isInstanceOf(ResourceNotFoundException.class);
+        }
+    }
+
+    @Nested
+    @DisplayName("Reactivación de cuentas desactivadas")
+    class Reactivate {
+
+        @Test
+        @DisplayName("desbloquea en Auth0 y luego marca activo=true (inverso de HU-006)")
+        void reactivaAuth0ThenDb() {
+            Usuario inactive = usuarioActivo();
+            inactive.setActivo(false);
+            when(repository.findByAuth0Subject(AUTH0_ID)).thenReturn(Optional.of(inactive));
+
+            UserResponse r = service.reactivate(AUTH0_ID);
+
+            assertThat(r.activo()).isTrue();
+            verify(auth0Client).setBlocked(AUTH0_ID, false);
+        }
+
+        @Test
+        @DisplayName("espejo ya activo → Auth0 se desbloquea igual (Auth0 es la fuente de verdad)")
+        void convergenciaConEspejoYaActivo() {
+            Usuario target = usuarioActivo();
+            when(repository.findByAuth0Subject(AUTH0_ID)).thenReturn(Optional.of(target));
+
+            UserResponse r = service.reactivate(AUTH0_ID);
+
+            assertThat(r.activo()).isTrue();
+            verify(auth0Client).setBlocked(AUTH0_ID, false);
+        }
+
+        @Test
+        @DisplayName("502 idempotente: espejo activo tras fallo previo NO salta el desbloqueo")
+        void espejoDesfasadoConAuth0BloqueadoSeCorrige() {
+            // Escenario del 502 de HU-006 al reactivar: Auth0 quedó bloqueado pero la
+            // escritura local nunca se aplicó. El espejo activo no debe impostarse
+            // como verdad: el desbloqueo corre igual.
+            Usuario espejoActivo = usuarioActivo(); // activo=true pero Auth0 aún blocked=true
+            when(repository.findByAuth0Subject(AUTH0_ID)).thenReturn(Optional.of(espejoActivo));
+
+            UserResponse r = service.reactivate(AUTH0_ID);
+
+            verify(auth0Client).setBlocked(AUTH0_ID, false);
+            assertThat(r.activo()).isTrue();
+        }
+
+        @Test
+        @DisplayName("usuario inexistente → 404 sin tocar Auth0")
+        void inexistente404() {
+            when(repository.findByAuth0Subject(AUTH0_ID)).thenReturn(Optional.empty());
+
+            assertThatThrownBy(() -> service.reactivate(AUTH0_ID))
+                    .isInstanceOf(ResourceNotFoundException.class);
+            verify(auth0Client, never()).setBlocked(any(), anyBoolean());
+        }
+
+        @Test
+        void shouldReportBadGatewayWhenLocalReactivateFails() {
+            Usuario inactive = usuarioActivo();
+            inactive.setActivo(false);
+            when(repository.findByAuth0Subject(AUTH0_ID)).thenReturn(Optional.of(inactive));
+            when(repository.saveAndFlush(any())).thenThrow(new DataAccessResourceFailureException("db caída"));
+
+            assertThatThrownBy(() -> service.reactivate(AUTH0_ID))
+                    .isInstanceOf(ExternalServiceException.class)
+                    .satisfies(e -> assertThat(((ExternalServiceException) e).getStatus())
+                            .isEqualTo(HttpStatus.BAD_GATEWAY));
+            verify(auth0Client).setBlocked(AUTH0_ID, false);
         }
     }
 
@@ -989,8 +1124,8 @@ class UserServiceTest {
             when(repository.findByAuth0Subject(AUTH0_ID)).thenReturn(Optional.of(inactivo));
 
             assertThatThrownBy(() -> service.createPasswordChangeTicket(jwt))
-                    .isInstanceOf(AccessDeniedException.class)
-                    .hasMessageContaining("inactiva");
+                    .isInstanceOf(AccountDisabledException.class)
+                    .hasMessage(AccountDisabledException.DEFAULT_MESSAGE);
             verify(auth0Client, never()).createPasswordChangeTicket(any());
         }
 

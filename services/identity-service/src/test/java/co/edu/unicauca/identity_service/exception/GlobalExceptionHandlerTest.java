@@ -71,6 +71,16 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
+    void cuentaInhabilitadaDevuelveForbiddenConCodigoYMensajeEspecificos() {
+        ResponseEntity<ApiError> response = handler.handleAccountDisabled(new AccountDisabledException(), request);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(response.getBody()).isNotNull();
+        assertThat(response.getBody().code()).isEqualTo(AccountDisabledException.ERROR_CODE);
+        assertThat(response.getBody().message()).isEqualTo(AccountDisabledException.DEFAULT_MESSAGE);
+    }
+
+    @Test
     void errorGenericoDevuelveInternalServerErrorOcultandoElDetalle() {
         ResponseEntity<ApiError> response = handler.handleGeneric(
                 new IllegalStateException("secreto interno"), request);

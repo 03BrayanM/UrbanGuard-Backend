@@ -32,8 +32,20 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(ApiException.class)
     public ResponseEntity<ApiError> handleApi(ApiException ex, HttpServletRequest request) {
-        return build(ex.getStatus(), ex.getMessage(), request);
+        return build(ex.getStatus(), ex.getMessage(), null, request);
     }
+
+    /**
+     * Estado de cuenta inhabilitada: mismo 403 que los permisos pero con un
+     * código identificador ({@code ACCOUNT_DISABLED}) para que el cliente
+     * muestre el mensaje propio de este caso, no el de "sin permisos".
+     */
+    @ExceptionHandler(AccountDisabledException.class)
+    public ResponseEntity<ApiError> handleAccountDisabled(AccountDisabledException ex,
+            HttpServletRequest request) {
+        return build(ex.getStatus(), ex.getMessage(), AccountDisabledException.ERROR_CODE, request);
+    }
+
 
     @ExceptionHandler(MaxUploadSizeExceededException.class)
     public ResponseEntity<ApiError> handlePhotoTooLarge(MaxUploadSizeExceededException ex,
@@ -90,8 +102,13 @@ public class GlobalExceptionHandler {
     }
 
     private ResponseEntity<ApiError> build(HttpStatus status, String message, HttpServletRequest request) {
+        return build(status, message, null, request);
+    }
+
+    private ResponseEntity<ApiError> build(
+            HttpStatus status, String message, String code, HttpServletRequest request) {
         String correlationId = MDC.get("correlationId");
-        ApiError error = ApiError.of(status, message, request.getRequestURI(), correlationId);
+        ApiError error = ApiError.of(status, message, request.getRequestURI(), correlationId, code);
         return ResponseEntity.status(status).body(error);
     }
 }

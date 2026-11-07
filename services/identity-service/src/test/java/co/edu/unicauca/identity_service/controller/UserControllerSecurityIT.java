@@ -1,6 +1,9 @@
 package co.edu.unicauca.identity_service.controller;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -269,7 +272,10 @@ class UserControllerSecurityIT {
 
         mvc.perform(get("/api/users/me")
                         .header("Authorization", "Bearer " + SecurityTestConfig.token("auth0|me-inactivo", null, null)))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ACCOUNT_DISABLED"))
+                .andExpect(jsonPath("$.message").value(
+                        "Tu cuenta se encuentra inhabilitada. Por favor, comunícate con el servicio de soporte."));
 
         assertThat(repository.findByAuth0Subject("auth0|me-inactivo").orElseThrow().isActivo()).isFalse();
         assertThat(repository.count()).isEqualTo(1);
@@ -367,6 +373,115 @@ class UserControllerSecurityIT {
         mvc.perform(get("/api/users/auth0|r3")
                         .header("Authorization", "Bearer " + tokenSuperadmin()))
                 .andExpect(status().isNotFound());
+    }
+
+    @Test
+    @DisplayName("superadmin no puede desactivar su propia cuenta → 409 y sigue activa")
+    void autodesactivacionEs409() throws Exception {
+        String subject = "auth0|super";
+        seedUsuario(subject, "super@example.com");
+
+        mvc.perform(delete("/api/users/" + subject)
+                        .header("Authorization", "Bearer " + tokenSuperadmin()))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message")
+                        .value("No puedes desactivar tu propia cuenta; solicita a otro superadministrador que lo haga"));
+
+        assertThat(repository.findByAuth0Subject(subject).orElseThrow().isActivo()).isTrue();
+        verify(auth0Client, never()).setBlocked(any(), anyBoolean());
+    }
+
+    @Test
+    @DisplayName("reintentar DELETE tras un 502 idempotente no dispara la guardia de autodesactivación")
+    void autodesactivacionSoloConActorIgualAlObjetivo() throws Exception {
+        seedUsuario("auth0|super", "super@example.com");
+        seedUsuario("auth0|r6", "r6@example.com");
+
+        mvc.perform(delete("/api/users/auth0|r6")
+                        .header("Authorization", "Bearer " + tokenSuperadmin()))
+                .andExpect(status().isNoContent());
+    }
+
+    // ------------------------------------------------------------ reactivación
+
+    @Test
+    @DisplayName("reactivación completa: desactivar → 404 → reactivate → 200 activo=true → GET 200")
+    void reactivarCicloCompleto() throws Exception {
+        seedUsuario("auth0|r7", "r7@example.com");
+
+        mvc.perform(delete("/api/users/auth0|r7")
+                        .header("Authorization", "Bearer " + tokenSuperadmin()))
+                .andExpect(status().isNoContent());
+        verify(auth0Client).setBlocked("auth0|r7", true);
+
+        mvc.perform(post("/api/users/auth0|r7/reactivate")
+                        .header("Authorization", "Bearer " + tokenSuperadmin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.userId").value("auth0|r7"))
+                .andExpect(jsonPath("$.activo").value(true));
+
+        assertThat(repository.findByAuth0Subject("auth0|r7").orElseThrow().isActivo()).isTrue();
+        verify(auth0Client).setBlocked("auth0|r7", false);
+
+        mvc.perform(get("/api/users/auth0|r7")
+                        .header("Authorization", "Bearer " + tokenSuperadmin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.activo").value(true));
+    }
+
+    @Test
+    @DisplayName("reactivación de cuenta con espejo ya activo → 200 y Auth0 se desbloquea igual")
+    void reactivarEspejoActivoSigueDesbloqueandoEnAuth0() throws Exception {
+        seedUsuario("auth0|r8", "r8@example.com");
+
+        mvc.perform(post("/api/users/auth0|r8/reactivate")
+                        .header("Authorization", "Bearer " + tokenSuperadmin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.activo").value(true));
+
+        // Auth0 es la fuente de verdad: el PATCH idempotente corre incluso si el
+        // espejo local ya decía activo (cubre el caso del 502 desfasado).
+        verify(auth0Client).setBlocked("auth0|r8", false);
+    }
+
+    @Test
+    @DisplayName("reactivación de usuario inexistente → 404")
+    void reactivarInexistenteEs404() throws Exception {
+        mvc.perform(post("/api/users/auth0|fantasma/reactivate")
+                        .header("Authorization", "Bearer " + tokenSuperadmin()))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    @DisplayName("reactivación con M2M (aunque tenga write:users) → 403")
+    void reactivarConM2MEs403() throws Exception {
+        seedUsuario("auth0|r9", "r9@example.com");
+
+        mvc.perform(post("/api/users/auth0|r9/reactivate")
+                        .header("Authorization", "Bearer " + tokenM2M("write:users read:users")))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    @DisplayName("listado filtrado: estado=inactivos devuelve solo desactivados; valor inválido → 400")
+    void listadoConFiltroEstado() throws Exception {
+        seedUsuario("auth0|a1", "a1@example.com");
+        mvc.perform(delete("/api/users/auth0|a1")
+                        .header("Authorization", "Bearer " + tokenSuperadmin()))
+                .andExpect(status().isNoContent());
+        seedUsuario("auth0|b2", "b2@example.com");
+
+        mvc.perform(get("/api/users")
+                        .param("estado", "inactivos")
+                        .header("Authorization", "Bearer " + tokenSuperadmin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$").isArray());
+
+        mvc.perform(get("/api/users")
+                        .param("estado", "eliminados")
+                        .header("Authorization", "Bearer " + tokenSuperadmin()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("Parámetro 'estado' inválido: valores permitidos son activos, inactivos o todos"));
     }
 
     // ------------------------------------------------------------ superadmin
