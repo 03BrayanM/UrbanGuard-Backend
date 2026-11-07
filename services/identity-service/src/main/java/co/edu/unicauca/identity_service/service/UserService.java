@@ -459,14 +459,14 @@ public class UserService {
         auth0Client.setBlocked(targetUserId, false);
 
         if (target.isActivo()) {
-            log.info("Reactivación convergente: Auth0 desbloqueado; espejo {} ya estaba activo", targetUserId);
+            log.info("Reactivación convergente: Auth0 desbloqueado; el espejo local ya estaba activo");
             return UserMapper.toResponse(target);
         }
 
         try {
             target.setActivo(true);
             repository.saveAndFlush(target);
-            log.info("Usuario {} reactivado", targetUserId);
+            log.info("Cuenta de usuario reactivada");
         } catch (DataAccessException e) {
             throw new ExternalServiceException(HttpStatus.BAD_GATEWAY,
                     "Auth0 ya quedó desbloqueado; reintenta la misma petición para completar la reactivación local", e);
