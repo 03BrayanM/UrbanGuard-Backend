@@ -40,6 +40,10 @@ Además, los servicios esperan:
 - Variables y secretos de cada app equivalentes a los del
   `docker-compose.yml` (Auth0, contraseñas de base de datos, RabbitMQ, FCM,
   etc.). En Azure se inyectan como env vars / container app secrets.
+- Para recuperación de contraseña, `identity-service` necesita la variable
+  `AUTH0_PASSWORD_RESET_CLIENT_ID` con el Client ID público de la app móvil
+  asociada a la conexión Database. Debe corresponder al tenant de
+  `AUTH0_DOMAIN`; no es el Client Secret de Management API.
 
 ## 4. Identidad federada (sin contraseñas) para GitHub Actions
 

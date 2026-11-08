@@ -17,6 +17,12 @@ UrbanGuard is organized as a filesystem-rooted monorepo:
    Copy-Item .env.example .env
    ```
 
+   For password recovery, set `AUTH0_PASSWORD_RESET_CLIENT_ID` to the public
+   Client ID of the Android application associated with the existing Database
+   connection. Keep it aligned with `AUTH0_DOMAIN` and `AUTH0_CONNECTION`.
+   This is not the Management API client secret; do not add administrative
+   credentials to Android.
+
 2. Generate ignored local secret files (or copy the `.example` templates and
    replace every placeholder):
 

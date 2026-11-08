@@ -324,6 +324,25 @@ spring:
                 name: identityServiceCB
                 fallbackUri: forward:/fallback/identity
 
+        # Recuperación de contraseña: el único endpoint de Identity Service público.
+        - id: identity-service-password-reset
+          uri: ${IDENTITY_SERVICE_URI:http://localhost:8081}
+          predicates:
+            - Path=/api/auth/password-reset
+            - Method=POST
+          filters:
+            - AddRequestHeader=X-Gateway-Source, UrbanGuard-Gateway
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: ${PASSWORD_RESET_RATE_LIMIT_REPLENISH_RATE:1}
+                redis-rate-limiter.burstCapacity: ${PASSWORD_RESET_RATE_LIMIT_BURST_CAPACITY:600}
+                redis-rate-limiter.requestedTokens: ${PASSWORD_RESET_RATE_LIMIT_REQUESTED_TOKENS:200}
+                key-resolver: "#{@clientIpKeyResolver}"
+            - name: CircuitBreaker
+              args:
+                name: identityServiceCB
+                fallbackUri: forward:/fallback/identity
+
         # ───────────────────────────────────────────────────────
         # IDENTITY SERVICE (Auth/Users)
         # ───────────────────────────────────────────────────────

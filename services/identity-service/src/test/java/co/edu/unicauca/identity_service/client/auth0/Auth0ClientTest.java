@@ -526,6 +526,37 @@ class Auth0ClientTest {
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
+    @Test
+    void solicitaRecuperacionConLaConexionDatabaseYClientIdPublico() {
+        server.expect(requestTo(BASE_URL + "/dbconnections/change_password"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(request -> assertThat(request.getHeaders().getFirst("Authorization")).isNull())
+                .andExpect(content().json("""
+                        {"client_id":"password-reset-client","email":"user@example.com",
+                         "connection":"conn"}
+                        """))
+                .andExpect(content().string(org.hamcrest.Matchers.not(
+                        org.hamcrest.Matchers.containsString("client_secret"))))
+                .andRespond(withSuccess("We've just sent you an email.", MediaType.TEXT_PLAIN));
+
+        client.requestPasswordReset(" user@example.com ");
+    }
+
+    @Test
+    void noSolicitaPasswordResetCuandoFaltaElClientIdPublico() {
+        Auth0Client unconfigured = new Auth0Client(
+                new Auth0Properties("test.domain", "client", "secret", "audience", "conn",
+                        Duration.ofSeconds(3), "admin", "resident", "guard", null, null,
+                        Duration.ofSeconds(300), ""),
+                objectMapper,
+                RestClient.builder());
+
+        assertThatThrownBy(() -> unconfigured.requestPasswordReset("user@example.com"))
+                .isInstanceOf(Auth0Exception.class)
+                .hasMessageContaining("no está configurada");
+    }
+
     private void expectToken() {
         expectToken("{\"access_token\":\"token\",\"expires_in\":3600}");
     }
@@ -563,6 +594,7 @@ class Auth0ClientTest {
 
     private static Auth0Properties properties(String admin, String resident, String guard) {
         return new Auth0Properties("test.domain", "client", "secret", "audience", "conn",
-                Duration.ofSeconds(3), admin, resident, guard, null, null, Duration.ofSeconds(300));
+                Duration.ofSeconds(3), admin, resident, guard, null, null, Duration.ofSeconds(300),
+                "password-reset-client");
     }
 }

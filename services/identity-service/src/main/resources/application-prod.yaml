@@ -23,6 +23,7 @@ app:
     domain: ${AUTH0_DOMAIN}
     client-id: ${AUTH0_CLIENT_ID}
     client-secret: ${AUTH0_CLIENT_SECRET}
+    password-reset-client-id: ${AUTH0_PASSWORD_RESET_CLIENT_ID}
     audience: ${AUTH0_MANAGEMENT_AUDIENCE}
 
 management:

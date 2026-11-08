@@ -222,6 +222,7 @@ class ApiGatewayApplicationTests {
             assertThat(lastSecurityInternalKey.get()).isNull();
             assertThat(lastSecurityIdempotencyKey.get()).isEqualTo("scan-key");
         }
+
         for (String path : new String[] {base + "/patrol-occurrences/batches",
                 base + "/patrol-occurrences/" + INVITATION_ID + "/start",
                 base + "/patrol-executions/" + INVITATION_ID + "/scans"}) {
@@ -237,6 +238,37 @@ class ApiGatewayApplicationTests {
                 .exchange().expectStatus().isNotFound();
         assertThat(securityCalls.get()).isEqualTo(before);
         assertThat(gatewayCors.getCorsConfigurations().get("/**").getAllowedHeaders()).contains("Idempotency-Key");
+    }
+
+    @Test
+    void passwordResetRouteIsPublicPostOnlyAndForwardsToIdentityService() {
+        int before = identityCalls.get();
+        String path = "/api/auth/password-reset";
+        String body = "{\"email\":\"user@example.com\"}";
+
+        webTestClient.post().uri(path).contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                .bodyValue(body).exchange().expectStatus().isAccepted();
+
+        assertThat(identityCalls.get()).isEqualTo(before + 1);
+        assertThat(lastIdentityForwarded.get()).isEqualTo(new ForwardedRequest("POST", path, null));
+        assertThat(lastIdentityBody.get()).isEqualTo(body);
+        assertThat(lastIdentityInternalKey.get()).isNull();
+        webTestClient.get().uri(path).exchange().expectStatus().isUnauthorized();
+        webTestClient.post().uri(path + "/").exchange().expectStatus().isUnauthorized();
+    }
+
+    @Test
+    void passwordResetRouteReturnsTooManyRequestsWhenIpBucketIsEmpty() {
+        when(redisRateLimiter.isAllowed(anyString(), anyString()))
+                .thenReturn(Mono.just(new RateLimiter.Response(false, Map.of())));
+        int before = identityCalls.get();
+
+        webTestClient.post().uri("/api/auth/password-reset")
+                .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                .bodyValue("{\"email\":\"user@example.com\"}")
+                .exchange().expectStatus().isEqualTo(429);
+
+        assertThat(identityCalls.get()).isEqualTo(before);
     }
 
     @Test
