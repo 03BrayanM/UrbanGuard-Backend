@@ -337,6 +337,38 @@ public class Auth0Client {
         return ticketObj.toString();
     }
 
+    /**
+     * Solicita a Auth0 que envíe el correo de recuperación para la conexión Database.
+     * Esta llamada usa el Client ID público de la aplicación y nunca obtiene un token M2M.
+     */
+    public void requestPasswordReset(String email) {
+        if (email == null || email.isBlank()) {
+            throw new IllegalArgumentException("email no puede estar vacío");
+        }
+        if (props.passwordResetClientId() == null || props.passwordResetClientId().isBlank()
+                || props.connection() == null || props.connection().isBlank()) {
+            throw new Auth0Exception(HttpStatus.SERVICE_UNAVAILABLE,
+                    "La recuperación de contraseña no está configurada", "PASSWORD_RESET_NOT_CONFIGURED");
+        }
+
+        Map<String, Object> body = Map.of(
+                "client_id", props.passwordResetClientId(),
+                "email", email.trim(),
+                "connection", props.connection());
+
+        execute(() -> managementClient.post()
+                .uri(uri("/dbconnections/change_password"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(body)
+                .exchange((req, res) -> {
+                    if (!res.getStatusCode().is2xxSuccessful()) {
+                        String responseBody = new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8);
+                        throw toAuth0Exception(res.getStatusCode().value(), responseBody, "Auth0 devolvió un error");
+                    }
+                    return null;
+                }));
+    }
+
     // ------------------------------------------------------------- helpers
 
     private String uri(String path) {
@@ -456,7 +488,11 @@ public class Auth0Client {
     }
 
     private Auth0Exception toAuth0Exception(int statusValue, String body) {
-        String message = "Auth0 devolvió un error en la Management API (status " + statusValue + ")";
+        return toAuth0Exception(statusValue, body, "Auth0 devolvió un error en la Management API");
+    }
+
+    private Auth0Exception toAuth0Exception(int statusValue, String body, String operation) {
+        String message = operation + " (status " + statusValue + ")";
         String code = null;
         try {
             JsonNode node = objectMapper.readTree(body);

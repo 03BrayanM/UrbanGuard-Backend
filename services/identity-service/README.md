@@ -380,7 +380,9 @@ son capas que solo se cargan si activas ese perfil (y ganan ante conflictos).
 |---|---|---|
 | `IDENTITY_DB_URL`, `IDENTITY_DB_USER`, `IDENTITY_DB_PASSWORD` | Sí | Base exclusiva `urbanguard_identity` |
 | `JWT_ISSUER_URI`, `JWT_AUDIENCE` | Sí | Validación del JWT |
-| `AUTH0_DOMAIN`, `AUTH0_CLIENT_ID`, `AUTH0_CLIENT_SECRET`, `AUTH0_MANAGEMENT_AUDIENCE`, `AUTH0_CONNECTION` | Sí | Management API |
+| `AUTH0_DOMAIN`, `AUTH0_CLIENT_ID`, `AUTH0_CLIENT_SECRET`, `AUTH0_MANAGEMENT_AUDIENCE` | Sí | Management API |
+| `AUTH0_CONNECTION` | No | Conexión Database usada al crear usuarios y solicitar recuperación |
+| `AUTH0_PASSWORD_RESET_CLIENT_ID` | Sí | Client ID público de la app asociada a la conexión Database; requerido para `POST /api/auth/password-reset` |
 | `SERVER_PORT` | No | Puerto (default 8081) |
 | `SPRING_PROFILES_ACTIVE` | — | Activa un perfil (`dev`, `prod`) |
 
@@ -415,6 +417,7 @@ Para probar creación/edición contra un tenant real:
 $env:AUTH0_DOMAIN     = "dev-xxx.us.auth0.com"
 $env:AUTH0_CLIENT_ID  = "..."           # M2M app con permiso sobre Management API
 $env:AUTH0_CLIENT_SECRET = "..."
+$env:AUTH0_PASSWORD_RESET_CLIENT_ID = "..." # Client ID público de la app Android; no es un secreto
 .\mvnw.cmd spring-boot:run
 ```
 

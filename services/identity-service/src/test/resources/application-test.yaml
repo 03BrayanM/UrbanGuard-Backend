@@ -34,6 +34,7 @@ app:
     domain: https://urbanguard-test.auth0.com
     client-id: test-client
     client-secret: test-secret
+    password-reset-client-id: test-password-reset-client
     audience: https://urbanguard-test.auth0.com/api/v2/
     connection: Username-Password-Authentication
     admin-role-id: rol_test_admin
