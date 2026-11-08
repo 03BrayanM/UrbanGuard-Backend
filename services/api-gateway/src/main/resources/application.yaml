@@ -800,6 +800,72 @@ spring:
                 name: communityServiceCB
                 fallbackUri: forward:/fallback/community
 
+        # HU-007: alta de una unidad del conjunto (POST sin reintento)
+        - id: community-service-units-create
+          uri: ${COMMUNITY_SERVICE_URI:http://localhost:8082}
+          predicates:
+            - Path=/api/complexes/{complexId}/units
+            - Method=POST
+          filters:
+            - AddRequestHeader=X-Gateway-Source, UrbanGuard-Gateway
+            - AddResponseHeader=X-Gateway-Version, 1.0.0
+
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: 10
+                redis-rate-limiter.burstCapacity: 20
+                redis-rate-limiter.requestedTokens: 1
+                key-resolver: "#{@userKeyResolver}"
+
+            - name: CircuitBreaker
+              args:
+                name: communityServiceCB
+                fallbackUri: forward:/fallback/community
+
+        # HU-008: registrar propietario o arrendatario en una unidad (POST sin reintento)
+        - id: community-service-owner-tenant-create
+          uri: ${COMMUNITY_SERVICE_URI:http://localhost:8082}
+          predicates:
+            - Path=/api/complexes/{complexId}/units/{unitId}/residents
+            - Method=POST
+          filters:
+            - AddRequestHeader=X-Gateway-Source, UrbanGuard-Gateway
+            - AddResponseHeader=X-Gateway-Version, 1.0.0
+
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: 10
+                redis-rate-limiter.burstCapacity: 20
+                redis-rate-limiter.requestedTokens: 1
+                key-resolver: "#{@userKeyResolver}"
+
+            - name: CircuitBreaker
+              args:
+                name: communityServiceCB
+                fallbackUri: forward:/fallback/community
+
+        # HU-010: renombrar una unidad del conjunto (PATCH sin reintento)
+        - id: community-service-units-rename
+          uri: ${COMMUNITY_SERVICE_URI:http://localhost:8082}
+          predicates:
+            - Path=/api/complexes/{complexId}/units/{unitId}
+            - Method=PATCH
+          filters:
+            - AddRequestHeader=X-Gateway-Source, UrbanGuard-Gateway
+            - AddResponseHeader=X-Gateway-Version, 1.0.0
+
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: 10
+                redis-rate-limiter.burstCapacity: 20
+                redis-rate-limiter.requestedTokens: 1
+                key-resolver: "#{@userKeyResolver}"
+
+            - name: CircuitBreaker
+              args:
+                name: communityServiceCB
+                fallbackUri: forward:/fallback/community
+
         # Listado autenticado de conjuntos del usuario (ruta exacta, solo GET)
         - id: community-service-apartment-census
           uri: ${COMMUNITY_SERVICE_URI:http://localhost:8084}

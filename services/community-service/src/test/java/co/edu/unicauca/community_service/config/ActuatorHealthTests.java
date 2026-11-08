@@ -17,6 +17,7 @@ import co.edu.unicauca.community_service.repository.AnnouncementRepository;
 import co.edu.unicauca.community_service.repository.JoinCodeRepository;
 import co.edu.unicauca.community_service.repository.JoinRequestRepository;
 import co.edu.unicauca.community_service.repository.MembershipRepository;
+import co.edu.unicauca.community_service.repository.OwnerTenantRepository;
 import co.edu.unicauca.community_service.repository.ResidentialComplexRepository;
 import co.edu.unicauca.community_service.repository.UnitRepository;
 import co.edu.unicauca.community_service.service.ComplexCreationTransaction;
@@ -94,6 +95,9 @@ class ActuatorHealthTests {
 
 	@MockitoBean
 	private MembershipRepository membershipRepository;
+
+	@MockitoBean
+	private OwnerTenantRepository ownerTenantRepository;
 
 	@MockitoBean
 	private VisitorInvitationService visitorInvitationService;

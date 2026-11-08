@@ -70,6 +70,13 @@ public class ResidentialComplex {
         return numberOfUnits;
     }
 
+    public void updateNumberOfUnits(Integer numberOfUnits) {
+        if (numberOfUnits == null || numberOfUnits <= 0) {
+            throw new IllegalArgumentException("El número de unidades debe ser positivo");
+        }
+        this.numberOfUnits = numberOfUnits;
+    }
+
     public String getAuth0OrganizationId() {
         return auth0OrganizationId;
     }

@@ -1,19 +1,23 @@
 package co.edu.unicauca.community_service.service;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import co.edu.unicauca.community_service.client.IdentityClient;
 import co.edu.unicauca.community_service.dto.response.ApartmentCensusResidentResponse;
 import co.edu.unicauca.community_service.dto.response.ApartmentCensusUnitResponse;
 import co.edu.unicauca.community_service.entity.Membership;
 import co.edu.unicauca.community_service.entity.MembershipRole;
+import co.edu.unicauca.community_service.entity.OwnerTenant;
 import co.edu.unicauca.community_service.entity.Unit;
 import co.edu.unicauca.community_service.exception.ApiException;
 import co.edu.unicauca.community_service.repository.MembershipRepository;
+import co.edu.unicauca.community_service.repository.OwnerTenantRepository;
 import co.edu.unicauca.community_service.repository.UnitRepository;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -24,12 +28,17 @@ public class ApartmentCensusService {
 
     private final UnitRepository units;
     private final MembershipRepository memberships;
+    private final OwnerTenantRepository ownerTenants;
     private final IdentityClient identity;
 
     public ApartmentCensusService(
-            UnitRepository units, MembershipRepository memberships, IdentityClient identity) {
+            UnitRepository units,
+            MembershipRepository memberships,
+            OwnerTenantRepository ownerTenants,
+            IdentityClient identity) {
         this.units = units;
         this.memberships = memberships;
+        this.ownerTenants = ownerTenants;
         this.identity = identity;
     }
 
@@ -37,8 +46,10 @@ public class ApartmentCensusService {
     public List<ApartmentCensusUnitResponse> list(UUID complexId) {
         List<Unit> complexUnits = units.findAllByComplex_IdOrderByIdentifier(complexId);
         Map<UUID, List<UUID>> residentIdsByUnit = new LinkedHashMap<>();
+        Map<UUID, List<OwnerTenant>> censusResidentsByUnit = new LinkedHashMap<>();
         for (Unit unit : complexUnits) {
-            residentIdsByUnit.put(unit.getId(), new java.util.ArrayList<>());
+            residentIdsByUnit.put(unit.getId(), new ArrayList<>());
+            censusResidentsByUnit.put(unit.getId(), new ArrayList<>());
         }
 
         for (Membership membership : memberships.findAllWithUnitByComplexIdAndRole(
@@ -47,6 +58,13 @@ public class ApartmentCensusService {
             List<UUID> residentIds = residentIdsByUnit.get(unitId);
             if (residentIds != null) {
                 residentIds.add(membership.getUserId());
+            }
+        }
+
+        for (OwnerTenant resident : ownerTenants.findActiveByComplexId(complexId)) {
+            List<OwnerTenant> unitResidents = censusResidentsByUnit.get(resident.getUnit().getId());
+            if (unitResidents != null) {
+                unitResidents.add(resident);
             }
         }
 
@@ -59,22 +77,39 @@ public class ApartmentCensusService {
                 .map(unit -> new ApartmentCensusUnitResponse(
                         unit.getId(),
                         unit.getIdentifier(),
-                        residentIdsByUnit.get(unit.getId()).stream()
-                                .distinct()
-                                .map(residentDetails::get)
-                                .toList()))
+                        residentsOfUnit(unit.getId(), residentIdsByUnit, residentDetails, censusResidentsByUnit)))
                 .toList();
+    }
+
+    private List<ApartmentCensusResidentResponse> residentsOfUnit(
+            UUID unitId,
+            Map<UUID, List<UUID>> residentIdsByUnit,
+            Map<UUID, ApartmentCensusResidentResponse> residentDetails,
+            Map<UUID, List<OwnerTenant>> censusResidentsByUnit) {
+        List<ApartmentCensusResidentResponse> residents = new ArrayList<>();
+        residentIdsByUnit.get(unitId).stream()
+                .distinct()
+                .map(residentDetails::get)
+                .forEach(residents::add);
+        censusResidentsByUnit.get(unitId).stream()
+                .map(resident -> new ApartmentCensusResidentResponse(
+                        null,
+                        resident.getId(),
+                        resident.getFullName(),
+                        resident.getType()))
+                .forEach(residents::add);
+        return residents;
     }
 
     private ApartmentCensusResidentResponse residentDetails(UUID userId) {
         IdentityClient.UserDetails user = identity.getUser(userId);
-        String fullName = java.util.stream.Stream.of(user.nombres(), user.apellidos())
+        String fullName = Stream.of(user.nombres(), user.apellidos())
                 .filter(name -> name != null && !name.isBlank())
                 .map(String::trim)
                 .collect(Collectors.joining(" "));
         if (fullName.isBlank()) {
             throw new ApiException(HttpStatus.BAD_GATEWAY, "Identidad no devolvió el nombre del residente");
         }
-        return new ApartmentCensusResidentResponse(userId, fullName);
+        return new ApartmentCensusResidentResponse(userId, null, fullName, null);
     }
 }

@@ -54,6 +54,7 @@ class ApiGatewayApplicationTests {
     private static final String INVITATION_ID = "e2718ec7-73aa-48cd-90d8-70b5d8e58c09";
     private static final String JOIN_CODES_PATH = "/api/complexes/" + COMPLEX_ID + "/join-codes";
     private static final String GUARDS_PATH = "/api/complexes/" + COMPLEX_ID + "/guards";
+    private static final String UNIT_RENAME_PATH = "/api/complexes/" + COMPLEX_ID + "/units/" + INVITATION_ID;
     private static final String PQRS_PATH = "/api/complexes/" + COMPLEX_ID + "/pqrs";
     private static final String VISITOR_INVITATIONS_PATH =
             "/api/complexes/" + COMPLEX_ID + "/visitor-invitations";
@@ -396,6 +397,21 @@ class ApiGatewayApplicationTests {
         assertThat(communityCalls.get()).isEqualTo(communityBefore + 1);
         assertThat(identityCalls.get()).isEqualTo(identityBefore);
         assertThat(lastCommunityForwarded.get()).isEqualTo(new ForwardedRequest("POST", GUARDS_PATH, bearer));
+    }
+
+    @Test
+    void unitRenamePatchPreservesExactPathBodyAndOriginalBearer() {
+        String bearer = "Bearer " + token(ISSUER, AUDIENCE, SIGNING_KEY, Instant.now().plusSeconds(300));
+        String body = "{\"identifier\":\"A-101\"}";
+        int communityBefore = communityCalls.get();
+        int identityBefore = identityCalls.get();
+        webTestClient.patch().uri(UNIT_RENAME_PATH).header("Authorization", bearer)
+                .header("Content-Type", "application/json")
+                .bodyValue(body).exchange().expectStatus().isNoContent();
+        assertThat(communityCalls.get()).isEqualTo(communityBefore + 1);
+        assertThat(identityCalls.get()).isEqualTo(identityBefore);
+        assertThat(lastCommunityForwarded.get()).isEqualTo(new ForwardedRequest("PATCH", UNIT_RENAME_PATH, bearer));
+        assertThat(lastCommunityBody.get()).isEqualTo(body);
     }
 
     @Test
@@ -1068,6 +1084,22 @@ class ApiGatewayApplicationTests {
                 .exchange().expectStatus().isOk()
                 .expectHeader().valueEquals("Access-Control-Allow-Origin", "http://localhost:3000");
         webTestClient.get().uri(VISITOR_INVITATIONS_PATH).exchange().expectStatus().isUnauthorized();
+    }
+
+    @Test
+    void configuredCorsOriginCanPreflightUnitRenamePatchWithoutBearer() {
+        assertThat(gatewayCors.getCorsConfigurations().get("/**").getAllowedMethods()).contains("PATCH");
+        WebTestClient.bindToServer().baseUrl("http://127.0.0.1:" + port).build()
+                .options().uri(UNIT_RENAME_PATH)
+                .header("Origin", "http://localhost:3000")
+                .header("Access-Control-Request-Method", "PATCH")
+                .header("Access-Control-Request-Headers", "authorization,content-type")
+                .exchange().expectStatus().isOk()
+                .expectHeader().valueEquals("Access-Control-Allow-Origin", "http://localhost:3000");
+        webTestClient.patch().uri(UNIT_RENAME_PATH)
+                .header("Content-Type", "application/json")
+                .bodyValue("{\"identifier\":\"A-101\"}")
+                .exchange().expectStatus().isUnauthorized();
     }
 
     @Test

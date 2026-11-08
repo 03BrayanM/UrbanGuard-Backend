@@ -8,6 +8,7 @@ import java.util.UUID;
 import java.util.Optional;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -15,6 +16,15 @@ public interface MembershipRepository extends JpaRepository<Membership, UUID> {
     Optional<Membership> findByUserIdAndComplex_Id(UUID userId, UUID complexId);
     boolean existsByUserIdAndComplex_IdAndRole(UUID userId, UUID complexId, MembershipRole role);
     boolean existsByUserIdAndRole(UUID userId, MembershipRole role);
+
+    @Modifying
+    @Query("""
+            update Membership m
+            set m.unit = :identifier
+            where m.unitReference.id = :unitId
+            """)
+    int updateUnitTextByUnitReferenceId(
+            @Param("unitId") UUID unitId, @Param("identifier") String identifier);
 
     @Query("""
             select m
