@@ -283,7 +283,7 @@ class VisitorInvitationPostgresTests {
                 java.sql.Timestamp.from(NOW), null)).isInstanceOf(DataIntegrityViolationException.class);
 
         assertThat(jdbc.queryForObject("SELECT count(*) FROM flyway_schema_history WHERE success = true",
-                Integer.class)).isEqualTo(16);
+                Integer.class)).isEqualTo(17);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM pg_indexes WHERE tablename='visitor_invitations' "
                 + "AND indexname='ix_visitor_invitations_complex_creator_created'", Integer.class)).isEqualTo(1);
         String historyIndex = jdbc.queryForObject("SELECT indexdef FROM pg_indexes "
