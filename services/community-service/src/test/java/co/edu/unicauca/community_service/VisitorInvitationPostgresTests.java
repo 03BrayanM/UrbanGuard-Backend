@@ -38,6 +38,8 @@ import co.edu.unicauca.community_service.service.VisitorInvitationTokenHasher;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -904,6 +906,28 @@ class VisitorInvitationPostgresTests {
         mvc.perform(get(path, complex.getId()).header("Authorization", "Bearer admin-token")
                         .param("size", "100")).andExpect(status().isOk())
                 .andExpect(jsonPath("$.size").value(100));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"ADMIN, false", "RESIDENT, true", "GUARD, true"})
+    void adminJwtCannotReadHistoryWithoutActiveAdminMembership(MembershipRole role, boolean active)
+            throws Exception {
+        ResidentialComplex complex = complexes.save(new ResidentialComplex(
+                "Conjunto " + UUID.randomUUID(), "Calle 1", "Popayán", 10));
+        Membership membership = new Membership(USER, complex, role, role == MembershipRole.RESIDENT ? "1" : null);
+        membership.setActive(active);
+        memberships.save(membership);
+        insertInvitation(complex.getId(), USER, UUID.randomUUID(), "Ingreso registrado", TODAY, NOW,
+                "USED", NOW, 42);
+        when(jwtDecoder.decode(TOKEN)).thenReturn(Jwt.withTokenValue(TOKEN)
+                .header("alg", "RS256").subject("auth0|admin")
+                .claim("https://urbanguard.com/rol", "ADMIN")
+                .issuedAt(NOW.minusSeconds(60)).expiresAt(NOW.plusSeconds(600)).build());
+
+        mvc.perform(get("/api/complexes/{complexId}/visitor-invitations/history", complex.getId())
+                        .header("Authorization", "Bearer " + TOKEN))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.content").doesNotHaveJsonPath());
     }
 
     private org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder validationRequest(

@@ -56,7 +56,8 @@ public class VisitorHistoryService {
             throw new ApiException(HttpStatus.NOT_FOUND, "Conjunto no encontrado");
         }
         if (!"ADMIN".equals(actorRole)
-                || !memberships.existsByUserIdAndComplex_IdAndRole(actorId, complexId, MembershipRole.ADMIN)) {
+                || !memberships.existsByUserIdAndComplex_IdAndRoleAndActiveTrue(
+                        actorId, complexId, MembershipRole.ADMIN)) {
             throw new ApiException(HttpStatus.FORBIDDEN, "Acceso denegado");
         }
         Instant fromStart = startOfDay(from);

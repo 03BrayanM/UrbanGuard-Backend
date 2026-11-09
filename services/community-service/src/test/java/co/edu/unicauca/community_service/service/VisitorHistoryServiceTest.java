@@ -48,7 +48,7 @@ class VisitorHistoryServiceTest {
     void authorize() {
         when(identity.currentUserId("jwt")).thenReturn(ACTOR);
         when(complexes.existsById(COMPLEX)).thenReturn(true);
-        when(memberships.existsByUserIdAndComplex_IdAndRole(ACTOR, COMPLEX, MembershipRole.ADMIN))
+        when(memberships.existsByUserIdAndComplex_IdAndRoleAndActiveTrue(ACTOR, COMPLEX, MembershipRole.ADMIN))
                 .thenReturn(true);
     }
 
@@ -114,7 +114,7 @@ class VisitorHistoryServiceTest {
         assertStatus(403, () -> service.list(COMPLEX, "jwt", "SUPERADMIN", null, null, 0, 20));
         assertStatus(403, () -> service.list(COMPLEX, "jwt", "RESIDENT", null, null, 0, 20));
         assertStatus(403, () -> service.list(COMPLEX, "jwt", "GUARD", null, null, 0, 20));
-        when(memberships.existsByUserIdAndComplex_IdAndRole(ACTOR, COMPLEX, MembershipRole.ADMIN))
+        when(memberships.existsByUserIdAndComplex_IdAndRoleAndActiveTrue(ACTOR, COMPLEX, MembershipRole.ADMIN))
                 .thenReturn(false);
         assertStatus(403, () -> service.list(COMPLEX, "jwt", "ADMIN", null, null, 0, 20));
         when(complexes.existsById(COMPLEX)).thenReturn(false);
