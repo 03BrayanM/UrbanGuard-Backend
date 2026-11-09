@@ -261,6 +261,33 @@ class Auth0ClientTest {
     }
 
     @Test
+    void eliminaMiembroDeOrganizacionConBodyYRespuesta204() {
+        expectToken();
+        server.expect(requestTo(BASE_URL + "/api/v2/organizations/org_1/members"))
+                .andExpect(method(HttpMethod.DELETE))
+                .andExpect(content().contentTypeCompatibleWith(JSON))
+                .andExpect(content().json("{\"members\":[\"auth0|1\"]}"))
+                .andRespond(withStatus(HttpStatus.NO_CONTENT));
+
+        client.removeOrganizationMember("org_1", "auth0|1");
+    }
+
+    @Test
+    void mapeaErroresAlEliminarMiembroDeOrganizacion() {
+        expectToken();
+        expectError(HttpMethod.DELETE, "/api/v2/organizations/org_1/members",
+                HttpStatus.FORBIDDEN, "{\"message\":\"Insufficient scope\"}");
+
+        assertThatThrownBy(() -> client.removeOrganizationMember("org_1", "auth0|1"))
+                .isInstanceOf(Auth0Exception.class)
+                .satisfies(error -> {
+                    Auth0Exception exception = (Auth0Exception) error;
+                    assertThat(exception.getStatus()).isEqualTo(HttpStatus.BAD_GATEWAY);
+                    assertThat(exception.getMessage()).isEqualTo("Insufficient scope");
+                });
+    }
+
+    @Test
     void cacheaElTokenYUsaExpiracionPorDefectoParaTextoNoNumerico() {
         expectToken("{\"access_token\":\"cached\",\"expires_in\":\"no-number\"}");
         expectPath(HttpMethod.GET, "/users-by-email", "[]");
