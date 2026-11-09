@@ -271,6 +271,18 @@ class IdentityClientTests {
     // ---- getUser ----
 
     @Test
+    void findUserDistinguishesMissingIdentityFromTechnicalFailure() {
+        reply(404, "{}");
+        assertThat(client(Duration.ofSeconds(3), "secret").findUser(UUID.randomUUID())).isEmpty();
+        assertThat(INTERNAL_KEY.get()).isEqualTo("secret");
+
+        reply(503, "{}");
+        assertThatThrownBy(() -> client(Duration.ofSeconds(3), "secret").findUser(UUID.randomUUID()))
+                .isInstanceOfSatisfying(ApiException.class,
+                        error -> assertThat(error.getStatus().value()).isEqualTo(502));
+    }
+
+    @Test
     void getUserShouldParseUserDetailsAndSendInternalKey() {
         reply(200, "{\"userId\":\"auth0|g1\",\"email\":\"g@example.com\",\"nombres\":\"Carlos\","
                 + "\"apellidos\":\"Pérez\",\"telefono\":\"300\",\"activo\":true}");

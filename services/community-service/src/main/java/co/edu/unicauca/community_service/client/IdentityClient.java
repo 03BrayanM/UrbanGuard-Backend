@@ -4,6 +4,7 @@ import java.net.ConnectException;
 import java.net.SocketTimeoutException;
 import java.net.http.HttpTimeoutException;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 import co.edu.unicauca.community_service.exception.ApiException;
@@ -161,6 +162,11 @@ public class IdentityClient {
     }
 
     public UserDetails getUser(UUID publicId) {
+        return findUser(publicId).orElseThrow(() ->
+                new ApiException(HttpStatus.BAD_GATEWAY, "Servicio de identidad no respondió correctamente"));
+    }
+
+    public Optional<UserDetails> findUser(UUID publicId) {
         try {
             UserDetails response = client.get()
                     .uri("/api/users/internal/{publicId}", publicId)
@@ -170,8 +176,11 @@ public class IdentityClient {
             if (response == null) {
                 throw new ApiException(HttpStatus.BAD_GATEWAY, "Respuesta inválida del servicio de identidad");
             }
-            return response;
+            return Optional.of(response);
         } catch (RestClientResponseException ex) {
+            if (ex.getStatusCode().value() == 404) {
+                return Optional.empty();
+            }
             throw mapStatus(ex, "usuario");
         } catch (ResourceAccessException ex) {
             throw mapAccess(ex, "Identidad");

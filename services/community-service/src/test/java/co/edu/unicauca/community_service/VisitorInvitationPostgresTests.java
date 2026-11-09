@@ -283,9 +283,13 @@ class VisitorInvitationPostgresTests {
                 java.sql.Timestamp.from(NOW), null)).isInstanceOf(DataIntegrityViolationException.class);
 
         assertThat(jdbc.queryForObject("SELECT count(*) FROM flyway_schema_history WHERE success = true",
-                Integer.class)).isEqualTo(15);
+                Integer.class)).isEqualTo(16);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM pg_indexes WHERE tablename='visitor_invitations' "
                 + "AND indexname='ix_visitor_invitations_complex_creator_created'", Integer.class)).isEqualTo(1);
+        String historyIndex = jdbc.queryForObject("SELECT indexdef FROM pg_indexes "
+                + "WHERE tablename='visitor_invitations' "
+                + "AND indexname='ix_visitor_invitations_complex_used_at_id'", String.class);
+        assertThat(historyIndex).contains("complex_id", "used_at DESC", "id DESC", "WHERE", "USED");
     }
 
     @Test
@@ -807,6 +811,99 @@ class VisitorInvitationPostgresTests {
                 invitationId)).isEqualTo("USED");
         assertThat(jdbc.queryForObject("SELECT used_at FROM visitor_invitations WHERE id=?",
                 java.sql.Timestamp.class, invitationId)).isNotNull();
+    }
+
+    @Test
+    void adminHistoryUsesActualConsumptionTimeAndNeverListsUnusedOrOtherComplex() throws Exception {
+        ResidentialComplex complex = complexWithRole(MembershipRole.ADMIN);
+        ResidentialComplex other = complexes.save(new ResidentialComplex(
+                "Otro " + UUID.randomUUID(), "Calle 2", "Popayán", 10));
+        when(jwtDecoder.decode("admin-token")).thenReturn(Jwt.withTokenValue("admin-token")
+                .header("alg", "RS256").subject("auth0|admin")
+                .claim("https://urbanguard.com/rol", "ADMIN")
+                .issuedAt(NOW.minusSeconds(60)).expiresAt(NOW.plusSeconds(600)).build());
+        when(identity.currentUserId("admin-token")).thenReturn(USER);
+        when(identity.findUser(USER)).thenReturn(java.util.Optional.of(new IdentityClient.UserDetails(
+                "auth0|admin", null, " Ana ", " Pérez ", null, true, null, null)));
+        UUID first = UUID.fromString("00000000-0000-0000-0000-000000000011");
+        UUID second = UUID.fromString("00000000-0000-0000-0000-000000000012");
+        Instant entry = Instant.parse("2026-10-01T10:00:00Z");
+        insertInvitation(complex.getId(), USER, first, "Usado 1", TODAY.plusDays(2), NOW.minusSeconds(60),
+                "USED", entry, 31);
+        insertInvitation(complex.getId(), USER, second, "Usado 2", TODAY, NOW.minusSeconds(60),
+                "USED", entry, 32);
+        insertInvitation(complex.getId(), USER, UUID.randomUUID(), "Futuro", TODAY.plusDays(2),
+                NOW.minusSeconds(60), "ACTIVE", null, 33);
+        insertInvitation(complex.getId(), USER, UUID.randomUUID(), "Pasado", TODAY.minusDays(2),
+                NOW.minusSeconds(60), "ACTIVE", null, 34);
+        insertInvitation(other.getId(), USER, UUID.randomUUID(), "Ajeno", TODAY,
+                NOW.minusSeconds(60), "USED", entry, 35);
+
+        String path = "/api/complexes/{complexId}/visitor-invitations/history";
+        String json = mvc.perform(get(path, complex.getId()).header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(2))
+                .andExpect(jsonPath("$.content[0].invitationId").value(second.toString()))
+                .andExpect(jsonPath("$.content[1].invitationId").value(first.toString()))
+                .andExpect(jsonPath("$.content[0].creatorName").value("Ana Pérez"))
+                .andExpect(jsonPath("$.content[0].actualEntryAt").value(entry.toString()))
+                .andExpect(result -> assertThat(result.getResponse().getHeader("Cache-Control")).contains("no-store"))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(json).doesNotContain("visitDate", "unitId", "tokenHash", "creatorUserId", "Ajeno", "Futuro", "Pasado");
+        org.mockito.Mockito.verify(identity, org.mockito.Mockito.times(1)).findUser(USER);
+
+        mvc.perform(get(path, other.getId()).header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isForbidden());
+        mvc.perform(get(path, complex.getId()).header("Authorization", "Bearer " + TOKEN))
+                .andExpect(status().isForbidden());
+        mvc.perform(get(path, complex.getId())).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void adminHistoryFiltersByBogotaDayAndValidatesPagination() throws Exception {
+        ResidentialComplex complex = complexWithRole(MembershipRole.ADMIN);
+        when(jwtDecoder.decode("admin-token")).thenReturn(Jwt.withTokenValue("admin-token")
+                .header("alg", "RS256").subject("auth0|admin")
+                .claim("https://urbanguard.com/rol", "ADMIN")
+                .issuedAt(NOW.minusSeconds(60)).expiresAt(NOW.plusSeconds(600)).build());
+        when(identity.currentUserId("admin-token")).thenReturn(USER);
+        when(identity.findUser(USER)).thenReturn(java.util.Optional.empty());
+        Instant start = Instant.parse("2026-10-01T05:00:00Z");
+        Instant end = Instant.parse("2026-10-02T04:59:59.999999Z");
+        insertInvitation(complex.getId(), USER, UUID.randomUUID(), "Inicio", TODAY, NOW.minusSeconds(60),
+                "USED", start, 41);
+        insertInvitation(complex.getId(), USER, UUID.randomUUID(), "Fin", TODAY, NOW.minusSeconds(60),
+                "USED", end, 42);
+        insertInvitation(complex.getId(), USER, UUID.randomUUID(), "Siguiente", TODAY, NOW.minusSeconds(60),
+                "USED", end.plusNanos(1000), 43);
+        String path = "/api/complexes/{complexId}/visitor-invitations/history";
+        mvc.perform(get(path, complex.getId()).header("Authorization", "Bearer admin-token")
+                        .param("from", TODAY.toString()).param("to", TODAY.toString()).param("size", "1"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(2))
+                .andExpect(jsonPath("$.content[0].creatorName").value("Usuario"))
+                .andExpect(jsonPath("$.content.length()").value(1));
+        mvc.perform(get(path, complex.getId()).header("Authorization", "Bearer admin-token")
+                        .param("to", TODAY.toString()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(2));
+        mvc.perform(get(path, complex.getId()).header("Authorization", "Bearer admin-token")
+                        .param("from", TODAY.plusDays(1).toString()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(1));
+        for (String size : List.of("0", "101")) {
+            mvc.perform(get(path, complex.getId()).header("Authorization", "Bearer admin-token")
+                            .param("size", size)).andExpect(status().isBadRequest());
+        }
+        mvc.perform(get(path, complex.getId()).header("Authorization", "Bearer admin-token")
+                        .param("page", "-1")).andExpect(status().isBadRequest());
+        mvc.perform(get(path, complex.getId()).header("Authorization", "Bearer admin-token")
+                        .param("from", TODAY.plusDays(1).toString()).param("to", TODAY.toString()))
+                .andExpect(status().isBadRequest());
+        mvc.perform(get(path, complex.getId()).header("Authorization", "Bearer admin-token")
+                        .param("from", "not-a-date"))
+                .andExpect(status().isBadRequest())
+                .andExpect(result -> assertThat(result.getResponse().getHeader("Cache-Control")).contains("no-store"));
+        mvc.perform(get(path, complex.getId()).header("Authorization", "Bearer admin-token")
+                        .param("size", "100")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.size").value(100));
     }
 
     private org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder validationRequest(

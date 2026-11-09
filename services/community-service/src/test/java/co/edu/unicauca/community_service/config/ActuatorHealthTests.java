@@ -30,6 +30,7 @@ import co.edu.unicauca.community_service.service.VisitorInvitationService;
 import co.edu.unicauca.community_service.service.VisitorInvitationTransaction;
 import co.edu.unicauca.community_service.service.VisitorInvitationValidationService;
 import co.edu.unicauca.community_service.service.VisitorInvitationValidationTransaction;
+import co.edu.unicauca.community_service.service.VisitorHistoryService;
 import co.edu.unicauca.community_service.service.PqrsService;
 import co.edu.unicauca.community_service.service.PqrsTransaction;
 import co.edu.unicauca.community_service.service.PqrsQueryService;
@@ -50,6 +51,9 @@ import co.edu.unicauca.community_service.service.PqrsStatusUpdateTransaction;
 })
 @AutoConfigureMockMvc
 class ActuatorHealthTests {
+
+	@MockitoBean
+	private VisitorHistoryService visitorHistoryService;
 
 	@Autowired
 	private MockMvc mockMvc;
