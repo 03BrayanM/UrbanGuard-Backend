@@ -33,7 +33,7 @@ public class JoinCodeRotationTransaction {
     public Instant rotate(UUID userId, UUID complexId, String codeHash) {
         ResidentialComplex complex = complexes.findByIdForUpdate(complexId)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Conjunto no encontrado"));
-        boolean admin = memberships.findByUserIdAndComplex_Id(userId, complexId)
+        boolean admin = memberships.findByUserIdAndComplex_IdAndActiveTrue(userId, complexId)
                 .map(membership -> membership.getRole() == MembershipRole.ADMIN)
                 .orElse(false);
         if (!admin) {

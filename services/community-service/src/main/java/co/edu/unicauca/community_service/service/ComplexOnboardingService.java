@@ -64,7 +64,7 @@ public class ComplexOnboardingService {
      * organización; si pertenece a otro usuario, 409.
      */
     private CreateComplexResponse idempotentResponse(UUID userId, ResidentialComplex complex) {
-        Optional<Membership> membership = memberships.findByUserIdAndComplex_Id(userId, complex.getId());
+        Optional<Membership> membership = memberships.findByUserIdAndComplex_IdAndActiveTrue(userId, complex.getId());
         if (membership.isPresent()) {
             return new CreateComplexResponse(complex.getId(), membership.get().getId(), membership.get().getRole());
         }

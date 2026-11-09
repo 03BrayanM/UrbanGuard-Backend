@@ -267,18 +267,28 @@ public class Auth0Client {
      * página: suficiente para conjuntos reales del MVP (1-2 administradores).
      */
     public boolean isOrganizationMember(String organizationId, String userId) {
-        List<Map<String, Object>> members = execute(() -> managementClient.get()
-                .uri(builder -> builder.scheme("https").host(props.domain())
-                        .path("/api/v2/organizations/{organizationId}/members")
-                        .queryParam("per_page", "100")
-                        .build(organizationId))
-                .header(HttpHeaders.AUTHORIZATION, bearer())
-                .exchange((req, res) -> parse(res, LIST)));
-        return members.stream()
-                .filter(Map.class::isInstance)
-                .map(Map.class::cast)
-                .map(member -> member.get("user_id"))
-                .anyMatch(userId::equals);
+        for (int page = 0; ; page++) {
+            int pageNumber = page;
+            List<Map<String, Object>> members = execute(() -> managementClient.get()
+                    .uri(builder -> builder.scheme("https").host(props.domain())
+                            .path("/api/v2/organizations/{organizationId}/members")
+                            .queryParam("per_page", "100")
+                            .queryParam("page", pageNumber)
+                            .build(organizationId))
+                    .header(HttpHeaders.AUTHORIZATION, bearer())
+                    .exchange((req, res) -> parse(res, LIST)));
+            boolean found = members.stream()
+                    .filter(Map.class::isInstance)
+                    .map(Map.class::cast)
+                    .map(member -> member.get("user_id"))
+                    .anyMatch(userId::equals);
+            if (found) {
+                return true;
+            }
+            if (members.size() < 100) {
+                return false;
+            }
+        }
     }
 
     /** Agrega un usuario como miembro de la organización. */
@@ -288,6 +298,17 @@ public class Auth0Client {
                 .header(HttpHeaders.AUTHORIZATION, bearer())
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(Map.of("members", List.of(userId)))
+                .exchange((req, res) -> parse(res, OBJECT)));
+    }
+
+    /** Quita un usuario de una Organization sin modificar la cuenta Auth0 global. */
+    public void removeOrganizationMember(String organizationId, String userId) {
+        execute(() -> managementClient.delete()
+                .uri(builder -> builder.scheme("https").host(props.domain())
+                        .path("/api/v2/organizations/{organizationId}/members")
+                        .queryParam("members", userId)
+                        .build(organizationId))
+                .header(HttpHeaders.AUTHORIZATION, bearer())
                 .exchange((req, res) -> parse(res, OBJECT)));
     }
 

@@ -67,7 +67,7 @@ class GuardOnboardingServiceTest {
         Membership membership = new Membership(GUARD_PUBLIC_ID, complex, MembershipRole.GUARD, null);
         when(identityClient.currentUserId(JWT)).thenReturn(ADMIN_ID);
         when(complexes.findById(COMPLEX_ID)).thenReturn(Optional.of(complex));
-        when(memberships.existsByUserIdAndComplex_IdAndRole(ADMIN_ID, COMPLEX_ID, MembershipRole.ADMIN))
+        when(memberships.existsByUserIdAndComplex_IdAndRoleAndActiveTrue(ADMIN_ID, COMPLEX_ID, MembershipRole.ADMIN))
                 .thenReturn(true);
         when(identityClient.createStaffUser(REQUEST.email(), REQUEST.nombres(), REQUEST.apellidos(),
                 REQUEST.telefono())).thenReturn(staff(true));
@@ -89,7 +89,7 @@ class GuardOnboardingServiceTest {
     void adminAjenoRecibe403() {
         when(identityClient.currentUserId(JWT)).thenReturn(ADMIN_ID);
         when(complexes.findById(COMPLEX_ID)).thenReturn(Optional.of(complexWithOrg()));
-        when(memberships.existsByUserIdAndComplex_IdAndRole(ADMIN_ID, COMPLEX_ID, MembershipRole.ADMIN))
+        when(memberships.existsByUserIdAndComplex_IdAndRoleAndActiveTrue(ADMIN_ID, COMPLEX_ID, MembershipRole.ADMIN))
                 .thenReturn(false);
 
         assertThatThrownBy(() -> service().create(COMPLEX_ID, REQUEST, JWT))
@@ -112,7 +112,7 @@ class GuardOnboardingServiceTest {
     void falloDeIdentitySePropagaComo502() {
         when(identityClient.currentUserId(JWT)).thenReturn(ADMIN_ID);
         when(complexes.findById(COMPLEX_ID)).thenReturn(Optional.of(complexWithOrg()));
-        when(memberships.existsByUserIdAndComplex_IdAndRole(ADMIN_ID, COMPLEX_ID, MembershipRole.ADMIN))
+        when(memberships.existsByUserIdAndComplex_IdAndRoleAndActiveTrue(ADMIN_ID, COMPLEX_ID, MembershipRole.ADMIN))
                 .thenReturn(true);
         when(identityClient.createStaffUser(any(), any(), any(), any()))
                 .thenThrow(new ApiException(HttpStatus.BAD_GATEWAY, "Servicio de identidad no respondió correctamente"));
@@ -127,7 +127,7 @@ class GuardOnboardingServiceTest {
     void siFallaMembresiaYUsuarioEsNuevoCompensaDesactivando() {
         when(identityClient.currentUserId(JWT)).thenReturn(ADMIN_ID);
         when(complexes.findById(COMPLEX_ID)).thenReturn(Optional.of(complexWithOrg()));
-        when(memberships.existsByUserIdAndComplex_IdAndRole(ADMIN_ID, COMPLEX_ID, MembershipRole.ADMIN))
+        when(memberships.existsByUserIdAndComplex_IdAndRoleAndActiveTrue(ADMIN_ID, COMPLEX_ID, MembershipRole.ADMIN))
                 .thenReturn(true);
         when(identityClient.createStaffUser(any(), any(), any(), any())).thenReturn(staff(true));
         doThrow(new ApiException(HttpStatus.CONFLICT, "El vigilante ya es personal de este conjunto"))
@@ -142,7 +142,7 @@ class GuardOnboardingServiceTest {
     void siFallaMembresiaYUsuarioYaExistiaNoCompensa() {
         when(identityClient.currentUserId(JWT)).thenReturn(ADMIN_ID);
         when(complexes.findById(COMPLEX_ID)).thenReturn(Optional.of(complexWithOrg()));
-        when(memberships.existsByUserIdAndComplex_IdAndRole(ADMIN_ID, COMPLEX_ID, MembershipRole.ADMIN))
+        when(memberships.existsByUserIdAndComplex_IdAndRoleAndActiveTrue(ADMIN_ID, COMPLEX_ID, MembershipRole.ADMIN))
                 .thenReturn(true);
         when(identityClient.createStaffUser(any(), any(), any(), any())).thenReturn(staff(false));
         doThrow(new ApiException(HttpStatus.CONFLICT, "El vigilante ya es personal de este conjunto"))
@@ -158,7 +158,7 @@ class GuardOnboardingServiceTest {
         when(identityClient.currentUserId(JWT)).thenReturn(ADMIN_ID);
         when(complexes.findById(COMPLEX_ID)).thenReturn(Optional.of(
                 new ResidentialComplex(COMPLEX_ID, "Conjunto", "Calle 1", "Popayán", 10, "   ")));
-        when(memberships.existsByUserIdAndComplex_IdAndRole(ADMIN_ID, COMPLEX_ID, MembershipRole.ADMIN))
+        when(memberships.existsByUserIdAndComplex_IdAndRoleAndActiveTrue(ADMIN_ID, COMPLEX_ID, MembershipRole.ADMIN))
                 .thenReturn(true);
 
         assertThatThrownBy(() -> service().create(COMPLEX_ID, REQUEST, JWT))
@@ -172,7 +172,7 @@ class GuardOnboardingServiceTest {
         Membership membership = new Membership(GUARD_PUBLIC_ID, complexWithOrg(), MembershipRole.GUARD, null);
         when(identityClient.currentUserId(JWT)).thenReturn(ADMIN_ID);
         when(complexes.findById(COMPLEX_ID)).thenReturn(Optional.of(complexWithOrg()));
-        when(memberships.existsByUserIdAndComplex_IdAndRole(ADMIN_ID, COMPLEX_ID, MembershipRole.ADMIN))
+        when(memberships.existsByUserIdAndComplex_IdAndRoleAndActiveTrue(ADMIN_ID, COMPLEX_ID, MembershipRole.ADMIN))
                 .thenReturn(true);
         when(identityClient.createStaffUser(any(), any(), any(), any())).thenReturn(
                 new IdentityClient.StaffUser(GUARD_PUBLIC_ID, AUTH0_SUB, null, null,
@@ -189,7 +189,7 @@ class GuardOnboardingServiceTest {
     void laCompensacionIgnoraElFalloAlDesactivarLaCuenta() {
         when(identityClient.currentUserId(JWT)).thenReturn(ADMIN_ID);
         when(complexes.findById(COMPLEX_ID)).thenReturn(Optional.of(complexWithOrg()));
-        when(memberships.existsByUserIdAndComplex_IdAndRole(ADMIN_ID, COMPLEX_ID, MembershipRole.ADMIN))
+        when(memberships.existsByUserIdAndComplex_IdAndRoleAndActiveTrue(ADMIN_ID, COMPLEX_ID, MembershipRole.ADMIN))
                 .thenReturn(true);
         when(identityClient.createStaffUser(any(), any(), any(), any())).thenReturn(staff(true));
         doThrow(new ApiException(HttpStatus.CONFLICT, "El vigilante ya es personal de este conjunto"))

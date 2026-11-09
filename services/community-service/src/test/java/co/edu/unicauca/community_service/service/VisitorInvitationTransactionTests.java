@@ -38,7 +38,7 @@ class VisitorInvitationTransactionTests {
     void persistsForResidentAndAdminWithTheirAuthenticatedUserId() {
         when(complexes.findById(complexId)).thenReturn(Optional.of(complex));
         for (MembershipRole role : new MembershipRole[] {MembershipRole.RESIDENT, MembershipRole.ADMIN}) {
-            when(memberships.findByUserIdAndComplex_Id(userId, complexId))
+            when(memberships.findByUserIdAndComplex_IdAndActiveTrue(userId, complexId))
                     .thenReturn(Optional.of(new Membership(userId, complex, role,
                             role == MembershipRole.RESIDENT ? "1" : null)));
 
@@ -53,7 +53,7 @@ class VisitorInvitationTransactionTests {
     @Test
     void rejectsGuardAndMissingMembershipWithoutPersistence() {
         when(complexes.findById(complexId)).thenReturn(Optional.of(complex));
-        when(memberships.findByUserIdAndComplex_Id(userId, complexId))
+        when(memberships.findByUserIdAndComplex_IdAndActiveTrue(userId, complexId))
                 .thenReturn(Optional.of(new Membership(userId, complex, MembershipRole.GUARD, null)),
                         Optional.empty());
 

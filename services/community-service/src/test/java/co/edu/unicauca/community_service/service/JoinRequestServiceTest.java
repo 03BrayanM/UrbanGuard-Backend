@@ -91,7 +91,7 @@ class JoinRequestServiceTest {
 
         when(identity.currentUserId(JWT)).thenReturn(ADMIN_ID);
         when(requests.findById(REQUEST_ID)).thenReturn(Optional.of(pending));
-        when(memberships.existsByUserIdAndComplex_IdAndRole(ADMIN_ID, complex.getId(), MembershipRole.ADMIN))
+        when(memberships.existsByUserIdAndComplex_IdAndRoleAndActiveTrue(ADMIN_ID, complex.getId(), MembershipRole.ADMIN))
                 .thenReturn(true);
         when(transaction.approve(REQUEST_ID, ADMIN_ID)).thenReturn(approved);
         when(identity.getUser(APPLICANT_ID)).thenReturn(
@@ -117,7 +117,7 @@ class JoinRequestServiceTest {
 
         when(identity.currentUserId(JWT)).thenReturn(ADMIN_ID);
         when(requests.findById(REQUEST_ID)).thenReturn(Optional.of(pending));
-        when(memberships.existsByUserIdAndComplex_IdAndRole(ADMIN_ID, complex.getId(), MembershipRole.ADMIN))
+        when(memberships.existsByUserIdAndComplex_IdAndRoleAndActiveTrue(ADMIN_ID, complex.getId(), MembershipRole.ADMIN))
                 .thenReturn(true);
         when(transaction.approve(REQUEST_ID, ADMIN_ID)).thenReturn(approved);
         when(identity.getUser(APPLICANT_ID))
@@ -142,7 +142,7 @@ class JoinRequestServiceTest {
 
         when(identity.currentUserId(JWT)).thenReturn(ADMIN_ID);
         when(requests.findById(REQUEST_ID)).thenReturn(Optional.of(pending));
-        when(memberships.existsByUserIdAndComplex_IdAndRole(ADMIN_ID, complexWithoutOrg.getId(), MembershipRole.ADMIN))
+        when(memberships.existsByUserIdAndComplex_IdAndRoleAndActiveTrue(ADMIN_ID, complexWithoutOrg.getId(), MembershipRole.ADMIN))
                 .thenReturn(true);
         when(transaction.approve(REQUEST_ID, ADMIN_ID)).thenReturn(approved);
         when(requests.save(any(JoinRequest.class))).thenAnswer(i -> i.getArgument(0));
@@ -162,7 +162,7 @@ class JoinRequestServiceTest {
 
         when(identity.currentUserId(JWT)).thenReturn(ADMIN_ID);
         when(requests.findById(REQUEST_ID)).thenReturn(Optional.of(pending));
-        when(memberships.existsByUserIdAndComplex_IdAndRole(ADMIN_ID, complex.getId(), MembershipRole.ADMIN))
+        when(memberships.existsByUserIdAndComplex_IdAndRoleAndActiveTrue(ADMIN_ID, complex.getId(), MembershipRole.ADMIN))
                 .thenReturn(false);
 
         assertThatThrownBy(() -> service.approve(REQUEST_ID, JWT, "admin_sub"))
@@ -519,7 +519,7 @@ class JoinRequestServiceTest {
 
         when(identity.currentUserId(JWT)).thenReturn(ADMIN_ID);
         when(requests.findById(REQUEST_ID)).thenReturn(Optional.of(pending));
-        when(memberships.existsByUserIdAndComplex_IdAndRole(ADMIN_ID, complex.getId(), MembershipRole.ADMIN))
+        when(memberships.existsByUserIdAndComplex_IdAndRoleAndActiveTrue(ADMIN_ID, complex.getId(), MembershipRole.ADMIN))
                 .thenReturn(false);
 
         assertThatThrownBy(() -> service.reject(REQUEST_ID, JWT, "No soy admin"))
@@ -538,7 +538,7 @@ class JoinRequestServiceTest {
 
         when(identity.currentUserId(JWT)).thenReturn(ADMIN_ID);
         when(requests.findById(REQUEST_ID)).thenReturn(Optional.of(pending));
-        when(memberships.existsByUserIdAndComplex_IdAndRole(ADMIN_ID, complex.getId(), MembershipRole.ADMIN))
+        when(memberships.existsByUserIdAndComplex_IdAndRoleAndActiveTrue(ADMIN_ID, complex.getId(), MembershipRole.ADMIN))
                 .thenReturn(true);
         when(transaction.reject(REQUEST_ID, ADMIN_ID, "Documentación incompleta")).thenReturn(rejected);
 
@@ -557,7 +557,7 @@ class JoinRequestServiceTest {
 
         when(identity.currentUserId(JWT)).thenReturn(ADMIN_ID);
         when(requests.findById(REQUEST_ID)).thenReturn(Optional.of(pending));
-        when(memberships.existsByUserIdAndComplex_IdAndRole(ADMIN_ID, complex.getId(), MembershipRole.ADMIN))
+        when(memberships.existsByUserIdAndComplex_IdAndRoleAndActiveTrue(ADMIN_ID, complex.getId(), MembershipRole.ADMIN))
                 .thenReturn(true);
         when(transaction.reject(REQUEST_ID, ADMIN_ID, null)).thenReturn(rejected);
 
@@ -575,7 +575,7 @@ class JoinRequestServiceTest {
 
         when(identity.currentUserId(JWT)).thenReturn(ADMIN_ID);
         when(requests.findById(REQUEST_ID)).thenReturn(Optional.of(pending));
-        when(memberships.existsByUserIdAndComplex_IdAndRole(ADMIN_ID, complex.getId(), MembershipRole.ADMIN))
+        when(memberships.existsByUserIdAndComplex_IdAndRoleAndActiveTrue(ADMIN_ID, complex.getId(), MembershipRole.ADMIN))
                 .thenReturn(true);
         when(transaction.approve(REQUEST_ID, ADMIN_ID)).thenReturn(approved);
         when(identity.getUser(APPLICANT_ID)).thenReturn(userDetails());
@@ -596,7 +596,7 @@ class JoinRequestServiceTest {
 
         when(identity.currentUserId(JWT)).thenReturn(APPLICANT_ID);
         when(requests.findForUser(APPLICANT_ID)).thenReturn(List.of(request));
-        when(memberships.findAllWithComplexByUserId(APPLICANT_ID)).thenReturn(List.of());
+        when(memberships.findAllActiveWithComplexByUserId(APPLICANT_ID)).thenReturn(List.of());
         when(identity.getUser(APPLICANT_ID)).thenReturn(userDetails());
 
         CommunityMeResponse response = service.me(JWT, AUTH0_SUB);
@@ -621,7 +621,7 @@ class JoinRequestServiceTest {
 
         when(identity.currentUserId(JWT)).thenReturn(APPLICANT_ID);
         when(requests.findForUser(APPLICANT_ID)).thenReturn(List.of(request));
-        when(memberships.findAllWithComplexByUserId(APPLICANT_ID)).thenReturn(List.of());
+        when(memberships.findAllActiveWithComplexByUserId(APPLICANT_ID)).thenReturn(List.of());
 
         CommunityMeResponse response = service.me(JWT, AUTH0_SUB);
 
@@ -638,7 +638,7 @@ class JoinRequestServiceTest {
 
         when(identity.currentUserId(JWT)).thenReturn(APPLICANT_ID);
         when(requests.findForUser(APPLICANT_ID)).thenReturn(List.of(request));
-        when(memberships.findAllWithComplexByUserId(APPLICANT_ID)).thenReturn(List.of());
+        when(memberships.findAllActiveWithComplexByUserId(APPLICANT_ID)).thenReturn(List.of());
         when(identity.getUser(APPLICANT_ID)).thenReturn(userDetails());
 
         service.me(JWT, AUTH0_SUB);
@@ -657,7 +657,7 @@ class JoinRequestServiceTest {
 
         when(identity.currentUserId(JWT)).thenReturn(APPLICANT_ID);
         when(requests.findForUser(APPLICANT_ID)).thenReturn(List.of(request));
-        when(memberships.findAllWithComplexByUserId(APPLICANT_ID)).thenReturn(List.of());
+        when(memberships.findAllActiveWithComplexByUserId(APPLICANT_ID)).thenReturn(List.of());
         when(identity.getUser(APPLICANT_ID))
                 .thenThrow(new ApiException(HttpStatus.BAD_GATEWAY, "Identity caído"));
 
@@ -684,7 +684,7 @@ class JoinRequestServiceTest {
 
         when(identity.currentUserId(JWT)).thenReturn(APPLICANT_ID);
         when(requests.findForUser(APPLICANT_ID)).thenReturn(List.of(pending, approved));
-        when(memberships.findAllWithComplexByUserId(APPLICANT_ID))
+        when(memberships.findAllActiveWithComplexByUserId(APPLICANT_ID))
                 .thenReturn(List.of(withUnitReference, withoutUnitReference));
 
         CommunityMeResponse response = service.me(JWT, AUTH0_SUB);
@@ -702,7 +702,7 @@ class JoinRequestServiceTest {
     void meShouldReturnEmptyStateWhenUserHasNoMembershipsNorRequests() {
         when(identity.currentUserId(JWT)).thenReturn(APPLICANT_ID);
         when(requests.findForUser(APPLICANT_ID)).thenReturn(List.of());
-        when(memberships.findAllWithComplexByUserId(APPLICANT_ID)).thenReturn(List.of());
+        when(memberships.findAllActiveWithComplexByUserId(APPLICANT_ID)).thenReturn(List.of());
 
         CommunityMeResponse response = service.me(JWT, AUTH0_SUB);
 
@@ -767,7 +767,7 @@ class JoinRequestServiceTest {
 
         when(identity.currentUserId(JWT)).thenReturn(ADMIN_ID);
         when(requests.findById(REQUEST_ID)).thenReturn(Optional.of(pending));
-        when(memberships.existsByUserIdAndComplex_IdAndRole(ADMIN_ID, complex.getId(), MembershipRole.ADMIN))
+        when(memberships.existsByUserIdAndComplex_IdAndRoleAndActiveTrue(ADMIN_ID, complex.getId(), MembershipRole.ADMIN))
                 .thenReturn(true);
         when(transaction.approve(REQUEST_ID, ADMIN_ID)).thenReturn(approved);
         when(identity.getUser(APPLICANT_ID)).thenReturn(userDetails());
@@ -789,7 +789,7 @@ class JoinRequestServiceTest {
 
         when(identity.currentUserId(JWT)).thenReturn(ADMIN_ID);
         when(requests.findById(REQUEST_ID)).thenReturn(Optional.of(pending));
-        when(memberships.existsByUserIdAndComplex_IdAndRole(ADMIN_ID, complex.getId(), MembershipRole.ADMIN))
+        when(memberships.existsByUserIdAndComplex_IdAndRoleAndActiveTrue(ADMIN_ID, complex.getId(), MembershipRole.ADMIN))
                 .thenReturn(true);
         when(transaction.reject(REQUEST_ID, ADMIN_ID, "La unidad no coincide")).thenReturn(rejected);
 
@@ -809,7 +809,7 @@ class JoinRequestServiceTest {
 
         when(identity.currentUserId(JWT)).thenReturn(ADMIN_ID);
         when(requests.findById(REQUEST_ID)).thenReturn(Optional.of(pending));
-        when(memberships.existsByUserIdAndComplex_IdAndRole(ADMIN_ID, complex.getId(), MembershipRole.ADMIN))
+        when(memberships.existsByUserIdAndComplex_IdAndRoleAndActiveTrue(ADMIN_ID, complex.getId(), MembershipRole.ADMIN))
                 .thenReturn(true);
         when(transaction.approve(REQUEST_ID, ADMIN_ID)).thenReturn(approved);
         when(identity.getUser(APPLICANT_ID)).thenReturn(userDetails());

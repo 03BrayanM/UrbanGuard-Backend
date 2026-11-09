@@ -8,5 +8,6 @@ public record ApartmentCensusResidentResponse(
         UUID userId,
         UUID ownerTenantId,
         String fullName,
-        ResidentType type) {
+        ResidentType type,
+        boolean active) {
 }

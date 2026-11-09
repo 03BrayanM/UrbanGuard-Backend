@@ -6,6 +6,8 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -128,6 +130,42 @@ class GuardPostgresTests {
                 .get()
                 .extracting(Membership::getRole)
                 .isEqualTo(MembershipRole.GUARD);
+    }
+
+    @Test
+    void listaYcambiaEstadoDeMembershipSinBloquearLaCuentaGlobal() throws Exception {
+        ResidentialComplex complex = complexAsAdmin();
+        Membership guard = new Membership(GUARD_PUBLIC_ID, complex, MembershipRole.GUARD, null);
+        guard.deactivate();
+        memberships.save(guard);
+        when(identity.getUser(GUARD_PUBLIC_ID)).thenReturn(new IdentityClient.UserDetails(
+                AUTH0_SUB, "guard@example.com", "Carlos", "Pérez", "3001234567",
+                true, Instant.now(), Instant.now()));
+
+        mvc.perform(get("/api/complexes/{complexId}/guards", complex.getId())
+                        .param("estado", "inactivos")
+                        .header("Authorization", "Bearer " + TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].membershipId").value(guard.getId().toString()))
+                .andExpect(jsonPath("$[0].active").value(false))
+                .andExpect(jsonPath("$[0].nombres").value("Carlos"));
+
+        mvc.perform(delete("/api/complexes/{complexId}/guards/{membershipId}",
+                        complex.getId(), guard.getId())
+                        .header("Authorization", "Bearer " + TOKEN))
+                .andExpect(status().isNoContent());
+
+        assertThat(memberships.findById(guard.getId())).get().extracting(Membership::isActive).isEqualTo(false);
+        verify(identity).removeOrganizationMember(ORG_ID, AUTH0_SUB);
+        verify(identity, never()).deactivateUser(GUARD_PUBLIC_ID);
+
+        mvc.perform(post("/api/complexes/{complexId}/guards/{membershipId}/reactivate",
+                        complex.getId(), guard.getId())
+                        .header("Authorization", "Bearer " + TOKEN))
+                .andExpect(status().isNoContent());
+
+        assertThat(memberships.findById(guard.getId())).get().extracting(Membership::isActive).isEqualTo(true);
+        verify(identity).addOrganizationMember(ORG_ID, AUTH0_SUB, "GUARD", true);
     }
 
     @Test

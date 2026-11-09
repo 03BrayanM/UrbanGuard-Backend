@@ -23,7 +23,7 @@ public class ComplexListingService {
 
     public List<ComplexSummaryResponse> list(String originalJwt) {
         UUID userId = identityClient.currentUserId(originalJwt);
-        return memberships.findAllWithComplexByUserId(userId).stream()
+        return memberships.findAllActiveWithComplexByUserId(userId).stream()
                 .map(this::toResponse)
                 .toList();
     }

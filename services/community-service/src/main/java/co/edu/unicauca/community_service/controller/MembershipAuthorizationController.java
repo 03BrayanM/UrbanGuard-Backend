@@ -54,7 +54,7 @@ public class MembershipAuthorizationController {
             throw new ApiException(HttpStatus.BAD_REQUEST, "Rol requerido inválido");
         }
         UUID actorId = identity.currentUserId(jwt.getTokenValue());
-        boolean authorized = memberships.existsByUserIdAndComplex_IdAndRole(
+        boolean authorized = memberships.existsByUserIdAndComplex_IdAndRoleAndActiveTrue(
                 actorId, complexId, MembershipRole.valueOf(request.requiredRole()));
         return new MembershipAuthorizationResponse(actorId, authorized);
     }

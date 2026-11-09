@@ -83,17 +83,42 @@ public class IdentityClient {
     }
 
     public void addOrganizationMember(String organizationId, String auth0Subject, String rol) {
+        addOrganizationMember(organizationId, auth0Subject, rol, false);
+    }
+
+    public void addOrganizationMember(
+            String organizationId, String auth0Subject, String rol, boolean requireRole) {
         try {
-            java.util.Map<String, String> body = new java.util.LinkedHashMap<>();
+            java.util.Map<String, Object> body = new java.util.LinkedHashMap<>();
             body.put("userId", auth0Subject);
             if (rol != null && !rol.isBlank()) {
                 body.put("rol", rol);
+            }
+            if (requireRole) {
+                body.put("requireRole", true);
             }
             client.post()
                     .uri("/api/auth0/organizations/{organizationId}/members", organizationId)
                     .header(INTERNAL_KEY_HEADER, internalKey)
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(body)
+                    .retrieve()
+                    .toBodilessEntity();
+        } catch (RestClientResponseException ex) {
+            throw mapStatus(ex, "organización");
+        } catch (ResourceAccessException ex) {
+            throw mapAccess(ex, "organización");
+        } catch (RestClientException ex) {
+            throw new ApiException(HttpStatus.BAD_GATEWAY, "Respuesta inválida del servicio de identidad");
+        }
+    }
+
+    public void removeOrganizationMember(String organizationId, String auth0Subject) {
+        try {
+            client.delete()
+                    .uri("/api/auth0/organizations/{organizationId}/members/{userId}",
+                            organizationId, auth0Subject)
+                    .header(INTERNAL_KEY_HEADER, internalKey)
                     .retrieve()
                     .toBodilessEntity();
         } catch (RestClientResponseException ex) {

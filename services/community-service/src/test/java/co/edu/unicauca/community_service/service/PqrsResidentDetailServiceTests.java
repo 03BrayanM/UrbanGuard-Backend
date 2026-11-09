@@ -48,7 +48,7 @@ class PqrsResidentDetailServiceTests {
         service = new PqrsQueryService(identity, complexes, memberships, pqrs, history);
         when(identity.currentUserId(BEARER)).thenReturn(AUTHOR);
         when(complexes.existsById(COMPLEX)).thenReturn(true);
-        when(memberships.existsByUserIdAndComplex_IdAndRole(AUTHOR, COMPLEX, MembershipRole.RESIDENT))
+        when(memberships.existsByUserIdAndComplex_IdAndRoleAndActiveTrue(AUTHOR, COMPLEX, MembershipRole.RESIDENT))
                 .thenReturn(true);
     }
 
@@ -92,7 +92,7 @@ class PqrsResidentDetailServiceTests {
 
     @Test
     void missingResidentMembershipNeverReadsPqrsOrHistory() {
-        when(memberships.existsByUserIdAndComplex_IdAndRole(AUTHOR, COMPLEX, MembershipRole.RESIDENT))
+        when(memberships.existsByUserIdAndComplex_IdAndRoleAndActiveTrue(AUTHOR, COMPLEX, MembershipRole.RESIDENT))
                 .thenReturn(false);
 
         assertThatThrownBy(() -> service.detail(COMPLEX, PQRS_ID, BEARER))

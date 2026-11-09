@@ -33,6 +33,9 @@ public class Membership {
     @Enumerated(EnumType.STRING)
     private MembershipRole role;
 
+    @Column(name = "active", nullable = false)
+    private boolean active = true;
+
     @Column(name = "unit", columnDefinition = "TEXT")
     private String unit;
 
@@ -71,6 +74,22 @@ public class Membership {
 
     public MembershipRole getRole() {
         return role;
+    }
+
+    public boolean isActive() {
+        return active;
+    }
+
+    public void setActive(boolean active) {
+        this.active = active;
+    }
+
+    public void deactivate() {
+        active = false;
+    }
+
+    public void reactivate() {
+        active = true;
     }
 
     public String getUnit() {

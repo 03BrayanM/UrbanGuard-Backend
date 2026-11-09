@@ -15,10 +15,13 @@ import java.util.UUID;
 import co.edu.unicauca.community_service.client.IdentityClient;
 import co.edu.unicauca.community_service.entity.Membership;
 import co.edu.unicauca.community_service.entity.MembershipRole;
+import co.edu.unicauca.community_service.entity.OwnerTenant;
+import co.edu.unicauca.community_service.entity.ResidentType;
 import co.edu.unicauca.community_service.entity.ResidentialComplex;
 import co.edu.unicauca.community_service.entity.Unit;
 import co.edu.unicauca.community_service.repository.JoinRequestRepository;
 import co.edu.unicauca.community_service.repository.MembershipRepository;
+import co.edu.unicauca.community_service.repository.OwnerTenantRepository;
 import co.edu.unicauca.community_service.repository.ResidentialComplexRepository;
 import co.edu.unicauca.community_service.repository.UnitRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -69,6 +72,7 @@ class ApartmentCensusPostgresTests {
     @Autowired ResidentialComplexRepository complexes;
     @Autowired UnitRepository units;
     @Autowired MembershipRepository memberships;
+    @Autowired OwnerTenantRepository ownerTenants;
     @Autowired JoinRequestRepository joinRequests;
 
     @MockitoBean JwtDecoder jwtDecoder;
@@ -137,6 +141,43 @@ class ApartmentCensusPostgresTests {
 
         verify(identity, times(2)).currentUserId(TOKEN);
         verifyNoMoreInteractions(identity);
+    }
+
+    @Test
+    void filtersOwnerTenantRecordsByActiveStateWithoutDeletingHistory() throws Exception {
+        ResidentialComplex complex = complex("Lifecycle census");
+        Unit unit = units.save(new Unit(complex, "201"));
+        memberships.save(new Membership(ADMIN, complex, MembershipRole.ADMIN, null));
+        OwnerTenant activeResident = new OwnerTenant(
+                complex, unit, ResidentType.OWNER, "Ana", "Activa", "1001",
+                "ana@example.com", "3000000001");
+        OwnerTenant inactiveResident = new OwnerTenant(
+                complex, unit, ResidentType.TENANT, "Luis", "Inactivo", "1002",
+                "luis@example.com", "3000000002");
+        inactiveResident.deactivate();
+        ownerTenants.saveAll(List.of(activeResident, inactiveResident));
+
+        mvc.perform(get("/api/complexes/{complexId}/census", complex.getId())
+                        .queryParam("estado", "activos")
+                        .header("Authorization", "Bearer " + TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].residents.length()").value(1))
+                .andExpect(jsonPath("$[0].residents[0].fullName").value("Ana Activa"))
+                .andExpect(jsonPath("$[0].residents[0].active").value(true));
+
+        mvc.perform(get("/api/complexes/{complexId}/census", complex.getId())
+                        .queryParam("estado", "inactivos")
+                        .header("Authorization", "Bearer " + TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].residents.length()").value(1))
+                .andExpect(jsonPath("$[0].residents[0].fullName").value("Luis Inactivo"))
+                .andExpect(jsonPath("$[0].residents[0].active").value(false));
+
+        mvc.perform(get("/api/complexes/{complexId}/census", complex.getId())
+                        .queryParam("estado", "todos")
+                        .header("Authorization", "Bearer " + TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].residents.length()").value(2));
     }
 
     private ResidentialComplex complex(String name) {

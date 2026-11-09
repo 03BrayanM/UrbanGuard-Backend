@@ -123,6 +123,18 @@ public class OwnerTenant {
         return active;
     }
 
+    public void deactivate() {
+        active = false;
+    }
+
+    public void reactivate() {
+        active = true;
+    }
+
+    public void setActive(boolean active) {
+        this.active = active;
+    }
+
     public String getFullName() {
         return Stream.of(nombres, apellidos)
                 .filter(value -> value != null && !value.isBlank())

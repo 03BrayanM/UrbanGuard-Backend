@@ -14,8 +14,50 @@ import org.springframework.data.repository.query.Param;
 
 public interface MembershipRepository extends JpaRepository<Membership, UUID> {
     Optional<Membership> findByUserIdAndComplex_Id(UUID userId, UUID complexId);
+    Optional<Membership> findByUserIdAndComplex_IdAndActiveTrue(UUID userId, UUID complexId);
+    Optional<Membership> findByIdAndComplex_IdAndRole(UUID id, UUID complexId, MembershipRole role);
+    @Query("""
+            select m
+            from Membership m
+            join fetch m.complex c
+            where m.id = :id
+              and m.complex.id = :complexId
+              and m.role = :role
+            """)
+    Optional<Membership> findWithComplexByIdAndComplexIdAndRole(
+            @Param("id") UUID id,
+            @Param("complexId") UUID complexId,
+            @Param("role") MembershipRole role);
+    boolean existsByUserIdAndComplex_IdAndRoleAndActiveTrue(
+            UUID userId, UUID complexId, MembershipRole role);
     boolean existsByUserIdAndComplex_IdAndRole(UUID userId, UUID complexId, MembershipRole role);
     boolean existsByUserIdAndRole(UUID userId, MembershipRole role);
+
+    @Query("""
+            select m
+            from Membership m
+            join fetch m.complex c
+            where m.userId = :userId
+              and m.active = true
+            """)
+    List<Membership> findAllActiveWithComplexByUserId(@Param("userId") UUID userId);
+
+    @Query("""
+            select m
+            from Membership m
+            join fetch m.unitReference u
+            where m.complex.id = :complexId
+              and m.role = :role
+              and m.active = true
+              and m.unitReference is not null
+            """)
+    List<Membership> findAllActiveWithUnitByComplexIdAndRole(
+            @Param("complexId") UUID complexId, @Param("role") MembershipRole role);
+
+    List<Membership> findAllByComplex_IdAndRoleAndActiveOrderById(
+            UUID complexId, MembershipRole role, boolean active);
+
+    List<Membership> findAllByComplex_IdAndRoleOrderById(UUID complexId, MembershipRole role);
 
     @Modifying
     @Query("""
@@ -31,6 +73,7 @@ public interface MembershipRepository extends JpaRepository<Membership, UUID> {
             from Membership m
             join fetch m.complex c
             where m.userId = :userId
+              and m.active = true
             """)
     List<Membership> findAllWithComplexByUserId(@Param("userId") UUID userId);
 
@@ -40,6 +83,7 @@ public interface MembershipRepository extends JpaRepository<Membership, UUID> {
             join fetch m.unitReference u
             where m.complex.id = :complexId
               and m.role = :role
+              and m.active = true
               and m.unitReference is not null
             """)
     List<Membership> findAllWithUnitByComplexIdAndRole(
@@ -50,6 +94,7 @@ public interface MembershipRepository extends JpaRepository<Membership, UUID> {
             from Membership m
             where m.complex.id = :complexId
               and m.role = :role
+              and m.active = true
               and m.userId <> :excludeUserId
             """)
     List<UUID> findUserIdsByComplex_IdAndRoleAndUserIdNot(

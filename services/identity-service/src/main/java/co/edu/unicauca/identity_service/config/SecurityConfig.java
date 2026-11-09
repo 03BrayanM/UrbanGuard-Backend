@@ -55,7 +55,8 @@ public class SecurityConfig {
                                 "/actuator/info", "/actuator/metrics", "/actuator/metrics/**",
                                 "/actuator/prometheus", "/actuator/prometheus/**", "/error",
                                 "/api/users/*/rol", "/api/users/internal/**", "/api/users/staff",
-                                "/api/auth0/organizations/*/members")
+                                "/api/auth0/organizations/*/members",
+                                "/api/auth0/organizations/*/members/*")
                         .permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/auth/password-reset").permitAll()
                         .anyRequest().authenticated())

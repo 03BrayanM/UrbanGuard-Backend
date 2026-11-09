@@ -43,7 +43,8 @@ public class ApartmentCensusService {
     }
 
     @Transactional(readOnly = true)
-    public List<ApartmentCensusUnitResponse> list(UUID complexId) {
+    public List<ApartmentCensusUnitResponse> list(UUID complexId, String estado) {
+        Boolean active = parseActiveState(estado);
         List<Unit> complexUnits = units.findAllByComplex_IdOrderByIdentifier(complexId);
         Map<UUID, List<UUID>> residentIdsByUnit = new LinkedHashMap<>();
         Map<UUID, List<OwnerTenant>> censusResidentsByUnit = new LinkedHashMap<>();
@@ -52,16 +53,21 @@ public class ApartmentCensusService {
             censusResidentsByUnit.put(unit.getId(), new ArrayList<>());
         }
 
-        for (Membership membership : memberships.findAllWithUnitByComplexIdAndRole(
-                complexId, MembershipRole.RESIDENT)) {
-            UUID unitId = membership.getUnitReference().getId();
-            List<UUID> residentIds = residentIdsByUnit.get(unitId);
-            if (residentIds != null) {
-                residentIds.add(membership.getUserId());
+        if (!Boolean.FALSE.equals(active)) {
+            for (Membership membership : memberships.findAllActiveWithUnitByComplexIdAndRole(
+                    complexId, MembershipRole.RESIDENT)) {
+                UUID unitId = membership.getUnitReference().getId();
+                List<UUID> residentIds = residentIdsByUnit.get(unitId);
+                if (residentIds != null) {
+                    residentIds.add(membership.getUserId());
+                }
             }
         }
 
-        for (OwnerTenant resident : ownerTenants.findActiveByComplexId(complexId)) {
+        List<OwnerTenant> residents = active == null
+                ? ownerTenants.findAllByComplexId(complexId)
+                : ownerTenants.findByComplexIdAndActive(complexId, active);
+        for (OwnerTenant resident : residents) {
             List<OwnerTenant> unitResidents = censusResidentsByUnit.get(resident.getUnit().getId());
             if (unitResidents != null) {
                 unitResidents.add(resident);
@@ -96,7 +102,8 @@ public class ApartmentCensusService {
                         null,
                         resident.getId(),
                         resident.getFullName(),
-                        resident.getType()))
+                        resident.getType(),
+                        resident.isActive()))
                 .forEach(residents::add);
         return residents;
     }
@@ -110,6 +117,17 @@ public class ApartmentCensusService {
         if (fullName.isBlank()) {
             throw new ApiException(HttpStatus.BAD_GATEWAY, "Identidad no devolvió el nombre del residente");
         }
-        return new ApartmentCensusResidentResponse(userId, null, fullName, null);
+        return new ApartmentCensusResidentResponse(userId, null, fullName, null, true);
+    }
+
+    private Boolean parseActiveState(String estado) {
+        if (estado == null || estado.isBlank() || "activos".equalsIgnoreCase(estado)) {
+            return true;
+        }
+        return switch (estado.trim().toLowerCase(java.util.Locale.ROOT)) {
+            case "inactivos" -> false;
+            case "todos" -> null;
+            default -> throw new ApiException(HttpStatus.BAD_REQUEST, "Estado de censo inválido");
+        };
     }
 }
