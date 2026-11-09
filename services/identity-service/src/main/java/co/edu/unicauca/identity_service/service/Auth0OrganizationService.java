@@ -83,6 +83,10 @@ public class Auth0OrganizationService {
      * asigna el rol de Organization indicado ({@code RESIDENT}/{@code GUARD}/{@code ADMIN}).
      */
     public void addMember(String organizationId, String auth0Subject, String rol) {
+        addMember(organizationId, auth0Subject, rol, false);
+    }
+
+    public void addMember(String organizationId, String auth0Subject, String rol, boolean requireRole) {
         if (organizationId == null || organizationId.isBlank()
                 || auth0Subject == null || auth0Subject.isBlank()) {
             throw new IllegalArgumentException("La organización y el usuario son obligatorios");
@@ -90,6 +94,9 @@ public class Auth0OrganizationService {
         String effectiveRole = (rol == null || rol.isBlank()) ? "RESIDENT" : rol.trim().toUpperCase();
         // Valida el rol antes de mutar Auth0.
         String roleId = organizationRoleId(effectiveRole);
+        if (requireRole && (roleId == null || roleId.isBlank())) {
+            throw new IllegalStateException("El rol de organización no está configurado");
+        }
         log.info("[AUTH0-ORG] Intentando agregar miembro: auth0Subject={} a orgId={} con rol={}",
                 sanitizeForLog(auth0Subject), sanitizeForLog(organizationId), sanitizeForLog(effectiveRole));
         if (!auth0Client.isOrganizationMember(organizationId, auth0Subject)) {
@@ -119,8 +126,23 @@ public class Auth0OrganizationService {
             } catch (Exception e) {
                 log.warn("[AUTH0-ORG] No se pudo asignar rol de org {} a {} en org {}: {}",
                         sanitizeForLog(effectiveRole), sanitizeForLog(auth0Subject), sanitizeForLog(organizationId), sanitizeForLog(e.getMessage()));
+                if (requireRole) {
+                    throw e;
+                }
             }
         }
+    }
+
+    /** Elimina únicamente la membership del usuario en la Organization del conjunto. */
+    public void removeMember(String organizationId, String auth0Subject) {
+        if (organizationId == null || organizationId.isBlank()
+                || auth0Subject == null || auth0Subject.isBlank()) {
+            throw new IllegalArgumentException("La organización y el usuario son obligatorios");
+        }
+        if (!auth0Client.isOrganizationMember(organizationId, auth0Subject)) {
+            return;
+        }
+        auth0Client.removeOrganizationMember(organizationId, auth0Subject);
     }
 
     private String organizationRoleId(String rol) {

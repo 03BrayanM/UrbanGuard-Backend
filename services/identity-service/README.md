@@ -11,6 +11,16 @@
 Microservicio de identidad y usuarios de UrbanGuard. En el repo se llama
 `identity-service`; el API Gateway lo expone en `/api/users/**`.
 
+## Membresías Auth0 por conjunto
+
+Community Service administra el ciclo de vida de una membresía de vigilante
+mediante los endpoints internos de `/api/auth0/organizations`. Para desactivar
+un registro se elimina al usuario de la Organization Auth0 del conjunto; para
+reactivarlo se vuelve a agregar esa membresía y se exige el rol `GUARD`. Ninguna
+de estas operaciones bloquea la cuenta Auth0 global ni modifica la membresía
+del usuario en otras Organizations. Los endpoints internos requieren la clave
+S2S configurada y no deben invocarse desde Android o el navegador.
+
 > Pertenece al EPIC-001. Implementa **HU-006** (desactivación de usuarios) y el
 > lado receptor de **HU-039** (provisión de usuarios tras aprobar una solicitud de
 > vinculación).

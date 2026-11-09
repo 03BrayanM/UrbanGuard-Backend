@@ -52,7 +52,8 @@ public class VisitorInvitationValidationTransaction {
         if (!complexes.existsById(complexId)) {
             throw new ApiException(HttpStatus.NOT_FOUND, "Conjunto no encontrado");
         }
-        if (!memberships.existsByUserIdAndComplex_IdAndRole(guardUserId, complexId, MembershipRole.GUARD)) {
+        if (!memberships.existsByUserIdAndComplex_IdAndRoleAndActiveTrue(
+                guardUserId, complexId, MembershipRole.GUARD)) {
             throw new ApiException(HttpStatus.FORBIDDEN, "Acceso denegado");
         }
 

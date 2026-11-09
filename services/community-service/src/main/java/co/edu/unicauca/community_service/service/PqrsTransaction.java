@@ -62,7 +62,8 @@ public class PqrsTransaction {
     private ResidentialComplex authorizedComplex(UUID complexId, UUID authorId) {
         ResidentialComplex complex = complexes.findById(complexId)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Conjunto no encontrado"));
-        if (!memberships.existsByUserIdAndComplex_IdAndRole(authorId, complexId, MembershipRole.RESIDENT)) {
+        if (!memberships.existsByUserIdAndComplex_IdAndRoleAndActiveTrue(
+                authorId, complexId, MembershipRole.RESIDENT)) {
             throw new ApiException(HttpStatus.FORBIDDEN, "Acceso denegado");
         }
         return complex;

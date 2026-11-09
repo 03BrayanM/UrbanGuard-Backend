@@ -95,7 +95,7 @@ class ComplexOnboardingServiceTest {
         when(identityClient.currentUserId(JWT)).thenReturn(USER);
         when(complexes.findByNameAndAddressAndCity("Conjunto", "Calle 1", "Popayán"))
                 .thenReturn(Optional.of(complex));
-        when(memberships.findByUserIdAndComplex_Id(USER, complex.getId())).thenReturn(Optional.of(membership));
+        when(memberships.findByUserIdAndComplex_IdAndActiveTrue(USER, complex.getId())).thenReturn(Optional.of(membership));
 
         CreateComplexResponse response = service().create(REQUEST, JWT);
 
@@ -118,7 +118,7 @@ class ComplexOnboardingServiceTest {
         when(identityClient.currentUserId(JWT)).thenReturn(USER);
         when(complexes.findByNameAndAddressAndCity("Conjunto", "Calle 1", "Popayán"))
                 .thenReturn(Optional.of(complex));
-        when(memberships.findByUserIdAndComplex_Id(USER, complex.getId())).thenReturn(Optional.empty());
+        when(memberships.findByUserIdAndComplex_IdAndActiveTrue(USER, complex.getId())).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> service().create(REQUEST, JWT))
                 .isInstanceOf(ApiException.class)

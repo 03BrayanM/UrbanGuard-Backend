@@ -32,11 +32,11 @@ class MembershipAuthorizationControllerTest {
         when(parser.parse("{\"requiredRole\":\"ADMIN\"}", MembershipAuthorizationRequest.class))
                 .thenReturn(new MembershipAuthorizationRequest("ADMIN"));
         when(identity.currentUserId("original-jwt")).thenReturn(actor);
-        when(memberships.existsByUserIdAndComplex_IdAndRole(actor, complex, MembershipRole.ADMIN)).thenReturn(true);
+        when(memberships.existsByUserIdAndComplex_IdAndRoleAndActiveTrue(actor, complex, MembershipRole.ADMIN)).thenReturn(true);
         var response = controller.authorize(complex, "shared-test-key", "{\"requiredRole\":\"ADMIN\"}", jwt);
         assertThat(response.actorUserId()).isEqualTo(actor);
         assertThat(response.authorized()).isTrue();
-        verify(memberships).existsByUserIdAndComplex_IdAndRole(actor, complex, MembershipRole.ADMIN);
+        verify(memberships).existsByUserIdAndComplex_IdAndRoleAndActiveTrue(actor, complex, MembershipRole.ADMIN);
     }
 
     @Test
@@ -61,9 +61,9 @@ class MembershipAuthorizationControllerTest {
     void authorizesGuardFromLocalMembership() {
         when(parser.parse("{}", MembershipAuthorizationRequest.class)).thenReturn(new MembershipAuthorizationRequest("GUARD"));
         when(identity.currentUserId("original-jwt")).thenReturn(actor);
-        when(memberships.existsByUserIdAndComplex_IdAndRole(actor, complex, MembershipRole.GUARD)).thenReturn(true);
+        when(memberships.existsByUserIdAndComplex_IdAndRoleAndActiveTrue(actor, complex, MembershipRole.GUARD)).thenReturn(true);
         assertThat(controller.authorize(complex, "shared-test-key", "{}", jwt).authorized()).isTrue();
-        verify(memberships).existsByUserIdAndComplex_IdAndRole(actor, complex, MembershipRole.GUARD);
+        verify(memberships).existsByUserIdAndComplex_IdAndRoleAndActiveTrue(actor, complex, MembershipRole.GUARD);
     }
 
     @Test

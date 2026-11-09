@@ -91,7 +91,7 @@ class AnnouncementServiceTest {
         ResidentialComplex complex = new ResidentialComplex(complexId, "C", "D", "X", 10, "ORG-1");
         when(complexes.findById(complexId)).thenReturn(Optional.of(complex));
         when(identity.currentUserId("t")).thenReturn(authorId);
-        when(memberships.existsByUserIdAndComplex_IdAndRole(authorId, complexId, MembershipRole.ADMIN))
+        when(memberships.existsByUserIdAndComplex_IdAndRoleAndActiveTrue(authorId, complexId, MembershipRole.ADMIN))
                 .thenReturn(true);
         when(validator.validate(any())).thenReturn(new CreateAnnouncementMetadata("Aviso", "Cuerpo"));
         when(memberships.findUserIdsByComplex_IdAndRoleAndUserIdNot(complexId, MembershipRole.RESIDENT, authorId))
@@ -115,7 +115,7 @@ class AnnouncementServiceTest {
         ResidentialComplex complex = new ResidentialComplex(complexId, "C", "D", "X", 10, "ORG-1");
         when(complexes.findById(complexId)).thenReturn(Optional.of(complex));
         when(identity.currentUserId("t")).thenReturn(authorId);
-        when(memberships.existsByUserIdAndComplex_IdAndRole(authorId, complexId, MembershipRole.ADMIN))
+        when(memberships.existsByUserIdAndComplex_IdAndRoleAndActiveTrue(authorId, complexId, MembershipRole.ADMIN))
                 .thenReturn(false);
         assertThatThrownBy(() -> service.create(complexId, new CreateAnnouncementMetadata("Aviso", "Cuerpo"), null, "t"))
                 .isInstanceOf(ApiException.class)
@@ -129,7 +129,7 @@ class AnnouncementServiceTest {
         ResidentialComplex complex = new ResidentialComplex(complexId, "C", "D", "X", 10, "ORG-1");
         when(complexes.findById(complexId)).thenReturn(Optional.of(complex));
         when(identity.currentUserId("t")).thenReturn(authorId);
-        when(memberships.existsByUserIdAndComplex_IdAndRole(authorId, complexId, MembershipRole.ADMIN))
+        when(memberships.existsByUserIdAndComplex_IdAndRoleAndActiveTrue(authorId, complexId, MembershipRole.ADMIN))
                 .thenReturn(true);
         when(validator.validate(any())).thenReturn(new CreateAnnouncementMetadata("Aviso", "Cuerpo"));
         MockMultipartFile bad = new MockMultipartFile("attachment", "x.txt", "text/plain", "hello".getBytes());
@@ -143,7 +143,7 @@ class AnnouncementServiceTest {
         UUID complexId = UUID.randomUUID();
         UUID userId = UUID.randomUUID();
         when(identity.currentUserId("t")).thenReturn(userId);
-        when(memberships.findByUserIdAndComplex_Id(userId, complexId)).thenReturn(Optional.empty());
+        when(memberships.findByUserIdAndComplex_IdAndActiveTrue(userId, complexId)).thenReturn(Optional.empty());
         assertThatThrownBy(() -> service.list(complexId, "t"))
                 .isInstanceOf(ApiException.class)
                 .hasMessageContaining("pertenece");
@@ -155,7 +155,7 @@ class AnnouncementServiceTest {
         UUID announcementId = UUID.randomUUID();
         UUID userId = UUID.randomUUID();
         when(identity.currentUserId("t")).thenReturn(userId);
-        when(memberships.findByUserIdAndComplex_Id(userId, complexId)).thenReturn(Optional.empty());
+        when(memberships.findByUserIdAndComplex_IdAndActiveTrue(userId, complexId)).thenReturn(Optional.empty());
         assertThatThrownBy(() -> service.download(complexId, announcementId, "t"))
                 .isInstanceOf(ApiException.class);
     }
@@ -167,7 +167,7 @@ class AnnouncementServiceTest {
         ResidentialComplex complex = new ResidentialComplex(complexId, "C", "D", "X", 10, "ORG-1");
         when(complexes.findById(complexId)).thenReturn(Optional.of(complex));
         when(identity.currentUserId("t")).thenReturn(authorId);
-        when(memberships.existsByUserIdAndComplex_IdAndRole(authorId, complexId, MembershipRole.ADMIN))
+        when(memberships.existsByUserIdAndComplex_IdAndRoleAndActiveTrue(authorId, complexId, MembershipRole.ADMIN))
                 .thenReturn(true);
         when(validator.validate(any())).thenReturn(new CreateAnnouncementMetadata("Aviso", "Cuerpo"));
         when(memberships.findUserIdsByComplex_IdAndRoleAndUserIdNot(complexId, MembershipRole.RESIDENT, authorId))
@@ -184,7 +184,7 @@ class AnnouncementServiceTest {
         ResidentialComplex complex = new ResidentialComplex(complexId, "C", "D", "X", 10, "ORG-1");
         when(complexes.findById(complexId)).thenReturn(Optional.of(complex));
         when(identity.currentUserId("t")).thenReturn(authorId);
-        when(memberships.existsByUserIdAndComplex_IdAndRole(authorId, complexId, MembershipRole.ADMIN))
+        when(memberships.existsByUserIdAndComplex_IdAndRoleAndActiveTrue(authorId, complexId, MembershipRole.ADMIN))
                 .thenReturn(true);
         when(validator.validate(any())).thenReturn(new CreateAnnouncementMetadata("Aviso", "Cuerpo"));
         byte[] png = new byte[]{(byte) 0x89, 0x50, 0x4E, 0x47};
@@ -215,7 +215,7 @@ class AnnouncementServiceTest {
         ResidentialComplex complex = new ResidentialComplex(complexId, "C", "D", "X", 10, "ORG-1");
         when(complexes.findById(complexId)).thenReturn(Optional.of(complex));
         when(identity.currentUserId("t")).thenReturn(authorId);
-        when(memberships.existsByUserIdAndComplex_IdAndRole(authorId, complexId, MembershipRole.ADMIN))
+        when(memberships.existsByUserIdAndComplex_IdAndRoleAndActiveTrue(authorId, complexId, MembershipRole.ADMIN))
                 .thenReturn(true);
         when(validator.validate(any())).thenReturn(new CreateAnnouncementMetadata("Aviso", "Cuerpo"));
         byte[] png = new byte[]{(byte) 0x89, 0x50, 0x4E, 0x47};
@@ -410,7 +410,7 @@ class AnnouncementServiceTest {
         UUID userId = UUID.randomUUID();
         Instant publishedAt = Instant.parse("2026-10-31T12:00:00Z");
         when(identity.currentUserId("t")).thenReturn(userId);
-        when(memberships.findByUserIdAndComplex_Id(userId, complexId))
+        when(memberships.findByUserIdAndComplex_IdAndActiveTrue(userId, complexId))
                 .thenReturn(Optional.of(mock(Membership.class)));
         when(announcements.findSummariesByComplexId(complexId)).thenReturn(List.of(
                 new AnnouncementSummary(UUID.randomUUID(), "Aviso", "Cuerpo", publishedAt,
@@ -480,7 +480,7 @@ class AnnouncementServiceTest {
         UUID userId = UUID.randomUUID();
         UUID announcementId = UUID.randomUUID();
         when(identity.currentUserId("t")).thenReturn(userId);
-        when(memberships.findByUserIdAndComplex_Id(userId, complexId))
+        when(memberships.findByUserIdAndComplex_IdAndActiveTrue(userId, complexId))
                 .thenReturn(Optional.of(mock(Membership.class)));
         when(announcements.findByIdAndComplex_Id(announcementId, complexId)).thenReturn(Optional.empty());
 
@@ -593,7 +593,7 @@ class AnnouncementServiceTest {
         UUID userId = UUID.randomUUID();
         Instant publishedAt = Instant.parse("2026-10-31T12:00:00Z");
         when(identity.currentUserId("t")).thenReturn(userId);
-        when(memberships.findByUserIdAndComplex_Id(userId, complexId))
+        when(memberships.findByUserIdAndComplex_IdAndActiveTrue(userId, complexId))
                 .thenReturn(Optional.of(mock(Membership.class)));
         when(announcements.findSummariesByComplexId(complexId)).thenReturn(List.of(
                 new AnnouncementSummary(UUID.randomUUID(), "Aviso", "Cuerpo", publishedAt,
@@ -634,7 +634,7 @@ class AnnouncementServiceTest {
         UUID complexId = UUID.randomUUID();
         UUID announcementId = UUID.randomUUID();
         when(identity.currentUserId("t")).thenReturn(UUID.randomUUID());
-        when(memberships.existsByUserIdAndComplex_IdAndRole(any(), eq(complexId), eq(MembershipRole.ADMIN)))
+        when(memberships.existsByUserIdAndComplex_IdAndRoleAndActiveTrue(any(), eq(complexId), eq(MembershipRole.ADMIN)))
                 .thenReturn(false);
 
         assertThatThrownBy(() -> service.update(complexId, announcementId,
@@ -741,7 +741,7 @@ class AnnouncementServiceTest {
         UUID complexId = UUID.randomUUID();
         UUID announcementId = UUID.randomUUID();
         when(identity.currentUserId("t")).thenReturn(UUID.randomUUID());
-        when(memberships.existsByUserIdAndComplex_IdAndRole(any(), eq(complexId), eq(MembershipRole.ADMIN)))
+        when(memberships.existsByUserIdAndComplex_IdAndRoleAndActiveTrue(any(), eq(complexId), eq(MembershipRole.ADMIN)))
                 .thenReturn(false);
 
         assertThatThrownBy(() -> service.delete(complexId, announcementId, "t"))
@@ -765,7 +765,7 @@ class AnnouncementServiceTest {
 
     private void givenAdminMembership(UUID complexId, UUID authorId) {
         when(identity.currentUserId("t")).thenReturn(authorId);
-        when(memberships.existsByUserIdAndComplex_IdAndRole(authorId, complexId, MembershipRole.ADMIN))
+        when(memberships.existsByUserIdAndComplex_IdAndRoleAndActiveTrue(authorId, complexId, MembershipRole.ADMIN))
                 .thenReturn(true);
     }
 
@@ -773,13 +773,13 @@ class AnnouncementServiceTest {
         ResidentialComplex complex = new ResidentialComplex(complexId, "C", "D", "X", 10, "ORG-1");
         when(complexes.findById(complexId)).thenReturn(Optional.of(complex));
         when(identity.currentUserId("t")).thenReturn(authorId);
-        when(memberships.existsByUserIdAndComplex_IdAndRole(authorId, complexId, MembershipRole.ADMIN))
+        when(memberships.existsByUserIdAndComplex_IdAndRoleAndActiveTrue(authorId, complexId, MembershipRole.ADMIN))
                 .thenReturn(true);
     }
 
     private void givenMember(UUID complexId, UUID userId, UUID announcementId, Announcement announcement) {
         when(identity.currentUserId("t")).thenReturn(userId);
-        when(memberships.findByUserIdAndComplex_Id(userId, complexId))
+        when(memberships.findByUserIdAndComplex_IdAndActiveTrue(userId, complexId))
                 .thenReturn(Optional.of(mock(Membership.class)));
         when(announcements.findByIdAndComplex_Id(announcementId, complexId)).thenReturn(Optional.of(announcement));
     }

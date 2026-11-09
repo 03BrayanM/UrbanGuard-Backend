@@ -66,11 +66,22 @@ public class Auth0OrganizationController {
             @RequestBody AddOrganizationMemberRequest request,
             @RequestHeader(value = "X-Internal-Key", required = false) String internalKey) {
         internalAuth.requireValidKey(internalKey);
-        service.addMember(organizationId, request.userId(), request.rol());
+        service.addMember(organizationId, request.userId(), request.rol(),
+                Boolean.TRUE.equals(request.requireRole()));
+    }
+
+    @DeleteMapping("/{organizationId}/members/{userId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void removeMember(
+            @PathVariable String organizationId,
+            @PathVariable String userId,
+            @RequestHeader(value = "X-Internal-Key", required = false) String internalKey) {
+        internalAuth.requireValidKey(internalKey);
+        service.removeMember(organizationId, userId);
     }
 
     /** {@code rol} opcional: si falta, identity asigna RESIDENT (compatibilidad). */
-    private record AddOrganizationMemberRequest(String userId, String rol) {
+    private record AddOrganizationMemberRequest(String userId, String rol, Boolean requireRole) {
     }
 
 }

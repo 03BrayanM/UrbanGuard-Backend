@@ -245,6 +245,35 @@ class Auth0ClientTest {
     }
 
     @Test
+    void buscaMiembroEnLaPaginaSiguiente() throws Exception {
+        expectToken();
+        List<Map<String, Object>> firstPage = new ArrayList<>();
+        for (int i = 0; i < 100; i++) {
+            firstPage.add(Map.of("user_id", "auth0|other-" + i));
+        }
+        expectPage(HttpMethod.GET, 0, objectMapper.writeValueAsString(firstPage));
+        expectPage(HttpMethod.GET, 1, "[{\"user_id\":\"auth0|target\"}]");
+
+        assertThat(client.isOrganizationMember("org_1", "auth0|target")).isTrue();
+    }
+
+    @Test
+    void buscaEnPaginasCompletasHastaConfirmarQueNoExisteElMiembro() throws Exception {
+        expectToken();
+        List<Map<String, Object>> firstPage = new ArrayList<>();
+        List<Map<String, Object>> secondPage = new ArrayList<>();
+        for (int i = 0; i < 100; i++) {
+            firstPage.add(Map.of("user_id", "auth0|first-" + i));
+            secondPage.add(Map.of("user_id", "auth0|second-" + i));
+        }
+        expectPage(HttpMethod.GET, 0, objectMapper.writeValueAsString(firstPage));
+        expectPage(HttpMethod.GET, 1, objectMapper.writeValueAsString(secondPage));
+        expectPage(HttpMethod.GET, 2, "[]");
+
+        assertThat(client.isOrganizationMember("org_1", "auth0|missing")).isFalse();
+    }
+
+    @Test
     void eliminaOrganizacionYAdministraMiembros() {
         expectToken();
         expectPath(HttpMethod.DELETE, "/api/v2/organizations/", "");
@@ -258,6 +287,33 @@ class Auth0ClientTest {
         assertThat(client.isOrganizationMember("org_1", "auth0|1")).isFalse();
         client.addOrganizationMember("org_1", "auth0|1");
         client.assignOrganizationRole("org_1", "auth0|1", "rol_resident");
+    }
+
+    @Test
+    void eliminaMiembroDeOrganizacionConBodyYRespuesta204() {
+        expectToken();
+        server.expect(requestTo(BASE_URL + "/api/v2/organizations/org_1/members"))
+                .andExpect(method(HttpMethod.DELETE))
+                .andExpect(content().contentTypeCompatibleWith(JSON))
+                .andExpect(content().json("{\"members\":[\"auth0|1\"]}"))
+                .andRespond(withStatus(HttpStatus.NO_CONTENT));
+
+        client.removeOrganizationMember("org_1", "auth0|1");
+    }
+
+    @Test
+    void mapeaErroresAlEliminarMiembroDeOrganizacion() {
+        expectToken();
+        expectError(HttpMethod.DELETE, "/api/v2/organizations/org_1/members",
+                HttpStatus.FORBIDDEN, "{\"message\":\"Insufficient scope\"}");
+
+        assertThatThrownBy(() -> client.removeOrganizationMember("org_1", "auth0|1"))
+                .isInstanceOf(Auth0Exception.class)
+                .satisfies(error -> {
+                    Auth0Exception exception = (Auth0Exception) error;
+                    assertThat(exception.getStatus()).isEqualTo(HttpStatus.BAD_GATEWAY);
+                    assertThat(exception.getMessage()).isEqualTo("Insufficient scope");
+                });
     }
 
     @Test

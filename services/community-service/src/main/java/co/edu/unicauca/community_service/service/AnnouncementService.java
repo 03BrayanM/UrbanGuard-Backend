@@ -209,7 +209,8 @@ public class AnnouncementService {
 
     private UUID requireAdmin(UUID complexId, String jwt) {
         UUID userId = identity.currentUserId(jwt);
-        if (!memberships.existsByUserIdAndComplex_IdAndRole(userId, complexId, MembershipRole.ADMIN)) {
+        if (!memberships.existsByUserIdAndComplex_IdAndRoleAndActiveTrue(
+                userId, complexId, MembershipRole.ADMIN)) {
             throw new ApiException(HttpStatus.FORBIDDEN, "El administrador no tiene alcance sobre el conjunto");
         }
         return userId;
@@ -217,7 +218,7 @@ public class AnnouncementService {
 
     private void requireMember(UUID complexId, String jwt) {
         UUID userId = identity.currentUserId(jwt);
-        if (!memberships.findByUserIdAndComplex_Id(userId, complexId).isPresent()) {
+        if (memberships.findByUserIdAndComplex_IdAndActiveTrue(userId, complexId).isEmpty()) {
             throw new ApiException(HttpStatus.FORBIDDEN, "No pertenece al conjunto");
         }
     }

@@ -133,7 +133,7 @@ public class JoinRequestService {
         log.info("[APPROVE] Iniciando aprobación de solicitud ID={} por adminId={}", requestId, adminId);
         JoinRequest pending = requests.findById(requestId)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Solicitud no encontrada"));
-        if (!memberships.existsByUserIdAndComplex_IdAndRole(adminId, pending.getComplex().getId(),
+        if (!memberships.existsByUserIdAndComplex_IdAndRoleAndActiveTrue(adminId, pending.getComplex().getId(),
                 MembershipRole.ADMIN)) {
             log.warn("[APPROVE] Admin ID={} no tiene alcance sobre el conjunto ID={}", adminId,
                     pending.getComplex().getId());
@@ -193,7 +193,7 @@ public class JoinRequestService {
         UUID adminId = identity.currentUserId(jwt);
         JoinRequest pending = requests.findById(requestId)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Solicitud no encontrada"));
-        if (!memberships.existsByUserIdAndComplex_IdAndRole(adminId, pending.getComplex().getId(),
+        if (!memberships.existsByUserIdAndComplex_IdAndRoleAndActiveTrue(adminId, pending.getComplex().getId(),
                 MembershipRole.ADMIN)) {
             throw new ApiException(HttpStatus.FORBIDDEN, "El administrador no tiene alcance sobre el conjunto");
         }
@@ -231,7 +231,7 @@ public class JoinRequestService {
                         requests.save(request);
                     }
                 });
-        List<Membership> membershipsForUser = memberships.findAllWithComplexByUserId(userId);
+        List<Membership> membershipsForUser = memberships.findAllActiveWithComplexByUserId(userId);
         ownRequests = requests.findForUser(userId);
         return new CommunityMeResponse(
                 membershipsForUser.stream().map(this::toSummary).toList(),

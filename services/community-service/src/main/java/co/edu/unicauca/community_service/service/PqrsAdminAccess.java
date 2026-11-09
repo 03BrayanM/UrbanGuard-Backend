@@ -37,7 +37,8 @@ public class PqrsAdminAccess {
         if (!complexes.existsById(complexId)) {
             throw new ApiException(HttpStatus.NOT_FOUND, "Conjunto no encontrado");
         }
-        if (!memberships.existsByUserIdAndComplex_IdAndRole(adminId, complexId, MembershipRole.ADMIN)) {
+        if (!memberships.existsByUserIdAndComplex_IdAndRoleAndActiveTrue(
+                adminId, complexId, MembershipRole.ADMIN)) {
             throw new ApiException(HttpStatus.FORBIDDEN, "Acceso denegado");
         }
         return adminId;

@@ -100,7 +100,7 @@ class VisitorInvitationValidationTransactionTests {
 
     private void ready() {
         when(complexes.existsById(COMPLEX)).thenReturn(true);
-        when(memberships.existsByUserIdAndComplex_IdAndRole(GUARD, COMPLEX, MembershipRole.GUARD))
+        when(memberships.existsByUserIdAndComplex_IdAndRoleAndActiveTrue(GUARD, COMPLEX, MembershipRole.GUARD))
                 .thenReturn(true);
         when(parser.parse(BODY, ValidateVisitorInvitationRequest.class))
                 .thenReturn(new ValidateVisitorInvitationRequest(CODE));

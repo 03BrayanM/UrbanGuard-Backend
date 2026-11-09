@@ -7,6 +7,8 @@ import co.edu.unicauca.community_service.entity.ResidentType;
 public record ApartmentCensusResidentResponse(
         UUID userId,
         UUID ownerTenantId,
+        UUID membershipId,
         String fullName,
-        ResidentType type) {
+        ResidentType type,
+        boolean active) {
 }

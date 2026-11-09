@@ -73,7 +73,8 @@ public class PqrsQueryService {
         if (!complexes.existsById(complexId)) {
             throw new ApiException(HttpStatus.NOT_FOUND, "Conjunto no encontrado");
         }
-        if (!memberships.existsByUserIdAndComplex_IdAndRole(authorId, complexId, MembershipRole.RESIDENT)) {
+        if (!memberships.existsByUserIdAndComplex_IdAndRoleAndActiveTrue(
+                authorId, complexId, MembershipRole.RESIDENT)) {
             throw new ApiException(HttpStatus.FORBIDDEN, "Acceso denegado");
         }
         return authorId;

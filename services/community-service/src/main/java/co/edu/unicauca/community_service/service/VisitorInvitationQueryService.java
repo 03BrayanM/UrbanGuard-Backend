@@ -94,7 +94,7 @@ public class VisitorInvitationQueryService {
         if (!complexes.existsById(complexId)) {
             throw new ApiException(HttpStatus.NOT_FOUND, "Conjunto no encontrado");
         }
-        boolean allowedCreator = memberships.findByUserIdAndComplex_Id(creatorUserId, complexId)
+        boolean allowedCreator = memberships.findByUserIdAndComplex_IdAndActiveTrue(creatorUserId, complexId)
                 .map(membership -> membership.getRole() == MembershipRole.RESIDENT
                         || membership.getRole() == MembershipRole.ADMIN)
                 .orElse(false);
