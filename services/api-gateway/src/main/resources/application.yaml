@@ -925,7 +925,7 @@ spring:
 
         # Listado autenticado de conjuntos del usuario (ruta exacta, solo GET)
         - id: community-service-apartment-census
-          uri: ${COMMUNITY_SERVICE_URI:http://localhost:8084}
+          uri: ${COMMUNITY_SERVICE_URI:http://localhost:8082}
           predicates:
             - Path=/api/complexes/{complexId}/census
             - Method=GET
@@ -940,6 +940,26 @@ spring:
             - AddRequestHeader=X-Gateway-Source, UrbanGuard-Gateway
             - AddResponseHeader=X-Gateway-Version, 1.0.0
             - RemoveRequestHeader=X-Internal-Key
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: 10
+                redis-rate-limiter.burstCapacity: 20
+                redis-rate-limiter.requestedTokens: 1
+                key-resolver: "#{@userKeyResolver}"
+            - name: CircuitBreaker
+              args:
+                name: communityServiceCB
+                fallbackUri: forward:/fallback/community
+            - name: Retry
+              args:
+                retries: 3
+                statuses: BAD_GATEWAY, SERVICE_UNAVAILABLE, GATEWAY_TIMEOUT
+                methods: GET
+                backoff:
+                  firstBackoff: 100ms
+                  maxBackoff: 1000ms
+                  factor: 2
+                  basedOnPreviousValue: true
         - id: community-service-guard-deactivate
           uri: ${COMMUNITY_SERVICE_URI:http://localhost:8082}
           predicates:

@@ -59,6 +59,20 @@ public interface MembershipRepository extends JpaRepository<Membership, UUID> {
 
     List<Membership> findAllByComplex_IdAndRoleOrderById(UUID complexId, MembershipRole role);
 
+    @Query("""
+            select m
+            from Membership m
+            join fetch m.complex c
+            join fetch m.unitReference u
+            where m.id = :id
+              and m.complex.id = :complexId
+              and m.role = :role
+            """)
+    Optional<Membership> findWithComplexAndUnitByIdAndComplexIdAndRole(
+            @Param("id") UUID id,
+            @Param("complexId") UUID complexId,
+            @Param("role") MembershipRole role);
+
     @Modifying
     @Query("""
             update Membership m
@@ -87,6 +101,22 @@ public interface MembershipRepository extends JpaRepository<Membership, UUID> {
               and m.unitReference is not null
             """)
     List<Membership> findAllWithUnitByComplexIdAndRole(
+            @Param("complexId") UUID complexId, @Param("role") MembershipRole role);
+
+    /**
+     * Igual que {@link #findAllWithUnitByComplexIdAndRole} pero sin filtrar por
+     * {@code active}: incluye membresías inactivas para que el censo las muestre
+     * como desactivadas y el ADMIN pueda reactivarlas.
+     */
+    @Query("""
+            select m
+            from Membership m
+            join fetch m.unitReference u
+            where m.complex.id = :complexId
+              and m.role = :role
+              and m.unitReference is not null
+            """)
+    List<Membership> findAllWithUnitAnyStateByComplexIdAndRole(
             @Param("complexId") UUID complexId, @Param("role") MembershipRole role);
 
     @Query("""

@@ -47,20 +47,30 @@ public class ApartmentCensusService {
         Boolean active = parseActiveState(estado);
         List<Unit> complexUnits = units.findAllByComplex_IdOrderByIdentifier(complexId);
         Map<UUID, List<UUID>> residentIdsByUnit = new LinkedHashMap<>();
+        Map<UUID, Boolean> membershipActiveByUserId = new LinkedHashMap<>();
+        Map<UUID, UUID> membershipIdByUserId = new LinkedHashMap<>();
         Map<UUID, List<OwnerTenant>> censusResidentsByUnit = new LinkedHashMap<>();
         for (Unit unit : complexUnits) {
             residentIdsByUnit.put(unit.getId(), new ArrayList<>());
             censusResidentsByUnit.put(unit.getId(), new ArrayList<>());
         }
 
-        if (!Boolean.FALSE.equals(active)) {
-            for (Membership membership : memberships.findAllActiveWithUnitByComplexIdAndRole(
-                    complexId, MembershipRole.RESIDENT)) {
-                UUID unitId = membership.getUnitReference().getId();
-                List<UUID> residentIds = residentIdsByUnit.get(unitId);
-                if (residentIds != null) {
-                    residentIds.add(membership.getUserId());
-                }
+        // Residentes "ya asociados" (membresía RESIDENT con unidad): se listan
+        // cuando el estado pedido no es solo owner_tenants. El filtro de estado
+        // es igual al de owner_tenants: inactivos/todos incluyen como inactivas
+        // a las membresías desactivadas, de modo que el ADMIN pueda reactivarlas
+        // desde el censo sin perder el vínculo ni crear un registro nuevo.
+        for (Membership membership : memberships.findAllWithUnitAnyStateByComplexIdAndRole(
+                complexId, MembershipRole.RESIDENT)) {
+            if (active != null && membership.isActive() != active) {
+                continue;
+            }
+            UUID unitId = membership.getUnitReference().getId();
+            List<UUID> residentIds = residentIdsByUnit.get(unitId);
+            if (residentIds != null) {
+                residentIds.add(membership.getUserId());
+                membershipActiveByUserId.put(membership.getUserId(), membership.isActive());
+                membershipIdByUserId.put(membership.getUserId(), membership.getId());
             }
         }
 
@@ -77,7 +87,9 @@ public class ApartmentCensusService {
         Map<UUID, ApartmentCensusResidentResponse> residentDetails = residentIdsByUnit.values().stream()
                 .flatMap(List::stream)
                 .distinct()
-                .collect(Collectors.toMap(userId -> userId, this::residentDetails));
+                .collect(Collectors.toMap(
+                        userId -> userId,
+                        userId -> residentDetails(userId, membershipActiveByUserId, membershipIdByUserId)));
 
         return complexUnits.stream()
                 .map(unit -> new ApartmentCensusUnitResponse(
@@ -101,6 +113,7 @@ public class ApartmentCensusService {
                 .map(resident -> new ApartmentCensusResidentResponse(
                         null,
                         resident.getId(),
+                        null,
                         resident.getFullName(),
                         resident.getType(),
                         resident.isActive()))
@@ -108,7 +121,10 @@ public class ApartmentCensusService {
         return residents;
     }
 
-    private ApartmentCensusResidentResponse residentDetails(UUID userId) {
+    private ApartmentCensusResidentResponse residentDetails(
+            UUID userId,
+            Map<UUID, Boolean> membershipActiveByUserId,
+            Map<UUID, UUID> membershipIdByUserId) {
         IdentityClient.UserDetails user = identity.getUser(userId);
         String fullName = Stream.of(user.nombres(), user.apellidos())
                 .filter(name -> name != null && !name.isBlank())
@@ -117,7 +133,13 @@ public class ApartmentCensusService {
         if (fullName.isBlank()) {
             throw new ApiException(HttpStatus.BAD_GATEWAY, "Identidad no devolvió el nombre del residente");
         }
-        return new ApartmentCensusResidentResponse(userId, null, fullName, null, true);
+        return new ApartmentCensusResidentResponse(
+                userId,
+                null,
+                membershipIdByUserId.get(userId),
+                fullName,
+                null,
+                membershipActiveByUserId.getOrDefault(userId, true));
     }
 
     private Boolean parseActiveState(String estado) {

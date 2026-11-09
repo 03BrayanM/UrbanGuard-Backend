@@ -9,11 +9,16 @@ import co.edu.unicauca.community_service.entity.Membership;
 import co.edu.unicauca.community_service.entity.MembershipRole;
 import co.edu.unicauca.community_service.exception.ApiException;
 import co.edu.unicauca.community_service.repository.MembershipRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
 @Service
 public class GuardManagementService {
+
+    private static final Logger log = LoggerFactory.getLogger(GuardManagementService.class);
+
 
     private final MembershipRepository memberships;
     private final GuardMembershipTransaction transactions;
@@ -59,16 +64,26 @@ public class GuardManagementService {
     }
 
     private GuardMembershipResponse response(Membership membership) {
-        IdentityClient.UserDetails user = identity.getUser(membership.getUserId());
-        String nombres = user.nombres();
-        String apellidos = user.apellidos();
-        if ((nombres == null || nombres.isBlank()) && (apellidos == null || apellidos.isBlank())) {
-            throw new ApiException(HttpStatus.BAD_GATEWAY, "Identidad no devolvió el nombre del vigilante");
+        // La identidad se resuelve por fila: si identity-service no puede atender
+        // a un vigilante (caída, cuenta purgada, etc.), la fila se devuelve con
+        // datos mínimos en vez de invalidar el listado completo. La app muestra
+        // esa fila con un nombre de reserva y las demás quedan intactas.
+        String nombres = null;
+        String apellidos = null;
+        String email = null;
+        try {
+            IdentityClient.UserDetails user = identity.getUser(membership.getUserId());
+            email = user.email();
+            nombres = user.nombres();
+            apellidos = user.apellidos();
+        } catch (ApiException ex) {
+            log.warn("No se pudo resolver la identidad del vigilante {} para el listado: {}",
+                    membership.getUserId(), ex.getMessage());
         }
         return new GuardMembershipResponse(
                 membership.getId(),
                 membership.getUserId(),
-                user.email(),
+                email,
                 nombres,
                 apellidos,
                 membership.isActive());

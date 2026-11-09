@@ -16,6 +16,7 @@ import co.edu.unicauca.identity_service.exception.Auth0Exception;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.ClientHttpResponse;
@@ -301,14 +302,23 @@ public class Auth0Client {
                 .exchange((req, res) -> parse(res, OBJECT)));
     }
 
-    /** Quita un usuario de una Organization sin modificar la cuenta Auth0 global. */
+    /**
+     * Quita un usuario de una Organization Auth0 sin modificar su cuenta global.
+     *
+     * La Management API exige los ids en el BODY ({"members": [...]}) y el
+     * endpoint responde 204 sin contenido. Enviarlos como query param —como en
+     * las rutas GET— produce un rechazo de Auth0 (se mapea a 502), por eso aquí
+     * el DELETE se construye con {@link HttpMethod#DELETE} explícito para poder
+     * adjuntar cuerpo, algo {@code RestClient.delete()} no permite.
+     */
     public void removeOrganizationMember(String organizationId, String userId) {
-        execute(() -> managementClient.delete()
+        execute(() -> managementClient.method(HttpMethod.DELETE)
                 .uri(builder -> builder.scheme("https").host(props.domain())
                         .path("/api/v2/organizations/{organizationId}/members")
-                        .queryParam("members", userId)
                         .build(organizationId))
                 .header(HttpHeaders.AUTHORIZATION, bearer())
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("members", List.of(userId)))
                 .exchange((req, res) -> parse(res, OBJECT)));
     }
 

@@ -9,9 +9,19 @@ un ADMIN del conjunto indicado puede consultar o cambiar sus registros.
 - `DELETE /api/complexes/{complexId}/units/{unitId}/residents/{residentId}`
 - `POST /api/complexes/{complexId}/units/{unitId}/residents/{residentId}/reactivate`
 
-El filtro omitido equivale a `activos`. El estado cambia en `owner_tenants.active`;
-reactivar actualiza el mismo registro. Un ID fuera del conjunto o apartamento
-devuelve 404.
+El censo reúne registros de `owner_tenants` y membresías `RESIDENT` asociadas a
+un apartamento. El filtro omitido equivale a `activos`; `todos` incluye ambos
+estados de las dos fuentes. En cada fila, `ownerTenantId` identifica un registro
+de `owner_tenants` y `membershipId` identifica una membresía `RESIDENT`; solo
+uno de los dos campos está informado. El cliente usa el ID informado en las
+rutas de ciclo de vida.
+
+Para `owner_tenants`, reactivar actualiza el mismo registro sin eliminar el
+historial. Para membresías `RESIDENT`, inactivar conserva la membresía local y
+retira su acceso de la Organization Auth0 del conjunto; reactivar restaura
+primero ese acceso y luego activa el registro local. Estas operaciones no
+bloquean la cuenta Auth0 global. Un ID fuera del conjunto o apartamento devuelve
+404.
 
 ## Membresías de vigilantes
 
@@ -28,5 +38,12 @@ local. Si la llamada falla, el acceso local sigue denegado y se puede reintentar
 Estas operaciones no bloquean la cuenta Auth0 ni cambian membresías de otros
 conjuntos.
 
+El listado consulta IdentityService fila por fila para los datos de presentación. Si
+identity-service no puede atender a un vigilante, esa fila se devuelve con datos
+mínimos (nombre/email nulos) y el resto del listado sigue disponible; la app
+muestra un rótulo de reserva para esa fila.
+
 El API Gateway expone estas rutas con JWT y sin política de reintento automático
-para las mutaciones.
+para las mutaciones. La ruta GET de listado aplica rate limiting, circuit
+breaker y reintentos controlados (método idempotente), igual que las demás
+rutas de lectura.

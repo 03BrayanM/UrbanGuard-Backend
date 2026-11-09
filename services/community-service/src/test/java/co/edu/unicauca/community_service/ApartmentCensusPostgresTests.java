@@ -1,10 +1,13 @@
 package co.edu.unicauca.community_service;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -178,6 +181,64 @@ class ApartmentCensusPostgresTests {
                         .header("Authorization", "Bearer " + TOKEN))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].residents.length()").value(2));
+    }
+
+    @Test
+    void censusIncludesInactiveResidentMembershipsAndAllowsReactivation() throws Exception {
+        ResidentialComplex complex = complexes.save(new ResidentialComplex(
+                UUID.randomUUID(), "Membership census", "Street", "Popayán", 2, "org_census"));
+        Unit unit = units.save(new Unit(complex, "301"));
+        memberships.save(new Membership(ADMIN, complex, MembershipRole.ADMIN, null));
+        Membership activeResident = new Membership(RESIDENT, complex, MembershipRole.RESIDENT, "301");
+        activeResident.setUnitReference(unit);
+        memberships.save(activeResident);
+        Membership inactiveResident = new Membership(LEGACY_RESIDENT, complex, MembershipRole.RESIDENT, "301");
+        inactiveResident.setUnitReference(unit);
+        inactiveResident.deactivate();
+        memberships.save(inactiveResident);
+        when(identity.getUser(RESIDENT)).thenReturn(userDetails("auth0|resident", "Ana", "Activa"));
+        when(identity.getUser(LEGACY_RESIDENT)).thenReturn(userDetails("auth0|legacy", "Luis", "Inactivo"));
+
+        mvc.perform(get("/api/complexes/{complexId}/census", complex.getId())
+                        .queryParam("estado", "activos")
+                        .header("Authorization", "Bearer " + TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].residents.length()").value(1))
+                .andExpect(jsonPath("$[0].residents[0].membershipId").value(activeResident.getId().toString()))
+                .andExpect(jsonPath("$[0].residents[0].active").value(true));
+
+        mvc.perform(get("/api/complexes/{complexId}/census", complex.getId())
+                        .queryParam("estado", "inactivos")
+                        .header("Authorization", "Bearer " + TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].residents.length()").value(1))
+                .andExpect(jsonPath("$[0].residents[0].membershipId").value(inactiveResident.getId().toString()))
+                .andExpect(jsonPath("$[0].residents[0].active").value(false));
+
+        mvc.perform(get("/api/complexes/{complexId}/census", complex.getId())
+                        .queryParam("estado", "todos")
+                        .header("Authorization", "Bearer " + TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].residents.length()").value(2));
+
+        mvc.perform(delete("/api/complexes/{complexId}/units/{unitId}/residents/{residentId}",
+                        complex.getId(), unit.getId(), activeResident.getId())
+                        .header("Authorization", "Bearer " + TOKEN))
+                .andExpect(status().isNoContent());
+        assertThat(memberships.findById(activeResident.getId()).orElseThrow().isActive()).isFalse();
+        verify(identity).removeOrganizationMember("org_census", "auth0|resident");
+
+        mvc.perform(post("/api/complexes/{complexId}/units/{unitId}/residents/{residentId}/reactivate",
+                        complex.getId(), unit.getId(), activeResident.getId())
+                        .header("Authorization", "Bearer " + TOKEN))
+                .andExpect(status().isNoContent());
+        assertThat(memberships.findById(activeResident.getId()).orElseThrow().isActive()).isTrue();
+        verify(identity).addOrganizationMember("org_census", "auth0|resident", "RESIDENT", true);
+    }
+
+    private static IdentityClient.UserDetails userDetails(String subject, String nombres, String apellidos) {
+        return new IdentityClient.UserDetails(
+                subject, subject + "@example.com", nombres, apellidos, null, true, NOW, NOW);
     }
 
     private ResidentialComplex complex(String name) {
