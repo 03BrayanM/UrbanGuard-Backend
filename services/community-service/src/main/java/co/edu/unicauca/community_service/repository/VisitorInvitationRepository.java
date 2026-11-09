@@ -11,9 +11,38 @@ import co.edu.unicauca.community_service.entity.VisitorInvitationStatus;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.repository.query.Param;
 
 public interface VisitorInvitationRepository extends JpaRepository<VisitorInvitation, UUID> {
+
+    @Query(value = """
+            select id, creator_user_id as "creatorUserId", visitor_name as "visitorName",
+                   guest_count as "guestCount", used_at as "usedAt"
+            from visitor_invitations
+            where complex_id = :complexId and status = 'USED' and used_at is not null
+              and (cast(:fromStart as timestamptz) is null or used_at >= :fromStart)
+              and (cast(:toExclusive as timestamptz) is null or used_at < :toExclusive)
+            order by used_at desc, id desc
+            """,
+            countQuery = """
+            select count(*) from visitor_invitations
+            where complex_id = :complexId and status = 'USED' and used_at is not null
+              and (cast(:fromStart as timestamptz) is null or used_at >= :fromStart)
+              and (cast(:toExclusive as timestamptz) is null or used_at < :toExclusive)
+            """, nativeQuery = true)
+    Page<HistoryProjection> findHistory(@Param("complexId") UUID complexId,
+            @Param("fromStart") Instant fromStart, @Param("toExclusive") Instant toExclusive,
+            Pageable pageable);
+
+    interface HistoryProjection {
+        UUID getId();
+        UUID getCreatorUserId();
+        String getVisitorName();
+        Integer getGuestCount();
+        Instant getUsedAt();
+    }
 
     @Query("""
             select v.id as id, v.visitorName as visitorName, v.guestCount as guestCount,

@@ -622,6 +622,40 @@ spring:
                 name: communityServiceCB
                 fallbackUri: forward:/fallback/community
 
+        # UG-27: historial ADMIN de ingresos confirmados
+        - id: community-service-visitor-history
+          uri: ${COMMUNITY_SERVICE_URI:http://localhost:8082}
+          predicates:
+            - Path=/api/complexes/{complexId}/visitor-invitations/history
+            - Method=GET
+          filters:
+            - RemoveRequestHeader=X-Internal-Key
+            - AddRequestHeader=X-Gateway-Source, UrbanGuard-Gateway
+            - AddResponseHeader=X-Gateway-Version, 1.0.0
+
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: 10
+                redis-rate-limiter.burstCapacity: 20
+                redis-rate-limiter.requestedTokens: 1
+                key-resolver: "#{@userKeyResolver}"
+
+            - name: CircuitBreaker
+              args:
+                name: communityServiceCB
+                fallbackUri: forward:/fallback/community
+
+            - name: Retry
+              args:
+                retries: 3
+                statuses: BAD_GATEWAY, SERVICE_UNAVAILABLE, GATEWAY_TIMEOUT
+                methods: GET
+                backoff:
+                  firstBackoff: 100ms
+                  maxBackoff: 1000ms
+                  factor: 2
+                  basedOnPreviousValue: true
+
         # Invitaciones de visitante UG-88: detalle y recuperación del código
         - id: community-service-visitor-invitation-queries
           uri: ${COMMUNITY_SERVICE_URI:http://localhost:8082}

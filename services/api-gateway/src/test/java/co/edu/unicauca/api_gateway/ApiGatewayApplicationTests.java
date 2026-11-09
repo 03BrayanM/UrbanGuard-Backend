@@ -62,6 +62,7 @@ class ApiGatewayApplicationTests {
             VISITOR_INVITATIONS_PATH + "/" + INVITATION_ID;
     private static final String VISITOR_INVITATION_CODE_PATH = VISITOR_INVITATION_PATH + "/code";
     private static final String VISITOR_VALIDATION_PATH = VISITOR_INVITATIONS_PATH + "/validation";
+    private static final String VISITOR_HISTORY_PATH = VISITOR_INVITATIONS_PATH + "/history";
     private static final RSAKey SIGNING_KEY = generateKey();
     private static final RSAKey OTHER_KEY = generateKey();
     private static final AtomicInteger communityCalls = new AtomicInteger();
@@ -76,6 +77,7 @@ class ApiGatewayApplicationTests {
     private static final AtomicInteger securityStatus = new AtomicInteger(200);
     private static final AtomicBoolean failSecurity = new AtomicBoolean();
     private static final AtomicReference<ForwardedRequest> lastCommunityForwarded = new AtomicReference<>();
+    private static final AtomicReference<String> lastCommunityQuery = new AtomicReference<>();
     private static final AtomicReference<ForwardedRequest> lastIdentityForwarded = new AtomicReference<>();
     private static final AtomicReference<String> lastIdentityBody = new AtomicReference<>();
     private static final AtomicReference<String> lastIdentityContentType = new AtomicReference<>();
@@ -914,6 +916,28 @@ class ApiGatewayApplicationTests {
     }
 
     @Test
+    void visitorHistoryRoutesExactGetWithBearerAndWithoutClientInternalKey() {
+        String bearer = "Bearer " + token(ISSUER, AUDIENCE, SIGNING_KEY, Instant.now().plusSeconds(300));
+        String body = "{\"content\":[],\"page\":0,\"size\":20,\"totalElements\":0,\"totalPages\":0}";
+        communityResponse.set(new DownstreamResponse(200, body,
+                Map.of("Content-Type", "application/json", "Cache-Control", "no-store")));
+        int before = communityCalls.get();
+        webTestClient.get().uri(VISITOR_HISTORY_PATH + "?from=2026-11-09&page=0")
+                .header("Authorization", bearer).header("X-Internal-Key", "client-forged")
+                .exchange().expectStatus().isOk()
+                .expectHeader().valueEquals("Cache-Control", "no-store")
+                .expectBody().json(body);
+        assertThat(communityCalls.get()).isEqualTo(before + 1);
+        assertThat(lastCommunityForwarded.get())
+                .isEqualTo(new ForwardedRequest("GET", VISITOR_HISTORY_PATH, bearer));
+        assertThat(lastCommunityQuery.get()).isEqualTo("from=2026-11-09&page=0");
+        assertThat(lastCommunityHeaders.get()).doesNotContainKey("X-Internal-Key");
+        webTestClient.get().uri(VISITOR_HISTORY_PATH).exchange().expectStatus().isUnauthorized();
+        webTestClient.post().uri(VISITOR_HISTORY_PATH).header("Authorization", bearer)
+                .bodyValue("{}").exchange().expectStatus().isNotFound();
+    }
+
+    @Test
     void visitorInvitationDetailPreservesPathVariablesAndResponse() {
         String bearer = "Bearer " + token(ISSUER, AUDIENCE, SIGNING_KEY, Instant.now().plusSeconds(300));
         String responseBody = "{\"invitationId\":\"" + INVITATION_ID + "\",\"status\":\"PROGRAMMED\"}";
@@ -1253,6 +1277,7 @@ class ApiGatewayApplicationTests {
                 lastCommunityForwarded.set(new ForwardedRequest(exchange.getRequestMethod(),
                         exchange.getRequestURI().getRawPath(),
                         exchange.getRequestHeaders().getFirst("Authorization")));
+                lastCommunityQuery.set(exchange.getRequestURI().getRawQuery());
                 lastCommunityBody.set(new String(requestBody, StandardCharsets.UTF_8));
                 Map<String, String> forwardedHeaders = new HashMap<>();
                 for (String header : new String[] {

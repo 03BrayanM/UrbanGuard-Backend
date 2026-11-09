@@ -33,6 +33,7 @@ import co.edu.unicauca.community_service.service.VisitorInvitationQueryService;
 import co.edu.unicauca.community_service.service.VisitorInvitationTransaction;
 import co.edu.unicauca.community_service.service.VisitorInvitationValidationService;
 import co.edu.unicauca.community_service.service.VisitorInvitationValidationTransaction;
+import co.edu.unicauca.community_service.service.VisitorHistoryService;
 import co.edu.unicauca.community_service.service.PqrsService;
 import co.edu.unicauca.community_service.service.PqrsTransaction;
 import co.edu.unicauca.community_service.service.PqrsQueryService;
@@ -75,6 +76,9 @@ import com.sun.net.httpserver.HttpServer;
 @AutoConfigureMockMvc
 @Import(JwtDecoderValidationTests.TestController.class)
 class JwtDecoderValidationTests {
+
+	@MockitoBean
+	private VisitorHistoryService visitorHistoryService;
 
 	@MockitoBean
 	private VisitorInvitationService visitorInvitationService;
