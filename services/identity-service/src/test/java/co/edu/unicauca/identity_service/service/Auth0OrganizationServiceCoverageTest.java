@@ -41,6 +41,8 @@ class Auth0OrganizationServiceCoverageTest {
     void addMemberRechazaArgumentosIncompletos() {
         assertThatThrownBy(() -> service.addMember("", ""))
                 .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.addMember("org_1", ""))
+                .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> service.addMember("org_1", null))
                 .isInstanceOf(IllegalArgumentException.class);
         verifyNoInteractions(auth0Client);
@@ -157,6 +159,73 @@ class Auth0OrganizationServiceCoverageTest {
         service.addMember("org_1", "auth0|usuario", "GUARD");
 
         verify(auth0Client, never()).assignOrganizationRole("org_1", "auth0|usuario", null);
+    }
+
+    @Test
+    void exigeUnRolConfiguradoCuandoRequireRoleEstaActivo() {
+        props = properties("rol_admin", null, "rol_guard");
+        service = new Auth0OrganizationService(auth0Client, props);
+
+        assertThatThrownBy(() -> service.addMember("org_1", "auth0|usuario", "RESIDENT", true))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("no está configurado");
+
+        verifyNoInteractions(auth0Client);
+    }
+
+    @Test
+    void exigeQueElRolNoEsteEnBlancoCuandoRequireRoleEstaActivo() {
+        props = properties("rol_admin", "   ", "rol_guard");
+        service = new Auth0OrganizationService(auth0Client, props);
+
+        assertThatThrownBy(() -> service.addMember("org_1", "auth0|usuario", "RESIDENT", true))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("no está configurado");
+
+        verifyNoInteractions(auth0Client);
+    }
+
+    @Test
+    void propagaElErrorDeAsignacionCuandoRequireRoleEstaActivo() {
+        when(auth0Client.isOrganizationMember("org_1", "auth0|usuario")).thenReturn(true);
+        Auth0Exception error = new Auth0Exception(HttpStatus.BAD_GATEWAY, "fallo de rol");
+        doThrow(error).when(auth0Client)
+                .assignOrganizationRole("org_1", "auth0|usuario", "rol_resident");
+
+        assertThatThrownBy(() -> service.addMember("org_1", "auth0|usuario", "RESIDENT", true))
+                .isSameAs(error);
+    }
+
+    @Test
+    void eliminaMiembroExistenteDeLaOrganizacion() {
+        when(auth0Client.isOrganizationMember("org_1", "auth0|usuario")).thenReturn(true);
+
+        service.removeMember("org_1", "auth0|usuario");
+
+        verify(auth0Client).removeOrganizationMember("org_1", "auth0|usuario");
+    }
+
+    @Test
+    void eliminarMiembroInexistenteEsIdempotente() {
+        when(auth0Client.isOrganizationMember("org_1", "auth0|usuario")).thenReturn(false);
+
+        service.removeMember("org_1", "auth0|usuario");
+
+        verify(auth0Client, never()).removeOrganizationMember("org_1", "auth0|usuario");
+    }
+
+    @Test
+    void eliminarMiembroRechazaOrganizacionOUsuarioVacios() {
+        assertThatThrownBy(() -> service.removeMember("", "auth0|usuario"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.removeMember(null, "auth0|usuario"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.removeMember("org_1", " "))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.removeMember("org_1", null))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        verifyNoInteractions(auth0Client);
     }
 
     @Test
