@@ -51,7 +51,7 @@ public class PackageService {
         parcel.residentId = request.residentId();
         parcel.recipientName = request.recipientName().trim();
         parcel.sender = blankToNull(request.sender());
-        parcel.description = request.description().trim();
+        parcel.description = blankToNull(request.description());
         parcel.observations = blankToNull(request.observations());
         parcel.status = PackageStatus.RECIBIDO;
         parcel.receivedBy = actor;

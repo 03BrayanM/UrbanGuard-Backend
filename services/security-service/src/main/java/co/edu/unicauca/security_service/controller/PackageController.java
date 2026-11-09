@@ -52,8 +52,11 @@ public class PackageController {
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<PackageView> register(@PathVariable UUID complexId,
             @RequestAttribute("packageActor") UUID actor,
+            @RequestHeader(HttpHeaders.AUTHORIZATION) String bearer,
             @Valid @RequestPart("metadata") RegisterPackageRequest request,
             @RequestPart(value = "image", required = false) MultipartFile image) throws IOException {
+        authorization.requireActiveResident(
+                complexId, bearer, request.residentialUnitId(), request.residentId(), request.recipientName());
         if (image != null && !image.isEmpty()) {
             PatrolImageValidator.Validated validated = imageValidator.validate(image);
             MediaStorage.Asset asset = media.upload(validated.bytes(), "packages/" + UUID.randomUUID());

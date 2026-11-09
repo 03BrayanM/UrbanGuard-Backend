@@ -20,7 +20,7 @@ public class PackageDelivery {
     @Column(name = "resident_id") public UUID residentId;
     @Column(name = "recipient_name", nullable = false, length = 150) public String recipientName;
     @Column(length = 150) public String sender;
-    @Column(nullable = false, length = 500) public String description;
+    @Column(length = 500) public String description;
     @Column(length = 500) public String observations;
     @Enumerated(EnumType.STRING) @Column(nullable = false, length = 20) public PackageStatus status;
     @Column(name = "received_by", nullable = false) public UUID receivedBy;

@@ -8,6 +8,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import co.edu.unicauca.security_service.dto.request.RegisterPackageRequest;
+import co.edu.unicauca.security_service.entity.PackageDelivery;
 import co.edu.unicauca.security_service.entity.PatrolEventOutboxEntity;
 import co.edu.unicauca.security_service.repository.PatrolEventOutboxJpaRepository;
 import co.edu.unicauca.security_service.repository.PackageDeliveryRepository;
@@ -80,6 +81,20 @@ class PackageServiceTest {
         var view = service.register(COMPLEX, GUARD, request);
 
         assertThat(view.status()).isEqualTo("RECIBIDO");
+        verifyNoInteractions(outbox);
+    }
+
+    @Test
+    void registerAllowsMissingDescription() {
+        RegisterPackageRequest request = new RegisterPackageRequest(
+                UUID.randomUUID(), null, "Torre 1", "Ana Gomez", "DHL", null, null, null);
+
+        var view = service.register(COMPLEX, GUARD, request);
+
+        ArgumentCaptor<PackageDelivery> captor = ArgumentCaptor.forClass(PackageDelivery.class);
+        verify(packages).save(captor.capture());
+        assertThat(captor.getValue().description).isNull();
+        assertThat(view.description()).isNull();
         verifyNoInteractions(outbox);
     }
 

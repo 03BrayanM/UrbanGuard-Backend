@@ -4,8 +4,8 @@ import java.util.List;
 import java.util.UUID;
 
 import co.edu.unicauca.community_service.dto.response.ApartmentCensusUnitResponse;
+import co.edu.unicauca.community_service.service.ApartmentCensusAccess;
 import co.edu.unicauca.community_service.service.ApartmentCensusService;
-import co.edu.unicauca.community_service.service.PqrsAdminAccess;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -20,11 +20,11 @@ import org.springframework.web.bind.annotation.RestController;
 public class ApartmentCensusController {
 
     private final ApartmentCensusService census;
-    private final PqrsAdminAccess adminAccess;
+    private final ApartmentCensusAccess access;
 
-    public ApartmentCensusController(ApartmentCensusService census, PqrsAdminAccess adminAccess) {
+    public ApartmentCensusController(ApartmentCensusService census, ApartmentCensusAccess access) {
         this.census = census;
-        this.adminAccess = adminAccess;
+        this.access = access;
     }
 
     @GetMapping
@@ -33,7 +33,7 @@ public class ApartmentCensusController {
             @PathVariable UUID complexId,
             @RequestParam(required = false, defaultValue = "activos") String estado,
             @AuthenticationPrincipal Jwt jwt) {
-        adminAccess.requireAdmin(complexId, jwt.getTokenValue());
+        access.requireAccess(complexId, jwt.getTokenValue(), estado);
         return census.list(complexId, estado);
     }
 }
