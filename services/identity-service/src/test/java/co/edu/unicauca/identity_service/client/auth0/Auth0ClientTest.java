@@ -245,6 +245,35 @@ class Auth0ClientTest {
     }
 
     @Test
+    void buscaMiembroEnLaPaginaSiguiente() throws Exception {
+        expectToken();
+        List<Map<String, Object>> firstPage = new ArrayList<>();
+        for (int i = 0; i < 100; i++) {
+            firstPage.add(Map.of("user_id", "auth0|other-" + i));
+        }
+        expectPage(HttpMethod.GET, 0, objectMapper.writeValueAsString(firstPage));
+        expectPage(HttpMethod.GET, 1, "[{\"user_id\":\"auth0|target\"}]");
+
+        assertThat(client.isOrganizationMember("org_1", "auth0|target")).isTrue();
+    }
+
+    @Test
+    void buscaEnPaginasCompletasHastaConfirmarQueNoExisteElMiembro() throws Exception {
+        expectToken();
+        List<Map<String, Object>> firstPage = new ArrayList<>();
+        List<Map<String, Object>> secondPage = new ArrayList<>();
+        for (int i = 0; i < 100; i++) {
+            firstPage.add(Map.of("user_id", "auth0|first-" + i));
+            secondPage.add(Map.of("user_id", "auth0|second-" + i));
+        }
+        expectPage(HttpMethod.GET, 0, objectMapper.writeValueAsString(firstPage));
+        expectPage(HttpMethod.GET, 1, objectMapper.writeValueAsString(secondPage));
+        expectPage(HttpMethod.GET, 2, "[]");
+
+        assertThat(client.isOrganizationMember("org_1", "auth0|missing")).isFalse();
+    }
+
+    @Test
     void eliminaOrganizacionYAdministraMiembros() {
         expectToken();
         expectPath(HttpMethod.DELETE, "/api/v2/organizations/", "");
