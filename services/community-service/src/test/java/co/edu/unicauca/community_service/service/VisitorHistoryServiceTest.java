@@ -64,7 +64,7 @@ class VisitorHistoryServiceTest {
                 "auth0|r", null, " Ana ", " Díaz ", null, true, null, null)));
         when(identity.findUser(MISSING)).thenReturn(Optional.empty());
 
-        var result = service.list(COMPLEX, "jwt", "ADMIN", LocalDate.of(2026, 11, 9),
+        var result = service.list(COMPLEX, "jwt", LocalDate.of(2026, 11, 9),
                 LocalDate.of(2026, 11, 10), 0, 20);
 
         assertThat(result.totalElements()).isEqualTo(3);
@@ -80,45 +80,42 @@ class VisitorHistoryServiceTest {
     void supportsOpenRangesAndEmptyPage() {
         when(invitations.findHistory(eq(COMPLEX), eq(null), eq(null), any()))
                 .thenReturn(new PageImpl<>(List.of(), PageRequest.of(0, 20), 0));
-        var empty = service.list(COMPLEX, "jwt", "ADMIN", null, null, 0, 20);
+        var empty = service.list(COMPLEX, "jwt", null, null, 0, 20);
         assertThat(empty.content()).isEmpty();
         assertThat(empty.totalPages()).isZero();
         verify(identity, never()).findUser(any());
 
         when(invitations.findHistory(eq(COMPLEX), eq(Instant.parse("2026-11-09T05:00:00Z")),
                 eq(null), any())).thenReturn(new PageImpl<>(List.of()));
-        assertThat(service.list(COMPLEX, "jwt", "ADMIN", LocalDate.of(2026, 11, 9),
+        assertThat(service.list(COMPLEX, "jwt", LocalDate.of(2026, 11, 9),
                 null, 0, 20).content()).isEmpty();
         when(invitations.findHistory(eq(COMPLEX), eq(null),
                 eq(Instant.parse("2026-11-10T05:00:00Z")), any()))
                 .thenReturn(new PageImpl<>(List.of()));
-        assertThat(service.list(COMPLEX, "jwt", "ADMIN", null,
+        assertThat(service.list(COMPLEX, "jwt", null,
                 LocalDate.of(2026, 11, 9), 0, 20).content()).isEmpty();
     }
 
     @Test
     void rejectsInvalidPageSizeAndDateRangeBeforeDatabase() {
         for (int size : new int[] {0, 101}) {
-            assertStatus(400, () -> service.list(COMPLEX, "jwt", "ADMIN", null, null, 0, size));
+            assertStatus(400, () -> service.list(COMPLEX, "jwt", null, null, 0, size));
         }
-        assertStatus(400, () -> service.list(COMPLEX, "jwt", "ADMIN", null, null, -1, 20));
-        assertStatus(400, () -> service.list(COMPLEX, "jwt", "ADMIN",
+        assertStatus(400, () -> service.list(COMPLEX, "jwt", null, null, -1, 20));
+        assertStatus(400, () -> service.list(COMPLEX, "jwt",
                 LocalDate.of(2026, 11, 10), LocalDate.of(2026, 11, 9), 0, 20));
-        assertStatus(400, () -> service.list(COMPLEX, "jwt", "ADMIN",
+        assertStatus(400, () -> service.list(COMPLEX, "jwt",
                 null, LocalDate.MAX, 0, 20));
         verify(invitations, never()).findHistory(any(), any(), any(), any());
     }
 
     @Test
-    void rejectsWrongRoleForeignComplexAndMissingComplex() {
-        assertStatus(403, () -> service.list(COMPLEX, "jwt", "SUPERADMIN", null, null, 0, 20));
-        assertStatus(403, () -> service.list(COMPLEX, "jwt", "RESIDENT", null, null, 0, 20));
-        assertStatus(403, () -> service.list(COMPLEX, "jwt", "GUARD", null, null, 0, 20));
+    void rejectsMissingActiveAdminMembershipOrComplex() {
         when(memberships.existsByUserIdAndComplex_IdAndRoleAndActiveTrue(ACTOR, COMPLEX, MembershipRole.ADMIN))
                 .thenReturn(false);
-        assertStatus(403, () -> service.list(COMPLEX, "jwt", "ADMIN", null, null, 0, 20));
+        assertStatus(403, () -> service.list(COMPLEX, "jwt", null, null, 0, 20));
         when(complexes.existsById(COMPLEX)).thenReturn(false);
-        assertStatus(404, () -> service.list(COMPLEX, "jwt", "ADMIN", null, null, 0, 20));
+        assertStatus(404, () -> service.list(COMPLEX, "jwt", null, null, 0, 20));
         verify(invitations, never()).findHistory(any(), any(), any(), any());
     }
 
@@ -129,11 +126,11 @@ class VisitorHistoryServiceTest {
                 .thenReturn(new PageImpl<>(List.of(item)));
         when(identity.findUser(RESIDENT)).thenReturn(Optional.of(new IdentityClient.UserDetails(
                 "auth0|r", null, " ", null, null, true, null, null)));
-        assertThat(service.list(COMPLEX, "jwt", "ADMIN", null, null, 0, 20)
+        assertThat(service.list(COMPLEX, "jwt", null, null, 0, 20)
                 .content().getFirst().creatorName()).isEqualTo("Usuario");
         when(identity.findUser(RESIDENT)).thenThrow(new ApiException(HttpStatus.SERVICE_UNAVAILABLE,
                 "Identidad no disponible"));
-        assertStatus(503, () -> service.list(COMPLEX, "jwt", "ADMIN", null, null, 0, 20));
+        assertStatus(503, () -> service.list(COMPLEX, "jwt", null, null, 0, 20));
     }
 
     private HistoryProjection projection(UUID creator, String visitor) {

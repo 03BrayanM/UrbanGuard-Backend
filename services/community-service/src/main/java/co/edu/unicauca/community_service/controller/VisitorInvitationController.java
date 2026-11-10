@@ -94,8 +94,7 @@ public class VisitorInvitationController {
             @RequestParam(defaultValue = "20") int size,
             @AuthenticationPrincipal Jwt jwt) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .body(historyService.list(complexId, jwt.getTokenValue(),
-                        jwt.getClaimAsString("https://urbanguard.com/rol"), from, to, page, size));
+                .body(historyService.list(complexId, jwt.getTokenValue(), from, to, page, size));
     }
 
     @GetMapping("/{invitationId}")

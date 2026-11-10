@@ -43,7 +43,7 @@ public class VisitorHistoryService {
     }
 
     @Transactional(readOnly = true)
-    public VisitorHistoryPageResponse list(UUID complexId, String originalJwt, String actorRole,
+    public VisitorHistoryPageResponse list(UUID complexId, String originalJwt,
             LocalDate from, LocalDate to, int page, int size) {
         if (page < 0 || size < 1 || size > 100) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "Paginación inválida");
@@ -55,9 +55,8 @@ public class VisitorHistoryService {
         if (!complexes.existsById(complexId)) {
             throw new ApiException(HttpStatus.NOT_FOUND, "Conjunto no encontrado");
         }
-        if (!"ADMIN".equals(actorRole)
-                || !memberships.existsByUserIdAndComplex_IdAndRoleAndActiveTrue(
-                        actorId, complexId, MembershipRole.ADMIN)) {
+        if (!memberships.existsByUserIdAndComplex_IdAndRoleAndActiveTrue(
+                actorId, complexId, MembershipRole.ADMIN)) {
             throw new ApiException(HttpStatus.FORBIDDEN, "Acceso denegado");
         }
         Instant fromStart = startOfDay(from);

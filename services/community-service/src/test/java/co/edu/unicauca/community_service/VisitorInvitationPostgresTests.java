@@ -816,13 +816,12 @@ class VisitorInvitationPostgresTests {
     }
 
     @Test
-    void adminHistoryUsesActualConsumptionTimeAndNeverListsUnusedOrOtherComplex() throws Exception {
+    void activeAdminWithoutRoleClaimReadsOnlyUsedInvitationsFromOwnComplex() throws Exception {
         ResidentialComplex complex = complexWithRole(MembershipRole.ADMIN);
         ResidentialComplex other = complexes.save(new ResidentialComplex(
                 "Otro " + UUID.randomUUID(), "Calle 2", "Popayán", 10));
         when(jwtDecoder.decode("admin-token")).thenReturn(Jwt.withTokenValue("admin-token")
                 .header("alg", "RS256").subject("auth0|admin")
-                .claim("https://urbanguard.com/rol", "ADMIN")
                 .issuedAt(NOW.minusSeconds(60)).expiresAt(NOW.plusSeconds(600)).build());
         when(identity.currentUserId("admin-token")).thenReturn(USER);
         when(identity.findUser(USER)).thenReturn(java.util.Optional.of(new IdentityClient.UserDetails(
@@ -856,6 +855,7 @@ class VisitorInvitationPostgresTests {
 
         mvc.perform(get(path, other.getId()).header("Authorization", "Bearer admin-token"))
                 .andExpect(status().isForbidden());
+        when(identity.currentUserId(TOKEN)).thenReturn(OTHER_ADMIN);
         mvc.perform(get(path, complex.getId()).header("Authorization", "Bearer " + TOKEN))
                 .andExpect(status().isForbidden());
         mvc.perform(get(path, complex.getId())).andExpect(status().isUnauthorized());
