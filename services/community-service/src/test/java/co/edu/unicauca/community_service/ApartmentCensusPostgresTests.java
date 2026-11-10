@@ -3,7 +3,6 @@ package co.edu.unicauca.community_service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
-import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -130,7 +129,7 @@ class ApartmentCensusPostgresTests {
     }
 
     @Test
-    void requiresAnAdminMembershipAndReturnsNotFoundForUnknownComplex() throws Exception {
+    void requiresAComplexMembershipAndReturnsNotFoundForUnknownComplex() throws Exception {
         ResidentialComplex complex = complex("Restricted");
         memberships.save(new Membership(ADMIN, complex, MembershipRole.RESIDENT, "101"));
 
@@ -142,7 +141,7 @@ class ApartmentCensusPostgresTests {
                         .header("Authorization", "Bearer " + TOKEN))
                 .andExpect(status().isNotFound());
 
-        verify(identity, times(2)).currentUserId(TOKEN);
+        verify(identity).currentUserId(TOKEN);
         verifyNoMoreInteractions(identity);
     }
 
