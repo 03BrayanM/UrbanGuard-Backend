@@ -1299,6 +1299,18 @@ class ApiGatewayApplicationTests {
                 .expectHeader().valueEquals("X-Correlation-ID", "test-correlation-123");
     }
 
+    @Test
+    void invalidCorrelationIdIsReplacedWithGeneratedUuid() {
+        webTestClient.get().uri("/api/unknown-route")
+                .headers(headers -> {
+                    headers.setBearerAuth(token(ISSUER, AUDIENCE, SIGNING_KEY, Instant.now().plusSeconds(300)));
+                    headers.set("X-Correlation-ID", "bad id con espacios");
+                })
+                .exchange().expectStatus().isNotFound()
+                .expectHeader().valueMatches("X-Correlation-ID",
+                        "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
+    }
+
     private static RSAKey generateKey() {
         try {
             return new RSAKeyGenerator(2048).keyID("gateway-test-key").generate();
