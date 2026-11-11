@@ -39,7 +39,8 @@ public class ActivationController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void verify(@RequestBody String body) {
         VerificationRequest request = parser.parse(body, VerificationRequest.class);
-        log.info("Validando código de activación: '{}'", request.code());
+        // El código de activación es un secreto: nunca se registra su valor.
+        log.info("Validando código de activación");
         verifier.verify(request.code());
     }
 }
