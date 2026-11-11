@@ -96,6 +96,28 @@ class UserControllerSecurityIT {
     }
 
     @Test
+    @DisplayName("health del Actuator es público")
+    void actuatorHealthEsPublico() throws Exception {
+        mvc.perform(get("/actuator/health"))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    @DisplayName("metrics del Actuator exige autenticación")
+    void actuatorMetricsExigeAutenticacion() throws Exception {
+        mvc.perform(get("/actuator/metrics"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    @DisplayName("metrics del Actuator es accesible con token válido")
+    void actuatorMetricsConTokenValidoEsAccesible() throws Exception {
+        mvc.perform(get("/actuator/metrics")
+                        .header("Authorization", "Bearer " + tokenResidente()))
+                .andExpect(status().isOk());
+    }
+
+    @Test
     @DisplayName("token con firma inválida → 401")
     void firmaInvalidaEs401() throws Exception {
         mvc.perform(get("/api/users")
