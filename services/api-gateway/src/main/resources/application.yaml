@@ -33,6 +33,16 @@ spring:
   cloud:
     gateway:
       # ─────────────────────────────────────────────────────────
+      # FILTROS GLOBALES (G2)
+      # Ninguna petición que llega desde Internet puede reenviar la
+      # cabecera interna a un microservicio. Las llamadas servicio-a-servicio
+      # (community -> identity, security -> community/identity) usan URLs
+      # directas, no pasan por el Gateway, y por eso conservan su clave.
+      # ─────────────────────────────────────────────────────────
+      default-filters:
+        - RemoveRequestHeader=X-Internal-Key
+
+      # ─────────────────────────────────────────────────────────
       # TIMEOUTS (FASE 7: Resiliencia)
       # connect-timeout: tiempo para establecer conexión TCP.
       # response-timeout: tiempo máximo de espera de la respuesta.
@@ -78,183 +88,131 @@ spring:
             - Method=POST
           metadata:
             response-timeout: 60000
-          filters:
-            - RemoveRequestHeader=X-Internal-Key
         - id: security-service-patrol-report-mine
           uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
           predicates:
             - Path=/api/complexes/{complexId}/patrol-reports/mine
             - Method=GET
-          filters:
-            - RemoveRequestHeader=X-Internal-Key
         - id: security-service-patrol-report-collection
           uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
           predicates:
             - Path=/api/complexes/{complexId}/patrol-reports
             - Method=GET
-          filters:
-            - RemoveRequestHeader=X-Internal-Key
         - id: security-service-patrol-report-image-access
           uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
           predicates:
             - Path=/api/complexes/{complexId}/patrol-reports/{reportId}/image-access
             - Method=GET
-          filters:
-            - RemoveRequestHeader=X-Internal-Key
         - id: security-service-patrol-report-detail
           uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
           predicates:
             - Path=/api/complexes/{complexId}/patrol-reports/{reportId}
             - Method=GET
-          filters:
-            - RemoveRequestHeader=X-Internal-Key
         - id: security-service-patrol-compliance-collection
           uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
           predicates:
             - Path=/api/complexes/{complexId}/patrol-compliance
             - Method=GET
-          filters:
-            - RemoveRequestHeader=X-Internal-Key
         - id: security-service-patrol-compliance-detail
           uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
           predicates:
             - Path=/api/complexes/{complexId}/patrol-compliance/{occurrenceId}
             - Method=GET
-          filters:
-            - RemoveRequestHeader=X-Internal-Key
         - id: security-service-patrol-shift-list
           uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
           predicates:
             - Path=/api/security/complexes/{complexId}/patrol-shifts
             - Method=GET
-          filters:
-            - RemoveRequestHeader=X-Internal-Key
         - id: security-service-patrol-shift-detail
           uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
           predicates:
             - Path=/api/security/complexes/{complexId}/patrol-shifts/detail
             - Method=GET
-          filters:
-            - RemoveRequestHeader=X-Internal-Key
         - id: security-service-patrol-guard-summary
           uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
           predicates:
             - Path=/api/security/complexes/{complexId}/patrol-guards/{guardId}/summary
             - Method=GET
-          filters:
-            - RemoveRequestHeader=X-Internal-Key
         - id: security-service-patrol-occurrence-batches
           uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
           predicates:
             - Path=/api/complexes/{complexId}/patrol-occurrences/batches
             - Method=POST
-          filters:
-            - RemoveRequestHeader=X-Internal-Key
         - id: security-service-patrol-occurrence-available
           uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
           predicates:
             - Path=/api/complexes/{complexId}/patrol-occurrences/available
             - Method=GET
-          filters:
-            - RemoveRequestHeader=X-Internal-Key
         - id: security-service-patrol-occurrence-collection
           uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
           predicates:
             - Path=/api/complexes/{complexId}/patrol-occurrences
             - Method=GET
-          filters:
-            - RemoveRequestHeader=X-Internal-Key
         - id: security-service-patrol-occurrence-start
           uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
           predicates:
             - Path=/api/complexes/{complexId}/patrol-occurrences/{occurrenceId}/start
             - Method=POST
-          filters:
-            - RemoveRequestHeader=X-Internal-Key
         - id: security-service-patrol-execution-active
           uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
           predicates:
             - Path=/api/complexes/{complexId}/patrol-executions/active
             - Method=GET
-          filters:
-            - RemoveRequestHeader=X-Internal-Key
         - id: security-service-patrol-execution-detail
           uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
           predicates:
             - Path=/api/complexes/{complexId}/patrol-executions/{executionId}
             - Method=GET
-          filters:
-            - RemoveRequestHeader=X-Internal-Key
         - id: security-service-patrol-execution-scan
           uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
           predicates:
             - Path=/api/complexes/{complexId}/patrol-executions/{executionId}/scans
             - Method=POST
-          filters:
-            - RemoveRequestHeader=X-Internal-Key
         - id: security-service-patrol-execution-finish
           uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
           predicates:
             - Path=/api/complexes/{complexId}/patrol-executions/{executionId}/finish
             - Method=POST
-          filters:
-            - RemoveRequestHeader=X-Internal-Key
         - id: security-service-patrol-route-collection
           uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
           predicates:
             - Path=/api/complexes/{complexId}/patrol-routes
             - Method=GET,POST
-          filters:
-            - RemoveRequestHeader=X-Internal-Key
         - id: security-service-patrol-route-detail
           uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
           predicates:
             - Path=/api/complexes/{complexId}/patrol-routes/{routeId}
             - Method=GET,PUT,PATCH,DELETE
-          filters:
-            - RemoveRequestHeader=X-Internal-Key
         - id: security-service-checkpoint-collection
           uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
           predicates:
             - Path=/api/complexes/{complexId}/checkpoints
             - Method=GET,POST
-          filters:
-            - RemoveRequestHeader=X-Internal-Key
         - id: security-service-checkpoint-detail
           uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
           predicates:
             - Path=/api/complexes/{complexId}/checkpoints/{checkpointId}
             - Method=GET,PATCH
-          filters:
-            - RemoveRequestHeader=X-Internal-Key
         - id: security-service-checkpoint-tag-replacement
           uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
           predicates:
             - Path=/api/complexes/{complexId}/checkpoints/{checkpointId}/tag-assignments
             - Method=POST
-          filters:
-            - RemoveRequestHeader=X-Internal-Key
         - id: security-service-packages
           uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
           predicates:
             - Path=/api/complexes/{complexId}/packages
             - Method=GET,POST
-          filters:
-            - RemoveRequestHeader=X-Internal-Key
         - id: security-service-package-detail
           uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
           predicates:
             - Path=/api/complexes/{complexId}/packages/{packageId}
             - Method=GET
-          filters:
-            - RemoveRequestHeader=X-Internal-Key
         - id: security-service-package-delivery
           uri: ${SECURITY_SERVICE_URI:http://localhost:8083}
           predicates:
             - Path=/api/complexes/{complexId}/packages/{packageId}/deliver
             - Method=POST
-          filters:
-            - RemoveRequestHeader=X-Internal-Key
 
         # ───────────────────────────────────────────────────────
         # IDENTITY SERVICE - perfil propio y foto global UG-134
@@ -265,7 +223,6 @@ spring:
             - Path=/api/users/me/profile
             - Method=GET
           filters:
-            - RemoveRequestHeader=X-Internal-Key
             - name: RequestRateLimiter
               args:
                 redis-rate-limiter.replenishRate: 10
@@ -283,7 +240,6 @@ spring:
             - Path=/api/users/me/profile-photo
             - Method=PUT
           filters:
-            - RemoveRequestHeader=X-Internal-Key
             - name: RequestSize
               args:
                 maxSize: 6MB
@@ -452,7 +408,6 @@ spring:
             - Path=/api/complexes/{complexId}/pqrs
             - Method=POST
           filters:
-            - RemoveRequestHeader=X-Internal-Key
             - AddRequestHeader=X-Gateway-Source, UrbanGuard-Gateway
             - name: RequestRateLimiter
               args:
@@ -473,7 +428,6 @@ spring:
             - Path=/api/complexes/{complexId}/pqrs/mine
             - Method=GET
           filters:
-            - RemoveRequestHeader=X-Internal-Key
             - AddRequestHeader=X-Gateway-Source, UrbanGuard-Gateway
             - name: RequestRateLimiter
               args:
@@ -492,7 +446,6 @@ spring:
             - Path=/api/complexes/{complexId}/pqrs/{pqrsId}
             - Method=GET
           filters:
-            - RemoveRequestHeader=X-Internal-Key
             - AddRequestHeader=X-Gateway-Source, UrbanGuard-Gateway
             - name: RequestRateLimiter
               args:
@@ -512,7 +465,6 @@ spring:
             - Path=/api/complexes/{complexId}/pqrs
             - Method=GET
           filters:
-            - RemoveRequestHeader=X-Internal-Key
             - AddRequestHeader=X-Gateway-Source, UrbanGuard-Gateway
             - name: RequestRateLimiter
               args:
@@ -533,7 +485,6 @@ spring:
             - Path=/api/complexes/{complexId}/pqrs/{pqrsId}/admin
             - Method=GET
           filters:
-            - RemoveRequestHeader=X-Internal-Key
             - AddRequestHeader=X-Gateway-Source, UrbanGuard-Gateway
             - name: RequestRateLimiter
               args:
@@ -554,7 +505,6 @@ spring:
             - Path=/api/complexes/{complexId}/pqrs/{pqrsId}/status
             - Method=PATCH
           filters:
-            - RemoveRequestHeader=X-Internal-Key
             - AddRequestHeader=X-Gateway-Source, UrbanGuard-Gateway
             - name: RequestRateLimiter
               args:
@@ -629,7 +579,6 @@ spring:
             - Path=/api/complexes/{complexId}/visitor-invitations/history
             - Method=GET
           filters:
-            - RemoveRequestHeader=X-Internal-Key
             - AddRequestHeader=X-Gateway-Source, UrbanGuard-Gateway
             - AddResponseHeader=X-Gateway-Version, 1.0.0
 
@@ -963,8 +912,6 @@ spring:
           predicates:
             - Path=/api/complexes/{complexId}/census
             - Method=GET
-          filters:
-            - RemoveRequestHeader=X-Internal-Key
         - id: community-service-guard-list
           uri: ${COMMUNITY_SERVICE_URI:http://localhost:8082}
           predicates:
@@ -973,7 +920,6 @@ spring:
           filters:
             - AddRequestHeader=X-Gateway-Source, UrbanGuard-Gateway
             - AddResponseHeader=X-Gateway-Version, 1.0.0
-            - RemoveRequestHeader=X-Internal-Key
             - name: RequestRateLimiter
               args:
                 redis-rate-limiter.replenishRate: 10
