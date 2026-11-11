@@ -70,6 +70,20 @@ class CorrelationIdFilterTest {
     }
 
     @Test
+    void shouldReplaceCorrelationIdWhenFormatIsInvalid() throws Exception {
+        when(request.getHeader(CorrelationIdFilter.CORRELATION_ID_HEADER))
+                .thenReturn("cid con espacios\nINFO forjado");
+
+        filter.doFilterInternal(request, response, chain);
+
+        assertThat(seenInMdc.get())
+                .isNotBlank()
+                .doesNotContain(" ", "\n")
+                .matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
+        verify(response).setHeader(CorrelationIdFilter.CORRELATION_ID_HEADER, seenInMdc.get());
+    }
+
+    @Test
     void shouldClearMdcWhenChainFails() {
         when(request.getHeader(CorrelationIdFilter.CORRELATION_ID_HEADER)).thenReturn("cid-error");
 

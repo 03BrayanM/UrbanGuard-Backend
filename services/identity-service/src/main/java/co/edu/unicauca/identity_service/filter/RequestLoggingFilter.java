@@ -2,6 +2,7 @@ package co.edu.unicauca.identity_service.filter;
 
 import java.io.IOException;
 
+import co.edu.unicauca.identity_service.util.LogSanitizer;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -35,10 +36,10 @@ public class RequestLoggingFilter extends OncePerRequestFilter {
             long durationMs = System.currentTimeMillis() - start;
             log.info("request method={} path={} status={} durationMs={} user={}",
                     request.getMethod(),
-                    request.getRequestURI(),
+                    LogSanitizer.sanitize(request.getRequestURI()),
                     response.getStatus(),
                     durationMs,
-                    currentUserId());
+                    LogSanitizer.sanitize(currentUserId()));
         }
     }
 

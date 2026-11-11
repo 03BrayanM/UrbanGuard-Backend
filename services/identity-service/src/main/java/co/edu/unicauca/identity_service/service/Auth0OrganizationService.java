@@ -3,6 +3,7 @@ package co.edu.unicauca.identity_service.service;
 import co.edu.unicauca.identity_service.client.auth0.Auth0Client;
 import co.edu.unicauca.identity_service.config.Auth0Properties;
 import co.edu.unicauca.identity_service.exception.InvalidAuthenticatedSubjectException;
+import co.edu.unicauca.identity_service.util.LogSanitizer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.security.access.AccessDeniedException;
@@ -178,16 +179,10 @@ public class Auth0OrganizationService {
      * enviados a Auth0.
      */
     static String sanitizeForLog(String input) {
-        if (input == null) {
-            return "null";
-        }
-        return input.replace('\n', '_').replace('\r', '_').replace('\t', '_');
+        return LogSanitizer.sanitize(input);
     }
 
     static String sanitizeForLog(Object input) {
-        if (input == null) {
-            return "null";
-        }
-        return sanitizeForLog(String.valueOf(input));
+        return LogSanitizer.sanitize(input);
     }
 }

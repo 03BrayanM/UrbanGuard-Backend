@@ -97,6 +97,17 @@ class InternalUserControllerIT {
     }
 
     @Test
+    void userIdConFormatoInvalidoEs400() throws Exception {
+        mvc.perform(put("/api/users/sin-pipe/rol")
+                        .header("X-Internal-Key", "test-internal-key")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("rol", "ADMIN"))))
+                .andExpect(status().isBadRequest());
+
+        verify(userService, never()).promoteRole(any(), any());
+    }
+
+    @Test
     void sinSecretoEs403() throws Exception {
         mvc.perform(put("/api/users/auth0|u1/rol")
                         .contentType(MediaType.APPLICATION_JSON)
