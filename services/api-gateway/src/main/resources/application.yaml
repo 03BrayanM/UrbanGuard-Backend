@@ -1221,13 +1221,16 @@ management:
   endpoints:
     web:
       exposure:
-        include: health, info, metrics, prometheus, gateway, circuitbreakers
+        # Solo /actuator/health es público. El resto exige rol ADMIN/SUPERADMIN
+        # (ver SecurityConfig). El endpoint gateway queda deshabilitado: las
+        # rutas son estáticas y su exposición era superficie de ataque (CVEs).
+        include: health, info, metrics, prometheus, circuitbreakers
   endpoint:
     health:
       show-details: never
       show-components: never
     gateway:
-      enabled: true
+      enabled: false
   metrics:
     tags:
       application: ${spring.application.name}

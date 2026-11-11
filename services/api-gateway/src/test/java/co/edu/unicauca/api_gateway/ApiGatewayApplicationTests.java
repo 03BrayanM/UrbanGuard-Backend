@@ -21,6 +21,8 @@ import org.springframework.cloud.gateway.filter.ratelimit.RateLimiter;
 import org.springframework.cloud.gateway.route.RouteLocator;
 import org.springframework.cloud.gateway.filter.ratelimit.RedisRateLimiter;
 import org.springframework.cloud.gateway.config.GlobalCorsProperties;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -1124,6 +1126,36 @@ class ApiGatewayApplicationTests {
     }
 
     @Test
+    void actuatorEndpointsRejectValidJwtWithoutAdminRole() {
+        String bearer = token(ISSUER, AUDIENCE, SIGNING_KEY, Instant.now().plusSeconds(300));
+        for (String path : new String[] {
+                "/actuator/gateway/routes", "/actuator/metrics", "/actuator/prometheus",
+                "/actuator/info", "/actuator/circuitbreakers"
+        }) {
+            webTestClient.get().uri(path).headers(headers -> headers.setBearerAuth(bearer))
+                    .exchange().expectStatus().isForbidden();
+        }
+        for (HttpMethod method : new HttpMethod[] { HttpMethod.POST, HttpMethod.PUT, HttpMethod.DELETE }) {
+            webTestClient.method(method).uri("/actuator/gateway/routes")
+                    .headers(headers -> headers.setBearerAuth(bearer))
+                    .contentType(MediaType.APPLICATION_JSON).bodyValue("{}")
+                    .exchange().expectStatus().isForbidden();
+        }
+    }
+
+    @Test
+    void actuatorAdminRoleCanReadExposedEndpointsButGatewayEndpointIsDisabled() {
+        String adminBearer = token(ISSUER, AUDIENCE, SIGNING_KEY, Instant.now().plusSeconds(300),
+                Map.of("https://urbanguard.com/rol", "ADMIN"));
+        webTestClient.get().uri("/actuator/metrics").headers(headers -> headers.setBearerAuth(adminBearer))
+                .exchange().expectStatus().isOk();
+        webTestClient.post().uri("/actuator/gateway/routes")
+                .headers(headers -> headers.setBearerAuth(adminBearer))
+                .contentType(MediaType.APPLICATION_JSON).bodyValue("{}")
+                .exchange().expectStatus().isNotFound();
+    }
+
+    @Test
     void configuredCorsOriginCanPreflightVisitorGetAndPostWithoutBearer() {
         assertThat(gatewayCors.getCorsConfigurations()).containsKey("/**");
         assertThat(gatewayCors.getCorsConfigurations().get("/**").getAllowedOrigins())
@@ -1242,12 +1274,18 @@ class ApiGatewayApplicationTests {
     }
 
     private static String token(String issuer, String audience, RSAKey key, Instant expiresAt) {
+        return token(issuer, audience, key, expiresAt, Map.of());
+    }
+
+    private static String token(String issuer, String audience, RSAKey key, Instant expiresAt,
+            Map<String, Object> extraClaims) {
         try {
-            JWTClaimsSet claims = new JWTClaimsSet.Builder()
+            JWTClaimsSet.Builder claims = new JWTClaimsSet.Builder()
                     .issuer(issuer).audience(audience).subject("auth0|gateway-test-user")
-                    .issueTime(new Date()).expirationTime(Date.from(expiresAt)).build();
+                    .issueTime(new Date()).expirationTime(Date.from(expiresAt));
+            extraClaims.forEach(claims::claim);
             SignedJWT jwt = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256)
-                    .keyID(SIGNING_KEY.getKeyID()).build(), claims);
+                    .keyID(SIGNING_KEY.getKeyID()).build(), claims.build());
             jwt.sign(new RSASSASigner(key));
             return jwt.serialize();
         } catch (Exception exception) {

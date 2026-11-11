@@ -18,7 +18,9 @@
 
 	<properties>
 		<java.version>21</java.version>
-		<spring-cloud.version>2024.0.0</spring-cloud.version>
+		<!-- 2024.0.3 trae spring-cloud-gateway-server 4.2.7 (CVE-2025-41243 y
+		     CVE-2025-41253 corregidos en 4.2.5/4.2.6). Sigue sobre Boot 3.4.x. -->
+		<spring-cloud.version>2024.0.3</spring-cloud.version>
 	</properties>
 
 	<dependencies>
