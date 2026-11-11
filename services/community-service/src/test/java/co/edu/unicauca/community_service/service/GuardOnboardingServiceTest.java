@@ -81,7 +81,7 @@ class GuardOnboardingServiceTest {
         assertThat(response.nombres()).isEqualTo(REQUEST.nombres());
         assertThat(response.role()).isEqualTo(MembershipRole.GUARD);
         verify(identityClient, never()).promoteRole(any(), any());
-        verify(identityClient).addOrganizationMember(ORG_ID, AUTH0_SUB, "GUARD");
+        verify(identityClient).addOrganizationMember(ORG_ID, AUTH0_SUB, "GUARD", true);
         verify(identityClient, never()).deactivateUser(any());
     }
 
@@ -151,6 +151,39 @@ class GuardOnboardingServiceTest {
         assertThatThrownBy(() -> service().create(COMPLEX_ID, REQUEST, JWT))
                 .isInstanceOf(ApiException.class);
         verify(identityClient, never()).deactivateUser(eq(GUARD_PUBLIC_ID));
+    }
+
+    @Test
+    void siFallaAgregarAOrgYUsuarioEsNuevoCompensaDesactivando() {
+        when(identityClient.currentUserId(JWT)).thenReturn(ADMIN_ID);
+        when(complexes.findById(COMPLEX_ID)).thenReturn(Optional.of(complexWithOrg()));
+        when(memberships.existsByUserIdAndComplex_IdAndRoleAndActiveTrue(ADMIN_ID, COMPLEX_ID, MembershipRole.ADMIN))
+                .thenReturn(true);
+        when(identityClient.createStaffUser(any(), any(), any(), any())).thenReturn(staff(true));
+        doThrow(new ApiException(HttpStatus.BAD_GATEWAY, "Auth0 no asignó el rol"))
+                .when(identityClient).addOrganizationMember(ORG_ID, AUTH0_SUB, "GUARD", true);
+
+        assertThatThrownBy(() -> service().create(COMPLEX_ID, REQUEST, JWT))
+                .isInstanceOfSatisfying(ApiException.class,
+                        ex -> assertThat(ex.getStatus()).isEqualTo(HttpStatus.BAD_GATEWAY));
+        verify(identityClient).deactivateUser(GUARD_PUBLIC_ID);
+        verify(creation, never()).create(any(), any());
+    }
+
+    @Test
+    void siFallaAgregarAOrgYUsuarioYaExistiaNoCompensa() {
+        when(identityClient.currentUserId(JWT)).thenReturn(ADMIN_ID);
+        when(complexes.findById(COMPLEX_ID)).thenReturn(Optional.of(complexWithOrg()));
+        when(memberships.existsByUserIdAndComplex_IdAndRoleAndActiveTrue(ADMIN_ID, COMPLEX_ID, MembershipRole.ADMIN))
+                .thenReturn(true);
+        when(identityClient.createStaffUser(any(), any(), any(), any())).thenReturn(staff(false));
+        doThrow(new ApiException(HttpStatus.BAD_GATEWAY, "Auth0 no asignó el rol"))
+                .when(identityClient).addOrganizationMember(ORG_ID, AUTH0_SUB, "GUARD", true);
+
+        assertThatThrownBy(() -> service().create(COMPLEX_ID, REQUEST, JWT))
+                .isInstanceOf(ApiException.class);
+        verify(identityClient, never()).deactivateUser(eq(GUARD_PUBLIC_ID));
+        verify(creation, never()).create(any(), any());
     }
 
     @Test
