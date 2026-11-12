@@ -92,6 +92,13 @@ public class InboxNotification {
 				channel, priority, dataJson, deepLink, createdAt);
 	}
 
+	public InboxNotification readCopyFor(UUID userId, Instant readAt) {
+		InboxNotification copy = new InboxNotification(UUID.randomUUID(), eventId, complexId, userId, null,
+				title, body, channel, priority, dataJson, deepLink, createdAt);
+		copy.readAt = readAt;
+		return copy;
+	}
+
 	public UUID getId() {
 		return id;
 	}

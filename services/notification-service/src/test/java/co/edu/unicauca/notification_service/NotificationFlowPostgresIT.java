@@ -5,6 +5,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
@@ -21,6 +22,7 @@ import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.data.domain.PageRequest;
 import org.mockito.ArgumentCaptor;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -170,6 +172,30 @@ class NotificationFlowPostgresIT {
 
 		assertThat(await(() -> ownDeliveries(guard.getId()) == 1)).isTrue();
 		assertThat(ownDeliveries(guard.getId())).isEqualTo(1);
+	}
+
+	@Test
+	void readStateOfSharedNotificationIsPerUser() {
+		UUID conjunto = UUID.randomUUID();
+		UUID userA = UUID.randomUUID();
+		UUID userB = UUID.randomUUID();
+		InboxNotification shared = inbox.save(InboxNotification.forConjunto(UUID.randomUUID(), conjunto,
+				"Aviso", "General", "announcements", "HIGH", null, null, Instant.now()));
+		InboxNotification copy = inbox.save(shared.readCopyFor(userA, Instant.now()));
+
+		assertThat(inbox.countUnread(conjunto, userA, "ADMIN")).isZero();
+		assertThat(inbox.countUnread(conjunto, userB, "ADMIN")).isEqualTo(1);
+		assertThat(inbox.findUnreadForUser(conjunto, userA, "ADMIN", PageRequest.of(0, 20)).getTotalElements())
+				.isZero();
+		assertThat(inbox.findUnreadForUser(conjunto, userB, "ADMIN", PageRequest.of(0, 20)).getTotalElements())
+				.isEqualTo(1);
+		assertThat(inbox.findForUser(conjunto, userA, "ADMIN", PageRequest.of(0, 20)).getContent())
+				.extracting(InboxNotification::getId).containsExactly(copy.getId());
+		assertThat(inbox.findForUser(conjunto, userB, "ADMIN", PageRequest.of(0, 20)).getContent())
+				.extracting(InboxNotification::getId).containsExactly(shared.getId());
+		assertThat(inbox.findSharedWithoutCopyForUser(conjunto, userA, "ADMIN")).isEmpty();
+		assertThat(inbox.findSharedWithoutCopyForUser(conjunto, userB, "ADMIN"))
+				.extracting(InboxNotification::getId).containsExactly(shared.getId());
 	}
 
 	private long ownDeliveries(UUID tokenId) {
