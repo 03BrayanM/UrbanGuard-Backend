@@ -68,7 +68,7 @@ public class JoinRequestService {
     @Transactional(readOnly = true)
     public ComplexLookupResponse lookup(String code) {
         String normalizedCode = code.trim().toUpperCase(Locale.ROOT);
-        String hash = hasher.hash(normalizedCode);
+        String hash = hashJoinCode(normalizedCode);
         log.info("Join-code lookup received: length={}", normalizedCode.length());
         return joinCodes.findAll().stream()
                 .filter(j -> j.getStatus() == JoinCodeStatus.ACTIVE && j.isValidAt(Instant.now())
@@ -108,6 +108,15 @@ public class JoinRequestService {
             return requests.saveAndFlush(new JoinRequest(userId, complex, unit, applicantName, applicantEmail));
         } catch (DataIntegrityViolationException ex) {
             throw new ApiException(HttpStatus.CONFLICT, "La solicitud ya existe");
+        }
+    }
+
+    private String hashJoinCode(String code) {
+        try {
+            return hasher.hash(code.toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException ex) {
+            // El formato inválido es un error de la petición, no del servidor.
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Formato de código inválido");
         }
     }
 

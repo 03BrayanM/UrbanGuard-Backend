@@ -286,6 +286,18 @@ class JoinRequestServiceTest {
     }
 
     @Test
+    void lookupShouldReturnBadRequestWhenCodeFormatIsInvalid() {
+        when(hasher.hash("AB"))
+                .thenThrow(new IllegalArgumentException("Formato de código de vinculación inválido"));
+
+        assertThatThrownBy(() -> service.lookup("ab"))
+                .isInstanceOf(ApiException.class)
+                .hasMessageContaining("Formato de código inválido")
+                .satisfies(ex -> assertThat(((ApiException) ex).getStatus()).isEqualTo(HttpStatus.BAD_REQUEST));
+        verify(joinCodes, never()).findAll();
+    }
+
+    @Test
     void lookupShouldThrowNotFoundWhenCodeIsRevoked() {
         ResidentialComplex complex = complexWithOrg("Conjunto Test", "org_test123");
         JoinCode code = new JoinCode(complex, "hash-abc", Instant.now());
