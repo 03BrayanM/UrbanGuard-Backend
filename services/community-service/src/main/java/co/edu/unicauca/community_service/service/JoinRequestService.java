@@ -91,6 +91,11 @@ public class JoinRequestService {
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Conjunto no encontrado"));
         Unit unit = units.findByIdAndComplex_Id(input.unitId(), complex.getId())
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Unidad no pertenece al conjunto"));
+        String suppliedCode = input.codigo() == null ? null : input.codigo().trim();
+        if (suppliedCode != null && !suppliedCode.isEmpty()
+                && !matchesActiveJoinCode(complex.getId(), hashJoinCode(suppliedCode))) {
+            throw new ApiException(HttpStatus.NOT_FOUND, "Código de vinculación inválido");
+        }
         if (memberships.findByUserIdAndComplex_Id(userId, complex.getId()).isPresent()
                 || requests.existsByUserIdAndComplex_IdAndStatus(userId, complex.getId(), JoinRequestStatus.PENDING)) {
             throw new ApiException(HttpStatus.CONFLICT, "El usuario ya tiene una vinculación o solicitud pendiente");
@@ -118,6 +123,13 @@ public class JoinRequestService {
             // El formato inválido es un error de la petición, no del servidor.
             throw new ApiException(HttpStatus.BAD_REQUEST, "Formato de código inválido");
         }
+    }
+
+    private boolean matchesActiveJoinCode(UUID complexId, String hash) {
+        return joinCodes.findByComplex_IdAndStatus(complexId, JoinCodeStatus.ACTIVE)
+                .filter(joinCode -> joinCode.isValidAt(Instant.now()))
+                .map(joinCode -> joinCode.getCodeHash().trim().equals(hash))
+                .orElse(false);
     }
 
     @Transactional(readOnly = true)
