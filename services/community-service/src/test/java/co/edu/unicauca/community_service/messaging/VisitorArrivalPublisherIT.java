@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.time.Duration;
 import java.util.UUID;
 
+import co.edu.unicauca.community_service.service.CommunityEventOutboxPublisher;
 import org.junit.jupiter.api.Test;
 import org.springframework.amqp.core.Binding;
 import org.springframework.amqp.core.BindingBuilder;
@@ -61,6 +62,7 @@ class VisitorArrivalPublisherIT {
     }
 
     @Autowired VisitorArrivalPublisher publisher;
+    @Autowired CommunityEventOutboxPublisher outboxPublisher;
     @Autowired RabbitTemplate rabbitTemplate;
     @Autowired RabbitAdmin rabbitAdmin;
     @Autowired TopicExchange domainEventsExchange;
@@ -76,6 +78,7 @@ class VisitorArrivalPublisherIT {
         UUID creator = UUID.randomUUID();
 
         publisher.publishArrival(complex, invitation, creator, "Ana", 3);
+        outboxPublisher.publishPending();
 
         Object received = rabbitTemplate.receiveAndConvert(queue, Duration.ofSeconds(15).toMillis());
         assertThat(received).isNotNull();
@@ -100,6 +103,7 @@ class VisitorArrivalPublisherIT {
         rabbitAdmin.declareBinding(BindingBuilder.bind(new Queue(queue)).to(domainEventsExchange).with("security.#"));
 
         publisher.publishArrival(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "Luis", 1);
+        outboxPublisher.publishPending();
 
         Object received = rabbitTemplate.receiveAndConvert(queue, Duration.ofSeconds(15).toMillis());
         assertThat(received).isNotNull();

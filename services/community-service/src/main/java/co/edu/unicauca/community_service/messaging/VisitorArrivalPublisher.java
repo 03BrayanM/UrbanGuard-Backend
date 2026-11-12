@@ -5,8 +5,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-import co.edu.unicauca.community_service.config.RabbitProperties;
-import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import co.edu.unicauca.community_service.service.CommunityEventOutboxPublisher;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.ObjectMapper;
 
@@ -23,13 +22,11 @@ public class VisitorArrivalPublisher {
     static final String ROUTING_KEY = "security.visitor.arrived";
     static final String CHANNEL = "visitors";
 
-    private final RabbitTemplate rabbit;
-    private final RabbitProperties props;
+    private final CommunityEventOutboxPublisher outbox;
     private final ObjectMapper mapper;
 
-    public VisitorArrivalPublisher(RabbitTemplate rabbit, RabbitProperties props, ObjectMapper mapper) {
-        this.rabbit = rabbit;
-        this.props = props;
+    public VisitorArrivalPublisher(CommunityEventOutboxPublisher outbox, ObjectMapper mapper) {
+        this.outbox = outbox;
         this.mapper = mapper;
     }
 
@@ -50,7 +47,7 @@ public class VisitorArrivalPublisher {
                         "channel", CHANNEL,
                         "priority", "HIGH"),
                 "data", Map.of("deepLink", "urbanguard://visitors/" + invitationId));
-        rabbit.convertAndSend(props.exchange(), ROUTING_KEY, write(payload));
+        outbox.enqueue(ROUTING_KEY, write(payload));
     }
 
     private String companions(Integer guestCount) {

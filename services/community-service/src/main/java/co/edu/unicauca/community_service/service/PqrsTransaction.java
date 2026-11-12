@@ -10,6 +10,7 @@ import co.edu.unicauca.community_service.entity.Pqrs;
 import co.edu.unicauca.community_service.entity.PqrsIdempotency;
 import co.edu.unicauca.community_service.entity.ResidentialComplex;
 import co.edu.unicauca.community_service.exception.ApiException;
+import co.edu.unicauca.community_service.messaging.PqrsCreatedPublisher;
 import co.edu.unicauca.community_service.repository.MembershipRepository;
 import co.edu.unicauca.community_service.repository.PqrsIdempotencyRepository;
 import co.edu.unicauca.community_service.repository.PqrsRepository;
@@ -24,13 +25,15 @@ public class PqrsTransaction {
     private final MembershipRepository memberships;
     private final PqrsRepository pqrs;
     private final PqrsIdempotencyRepository requests;
+    private final PqrsCreatedPublisher publisher;
 
     public PqrsTransaction(ResidentialComplexRepository complexes, MembershipRepository memberships,
-            PqrsRepository pqrs, PqrsIdempotencyRepository requests) {
+            PqrsRepository pqrs, PqrsIdempotencyRepository requests, PqrsCreatedPublisher publisher) {
         this.complexes = complexes;
         this.memberships = memberships;
         this.pqrs = pqrs;
         this.requests = requests;
+        this.publisher = publisher;
     }
 
     @Transactional
@@ -47,6 +50,7 @@ public class PqrsTransaction {
                 body.type(), body.subject(), body.description(), now));
         requests.saveAndFlush(new PqrsIdempotency(complexId, authorId, key,
                 fingerprint, created.getId(), now));
+        publisher.publish(complex.getId(), created.getId(), now);
         return new CreationResult(CreatePqrsResponse.from(created), true);
     }
 

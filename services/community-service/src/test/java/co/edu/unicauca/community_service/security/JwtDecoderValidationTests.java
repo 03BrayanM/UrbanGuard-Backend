@@ -49,6 +49,7 @@ import co.edu.unicauca.community_service.repository.OwnerTenantRepository;
 import co.edu.unicauca.community_service.repository.ResidentialComplexRepository;
 import co.edu.unicauca.community_service.repository.UnitRepository;
 import co.edu.unicauca.community_service.service.ComplexCreationTransaction;
+import co.edu.unicauca.community_service.service.CommunityEventOutboxPublisher;
 import co.edu.unicauca.community_service.service.ComplexListingService;
 import co.edu.unicauca.community_service.service.ComplexOnboardingService;
 import co.edu.unicauca.community_service.service.JoinCodeService;
@@ -154,6 +155,9 @@ class JwtDecoderValidationTests {
 
 	@MockitoBean
 	private OwnerTenantRepository ownerTenantRepository;
+
+	@MockitoBean
+	private CommunityEventOutboxPublisher communityEventOutboxPublisher;
 
 	private static final String ISSUER = "https://issuer.test/";
 	private static final String AUDIENCE = "urbanguard-test";

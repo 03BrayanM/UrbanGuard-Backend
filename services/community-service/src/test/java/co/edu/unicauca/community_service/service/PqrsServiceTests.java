@@ -1,9 +1,8 @@
 package co.edu.unicauca.community_service.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.Mockito.doThrow;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.time.Clock;
@@ -16,14 +15,20 @@ import co.edu.unicauca.community_service.dto.request.CreatePqrsRequest;
 import co.edu.unicauca.community_service.dto.response.CreatePqrsResponse;
 import co.edu.unicauca.community_service.entity.PqrsStatus;
 import co.edu.unicauca.community_service.entity.PqrsType;
-import co.edu.unicauca.community_service.messaging.PqrsCreatedPublisher;
+import co.edu.unicauca.community_service.exception.ApiException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.amqp.AmqpException;
+import org.postgresql.util.PSQLException;
+import org.postgresql.util.PSQLState;
+import org.springframework.dao.DataIntegrityViolationException;
 
+/**
+ * La creación delega la transacción y el encolado del aviso en
+ * {@link PqrsTransaction}; aquí se cubre la orquestación y la idempotencia.
+ */
 @ExtendWith(MockitoExtension.class)
 class PqrsServiceTests {
 
@@ -37,7 +42,6 @@ class PqrsServiceTests {
     @Mock IdentityClient identity;
     @Mock PqrsFingerprint fingerprint;
     @Mock PqrsTransaction transaction;
-    @Mock PqrsCreatedPublisher publisher;
 
     private final CreatePqrsRequest request =
             new CreatePqrsRequest(PqrsType.PETITION, "Asunto", "Descripción");
@@ -48,41 +52,60 @@ class PqrsServiceTests {
 
     @BeforeEach
     void setUp() {
-        service = new PqrsService(identity, fingerprint, transaction, publisher,
+        service = new PqrsService(identity, fingerprint, transaction,
                 Clock.fixed(CREATED_AT, ZoneOffset.UTC));
-        when(identity.currentUserId(BEARER)).thenReturn(AUTHOR_ID);
-        when(fingerprint.hash(request)).thenReturn("fingerprint");
     }
 
     @Test
-    void publishesOnlyWhenTransactionCreatedANewPqrs() {
+    void returnsTheResponseWhenTheTransactionCreatesANewPqrs() {
+        givenAuthorAndFingerprint();
         when(transaction.create(COMPLEX_ID, AUTHOR_ID, IDEMPOTENCY_KEY, "fingerprint", request, CREATED_AT))
                 .thenReturn(new PqrsTransaction.CreationResult(response, true));
 
         assertThat(service.create(COMPLEX_ID, IDEMPOTENCY_KEY, request, BEARER)).isEqualTo(response);
-
-        verify(publisher).publish(COMPLEX_ID, PQRS_ID, CREATED_AT);
     }
 
     @Test
-    void idempotentReplayDoesNotPublishAgain() {
+    void idempotentReplayReturnsTheOriginalResponse() {
+        givenAuthorAndFingerprint();
         when(transaction.create(COMPLEX_ID, AUTHOR_ID, IDEMPOTENCY_KEY, "fingerprint", request, CREATED_AT))
                 .thenReturn(new PqrsTransaction.CreationResult(response, false));
 
         assertThat(service.create(COMPLEX_ID, IDEMPOTENCY_KEY, request, BEARER)).isEqualTo(response);
-
-        verify(publisher, never()).publish(COMPLEX_ID, PQRS_ID, CREATED_AT);
     }
 
     @Test
-    void brokerFailureDoesNotChangeTheSuccessfulCreationResult() {
+    void invalidIdempotencyKeyIsRejectedBeforeTouchingTheDatabase() {
+        assertThatThrownBy(() -> service.create(COMPLEX_ID, "con espacios", request, BEARER))
+                .isInstanceOf(ApiException.class)
+                .hasMessageContaining("Idempotency-Key inválida");
+
+        verifyNoInteractions(identity, fingerprint, transaction);
+    }
+
+    @Test
+    void nonKeyIntegrityFailureIsRethrown() {
+        givenAuthorAndFingerprint();
         when(transaction.create(COMPLEX_ID, AUTHOR_ID, IDEMPOTENCY_KEY, "fingerprint", request, CREATED_AT))
-                .thenReturn(new PqrsTransaction.CreationResult(response, true));
-        doThrow(new AmqpException("broker no disponible"))
-                .when(publisher).publish(COMPLEX_ID, PQRS_ID, CREATED_AT);
+                .thenThrow(new DataIntegrityViolationException("otro", new RuntimeException("boom")));
 
-        assertThat(service.create(COMPLEX_ID, IDEMPOTENCY_KEY, request, BEARER)).isEqualTo(response);
+        assertThatThrownBy(() -> service.create(COMPLEX_ID, IDEMPOTENCY_KEY, request, BEARER))
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
 
-        verify(publisher).publish(COMPLEX_ID, PQRS_ID, CREATED_AT);
+    @Test
+    void psqlFailureWithoutServerMessageIsRethrown() {
+        givenAuthorAndFingerprint();
+        when(transaction.create(COMPLEX_ID, AUTHOR_ID, IDEMPOTENCY_KEY, "fingerprint", request, CREATED_AT))
+                .thenThrow(new DataIntegrityViolationException("psql",
+                        new PSQLException("sin mensaje", PSQLState.UNIQUE_VIOLATION)));
+
+        assertThatThrownBy(() -> service.create(COMPLEX_ID, IDEMPOTENCY_KEY, request, BEARER))
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    private void givenAuthorAndFingerprint() {
+        when(identity.currentUserId(BEARER)).thenReturn(AUTHOR_ID);
+        when(fingerprint.hash(request)).thenReturn("fingerprint");
     }
 }

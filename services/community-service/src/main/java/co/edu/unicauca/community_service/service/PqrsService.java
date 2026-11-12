@@ -9,9 +9,6 @@ import co.edu.unicauca.community_service.client.IdentityClient;
 import co.edu.unicauca.community_service.dto.request.CreatePqrsRequest;
 import co.edu.unicauca.community_service.dto.response.CreatePqrsResponse;
 import co.edu.unicauca.community_service.exception.ApiException;
-import co.edu.unicauca.community_service.messaging.PqrsCreatedPublisher;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.postgresql.util.PSQLException;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -20,21 +17,16 @@ import org.springframework.stereotype.Service;
 
 @Service
 public class PqrsService {
-    private static final Logger log = LoggerFactory.getLogger(PqrsService.class);
-
     private final IdentityClient identity;
     private final PqrsFingerprint fingerprint;
     private final PqrsTransaction transaction;
-    private final PqrsCreatedPublisher publisher;
     private final Clock clock;
 
     public PqrsService(IdentityClient identity, PqrsFingerprint fingerprint,
-            PqrsTransaction transaction, PqrsCreatedPublisher publisher,
-            @Qualifier("pqrsClock") Clock clock) {
+            PqrsTransaction transaction, @Qualifier("pqrsClock") Clock clock) {
         this.identity = identity;
         this.fingerprint = fingerprint;
         this.transaction = transaction;
-        this.publisher = publisher;
         this.clock = clock;
     }
 
@@ -54,13 +46,6 @@ public class PqrsService {
             }
             // A failed JPA flush invalidates its transaction. Read only after rollback.
             result = transaction.replayAfterConcurrentInsert(complexId, authorId, key, hash);
-        }
-        if (result.created()) {
-            try {
-                publisher.publish(complexId, result.response().id(), result.response().createdAt());
-            } catch (RuntimeException ex) {
-                log.warn("No se pudo publicar el aviso de creación de la PQRS {}", result.response().id(), ex);
-            }
         }
         return result.response();
     }

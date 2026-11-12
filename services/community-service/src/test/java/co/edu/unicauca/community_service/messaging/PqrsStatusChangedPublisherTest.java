@@ -3,6 +3,8 @@ package co.edu.unicauca.community_service.messaging;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -12,16 +14,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-import co.edu.unicauca.community_service.config.RabbitProperties;
 import co.edu.unicauca.community_service.entity.Pqrs;
 import co.edu.unicauca.community_service.entity.PqrsStatus;
+import co.edu.unicauca.community_service.service.CommunityEventOutboxPublisher;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import tools.jackson.databind.ObjectMapper;
 
 /**
@@ -33,7 +34,6 @@ import tools.jackson.databind.ObjectMapper;
 @ExtendWith(MockitoExtension.class)
 class PqrsStatusChangedPublisherTest {
 
-    private static final String EXCHANGE = "urbanguard.events";
     private static final String SERIALIZED = "{\"eventType\":\"community.pqrs.status_changed\"}";
     private static final UUID COMPLEX = UUID.randomUUID();
     private static final UUID PQRS_ID = UUID.randomUUID();
@@ -42,14 +42,14 @@ class PqrsStatusChangedPublisherTest {
     private static final Instant NOW = Instant.parse("2026-10-30T18:00:00Z");
     private static final String SUBJECT = "Fuga de agua en el pasillo";
 
-    @Mock RabbitTemplate rabbit;
+    @Mock CommunityEventOutboxPublisher outbox;
     @Mock ObjectMapper mapper;
 
     private PqrsStatusChangedPublisher publisher;
 
     @BeforeEach
     void setUp() {
-        publisher = new PqrsStatusChangedPublisher(rabbit, new RabbitProperties(EXCHANGE), mapper);
+        publisher = new PqrsStatusChangedPublisher(outbox, mapper);
     }
 
     @Test
@@ -80,7 +80,7 @@ class PqrsStatusChangedPublisherTest {
         assertThat(data.get("status")).isEqualTo("RESOLVED");
         assertThat(data.get("previousStatus")).isEqualTo("SUBMITTED");
 
-        verify(rabbit).convertAndSend(EXCHANGE, "community.pqrs.status_changed", SERIALIZED);
+        verify(outbox).enqueue("community.pqrs.status_changed", SERIALIZED);
     }
 
     @Test
@@ -101,7 +101,7 @@ class PqrsStatusChangedPublisherTest {
         publisher.publish(COMPLEX, PQRS_ID, AUTHOR, transition(PqrsStatus.SUBMITTED, PqrsStatus.IN_PROGRESS),
                 SUBJECT);
 
-        verifyNoInteractions(rabbit, mapper);
+        verifyNoInteractions(outbox, mapper);
     }
 
     @Test
@@ -109,7 +109,7 @@ class PqrsStatusChangedPublisherTest {
         publisher.publish(COMPLEX, PQRS_ID, AUTHOR,
                 transition(PqrsStatus.IN_PROGRESS, PqrsStatus.IN_PROGRESS), SUBJECT);
 
-        verifyNoInteractions(rabbit, mapper);
+        verifyNoInteractions(outbox, mapper);
     }
 
     @Test
@@ -146,8 +146,7 @@ class PqrsStatusChangedPublisherTest {
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("No se pudo serializar el evento de cambio de estado de PQRS");
 
-        verify(rabbit, org.mockito.Mockito.never())
-                .convertAndSend(any(String.class), any(String.class), any(Object.class));
+        verify(outbox, never()).enqueue(anyString(), anyString());
     }
 
     private static Pqrs.Transition transition(PqrsStatus from, PqrsStatus to) {

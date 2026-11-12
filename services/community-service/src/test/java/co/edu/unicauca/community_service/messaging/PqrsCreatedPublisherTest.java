@@ -4,38 +4,37 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.time.Instant;
 import java.util.UUID;
 
-import co.edu.unicauca.community_service.config.RabbitProperties;
+import co.edu.unicauca.community_service.service.CommunityEventOutboxPublisher;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 @ExtendWith(MockitoExtension.class)
 class PqrsCreatedPublisherTest {
 
-    private static final String EXCHANGE = "urbanguard.events";
     private static final UUID COMPLEX_ID = UUID.randomUUID();
     private static final UUID PQRS_ID = UUID.randomUUID();
     private static final Instant CREATED_AT = Instant.parse("2026-11-01T14:00:00Z");
 
-    @Mock RabbitTemplate rabbit;
+    @Mock CommunityEventOutboxPublisher outbox;
     @Mock ObjectMapper mapper;
 
     private PqrsCreatedPublisher publisher;
 
     @BeforeEach
     void setUp() {
-        publisher = new PqrsCreatedPublisher(rabbit, new RabbitProperties(EXCHANGE), mapper);
+        publisher = new PqrsCreatedPublisher(outbox, mapper);
     }
 
     @Test
@@ -60,7 +59,7 @@ class PqrsCreatedPublisherTest {
                 .isEqualTo("urbanguard://pqrs/admin/" + PQRS_ID);
         assertThat(payload.toString()).doesNotContain("description", "Detalle privado");
 
-        verify(rabbit).convertAndSend(EXCHANGE, "community.pqrs.created", "serialized-event");
+        verify(outbox).enqueue("community.pqrs.created", "serialized-event");
     }
 
     @Test
@@ -71,6 +70,6 @@ class PqrsCreatedPublisherTest {
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("No se pudo serializar el evento de creación de PQRS");
 
-        org.mockito.Mockito.verifyNoInteractions(rabbit);
+        verifyNoInteractions(outbox);
     }
 }

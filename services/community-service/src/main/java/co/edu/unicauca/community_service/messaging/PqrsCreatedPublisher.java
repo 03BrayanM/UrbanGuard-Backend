@@ -4,8 +4,7 @@ import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
 
-import co.edu.unicauca.community_service.config.RabbitProperties;
-import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import co.edu.unicauca.community_service.service.CommunityEventOutboxPublisher;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.ObjectMapper;
 
@@ -21,13 +20,11 @@ public class PqrsCreatedPublisher {
     static final String ROUTING_KEY = EVENT_TYPE;
     static final String CHANNEL = "pqrs";
 
-    private final RabbitTemplate rabbit;
-    private final RabbitProperties props;
+    private final CommunityEventOutboxPublisher outbox;
     private final ObjectMapper mapper;
 
-    public PqrsCreatedPublisher(RabbitTemplate rabbit, RabbitProperties props, ObjectMapper mapper) {
-        this.rabbit = rabbit;
-        this.props = props;
+    public PqrsCreatedPublisher(CommunityEventOutboxPublisher outbox, ObjectMapper mapper) {
+        this.outbox = outbox;
         this.mapper = mapper;
     }
 
@@ -46,7 +43,7 @@ public class PqrsCreatedPublisher {
                 "data", Map.of(
                         "deepLink", "urbanguard://pqrs/admin/" + pqrsId,
                         "pqrsId", pqrsId.toString()));
-        rabbit.convertAndSend(props.exchange(), ROUTING_KEY, write(payload));
+        outbox.enqueue(ROUTING_KEY, write(payload));
     }
 
     private String write(Map<String, Object> payload) {

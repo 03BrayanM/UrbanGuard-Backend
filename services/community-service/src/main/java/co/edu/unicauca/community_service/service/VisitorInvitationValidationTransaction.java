@@ -13,6 +13,7 @@ import co.edu.unicauca.community_service.entity.MembershipRole;
 import co.edu.unicauca.community_service.entity.VisitorInvitationStatus;
 import co.edu.unicauca.community_service.exception.ApiException;
 import co.edu.unicauca.community_service.exception.VisitorInvitationValidationException;
+import co.edu.unicauca.community_service.messaging.VisitorArrivalPublisher;
 import co.edu.unicauca.community_service.repository.MembershipRepository;
 import co.edu.unicauca.community_service.repository.ResidentialComplexRepository;
 import co.edu.unicauca.community_service.repository.VisitorInvitationRepository;
@@ -33,11 +34,12 @@ public class VisitorInvitationValidationTransaction {
     private final StrictRequestParser parser;
     private final ObjectMapper objectMapper;
     private final Clock clock;
+    private final VisitorArrivalPublisher arrivals;
 
     public VisitorInvitationValidationTransaction(ResidentialComplexRepository complexes,
             MembershipRepository memberships, VisitorInvitationRepository invitations,
             VisitorInvitationTokenHasher hasher, StrictRequestParser parser, ObjectMapper objectMapper,
-            Clock visitorInvitationClock) {
+            Clock visitorInvitationClock, VisitorArrivalPublisher arrivals) {
         this.complexes = complexes;
         this.memberships = memberships;
         this.invitations = invitations;
@@ -45,6 +47,7 @@ public class VisitorInvitationValidationTransaction {
         this.parser = parser;
         this.objectMapper = objectMapper;
         this.clock = visitorInvitationClock;
+        this.arrivals = arrivals;
     }
 
     @Transactional
@@ -75,6 +78,8 @@ public class VisitorInvitationValidationTransaction {
         if (updated != 1) {
             throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "No fue posible validar la invitación");
         }
+        arrivals.publishArrival(complexId, invitation.getId(), invitation.getCreatorUserId(),
+                invitation.getVisitorName(), invitation.getGuestCount());
         return new ValidationResult(
                 new VisitorInvitationValidationResponse(invitation.getId(), invitation.getVisitorName(),
                         invitation.getGuestCount(), invitation.getVisitDate(), VisitorInvitationStatus.USED, usedAt),

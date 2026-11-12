@@ -296,7 +296,7 @@ class JoinCodePostgresTests {
         assertThatThrownBy(() -> jdbc.update(insert, UUID.randomUUID(), complex.getId(), "a".repeat(64),
                 "ACTIVE", timestamp(now), timestamp(now.plusSeconds(1800)), null)).isInstanceOf(DataIntegrityViolationException.class);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM flyway_schema_history WHERE success = true", Integer.class))
-                .isEqualTo(17);
+                .isEqualTo(18);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM pg_indexes WHERE tablename='join_codes' "
                 + "AND indexname='uq_join_codes_active_complex'", Integer.class)).isEqualTo(1);
     }

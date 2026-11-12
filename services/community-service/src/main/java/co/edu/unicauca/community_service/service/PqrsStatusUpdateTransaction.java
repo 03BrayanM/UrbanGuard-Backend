@@ -8,6 +8,7 @@ import co.edu.unicauca.community_service.entity.Pqrs;
 import co.edu.unicauca.community_service.entity.PqrsStatus;
 import co.edu.unicauca.community_service.entity.PqrsStatusHistory;
 import co.edu.unicauca.community_service.exception.ApiException;
+import co.edu.unicauca.community_service.messaging.PqrsStatusChangedPublisher;
 import co.edu.unicauca.community_service.repository.PqrsRepository;
 import co.edu.unicauca.community_service.repository.PqrsStatusHistoryRepository;
 import org.springframework.http.HttpStatus;
@@ -26,10 +27,13 @@ public class PqrsStatusUpdateTransaction {
 
     private final PqrsRepository pqrs;
     private final PqrsStatusHistoryRepository history;
+    private final PqrsStatusChangedPublisher publisher;
 
-    public PqrsStatusUpdateTransaction(PqrsRepository pqrs, PqrsStatusHistoryRepository history) {
+    public PqrsStatusUpdateTransaction(PqrsRepository pqrs, PqrsStatusHistoryRepository history,
+            PqrsStatusChangedPublisher publisher) {
         this.pqrs = pqrs;
         this.history = history;
+        this.publisher = publisher;
     }
 
     @Transactional
@@ -39,6 +43,9 @@ public class PqrsStatusUpdateTransaction {
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "PQRS no encontrada"));
         Pqrs.Transition transition = found.transitionTo(target, response, adminId, now);
         history.saveAndFlush(PqrsStatusHistory.from(found.getId(), transition));
+        if (!found.getAuthorId().equals(adminId)) {
+            publisher.publish(complexId, found.getId(), found.getAuthorId(), transition, found.getSubject());
+        }
         List<PqrsStatusHistory> entries = history.findByPqrsIdOrderByCreatedAtAscIdAsc(found.getId());
         return new Result(found, entries, transition);
     }
