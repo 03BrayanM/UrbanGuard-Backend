@@ -33,11 +33,6 @@ class CommunityAuthorizationClientTest {
                     + exchange.getRequestHeaders().getFirst("X-Internal-Key") + " " + body);
             sendResponse(exchange);
         });
-        server.createContext("/api/complexes", exchange -> {
-            received.set(exchange.getRequestMethod() + " " + exchange.getRequestURI() + " "
-                    + exchange.getRequestHeaders().getFirst("Authorization"));
-            sendResponse(exchange);
-        });
         server.start();
     }
 
@@ -113,37 +108,43 @@ class CommunityAuthorizationClientTest {
     }
 
     @Test
-    void requiresAnActiveResidentInTheSelectedUnit() {
+    void validatesPackageRecipientThroughInternalEndpoint() {
         UUID complex = UUID.randomUUID();
         UUID unit = UUID.randomUUID();
         UUID resident = UUID.randomUUID();
         status.set(200);
-        response.set("[{\"id\":\"" + unit + "\",\"identifier\":\"101\",\"residents\":["
-                + "{\"userId\":\"" + resident + "\",\"fullName\":\"Ana Pérez\",\"active\":true}]}]");
+        response.set("{\"authorized\":true}");
 
         client().requireActiveResident(complex, "Bearer token", unit, resident, "Ana Pérez");
 
         assertThat(received.get()).contains(
-                "GET /api/complexes/" + complex + "/census?estado=activos", "Bearer token");
+                "POST /internal/complexes/" + complex + "/package-recipient-authorizations",
+                "Bearer token", "test-key", unit.toString(), resident.toString());
     }
 
     @Test
-    void acceptsAnActiveOwnerTenantWithoutUserId() {
-        UUID unit = UUID.randomUUID();
-        UUID ownerTenant = UUID.randomUUID();
+    void rejectsNegativeRecipientValidationWithGenericForbidden() {
         status.set(200);
-        response.set("[{\"id\":\"" + unit + "\",\"identifier\":\"101\",\"residents\":["
-                + "{\"ownerTenantId\":\"" + ownerTenant + "\",\"fullName\":\"Ana Pérez\",\"active\":true}]}]");
+        response.set("{\"authorized\":false}");
 
-        client().requireActiveResident(UUID.randomUUID(), "Bearer token", unit, null, "ana pérez");
+        assertThatThrownBy(() -> client().requireActiveResident(
+                UUID.randomUUID(), "Bearer token", UUID.randomUUID(), UUID.randomUUID(), "Ana Pérez"))
+                .isInstanceOfSatisfying(CheckpointApiException.class, ex -> {
+                    assertThat(ex.status()).isEqualTo(HttpStatus.FORBIDDEN);
+                    assertThat(ex.getMessage()).isEqualTo("No se pudo validar el destinatario");
+                });
     }
 
     @Test
-    void rejectsMissingOrUnmatchedResidentSelection() {
+    void rejectsMissingRecipientSelection() {
         UUID unit = UUID.randomUUID();
         UUID resident = UUID.randomUUID();
         assertThatThrownBy(() -> client().requireActiveResident(
                 UUID.randomUUID(), "Bearer token", null, resident, "Ana"))
+                .isInstanceOfSatisfying(CheckpointApiException.class,
+                        ex -> assertThat(ex.status()).isEqualTo(HttpStatus.BAD_REQUEST));
+        assertThatThrownBy(() -> client().requireActiveResident(
+                UUID.randomUUID(), "Bearer token", unit, null, "Ana"))
                 .isInstanceOfSatisfying(CheckpointApiException.class,
                         ex -> assertThat(ex.status()).isEqualTo(HttpStatus.BAD_REQUEST));
         assertThatThrownBy(() -> client().requireActiveResident(
@@ -154,64 +155,52 @@ class CommunityAuthorizationClientTest {
                 UUID.randomUUID(), "Bearer token", unit, resident, " "))
                 .isInstanceOfSatisfying(CheckpointApiException.class,
                         ex -> assertThat(ex.status()).isEqualTo(HttpStatus.BAD_REQUEST));
-
-        status.set(200);
-        response.set("[{\"id\":\"" + unit + "\",\"identifier\":\"101\",\"residents\":["
-                + "{\"userId\":\"" + resident + "\",\"fullName\":\"Ana Pérez\",\"active\":false}]}]");
-        assertThatThrownBy(() -> client().requireActiveResident(
-                UUID.randomUUID(), "Bearer token", unit, resident, "Ana Pérez"))
-                .isInstanceOfSatisfying(CheckpointApiException.class,
-                        ex -> assertThat(ex.status()).isEqualTo(HttpStatus.BAD_REQUEST));
-        response.set("[{\"id\":\"" + UUID.randomUUID() + "\",\"identifier\":\"102\",\"residents\":[]},"
-                + "{\"id\":\"" + unit + "\",\"identifier\":\"101\",\"residents\":["
-                + "{\"userId\":\"" + resident + "\",\"fullName\":\"Ana Pérez\",\"active\":true}]}]");
-        assertThatThrownBy(() -> client().requireActiveResident(
-                UUID.randomUUID(), "Bearer token", unit, resident, "Nombre distinto"))
-                .isInstanceOfSatisfying(CheckpointApiException.class,
-                        ex -> assertThat(ex.status()).isEqualTo(HttpStatus.BAD_REQUEST));
-        assertThatThrownBy(() -> client().requireActiveResident(
-                UUID.randomUUID(), "Bearer token", UUID.randomUUID(), resident, "Ana Pérez"))
-                .isInstanceOfSatisfying(CheckpointApiException.class,
-                        ex -> assertThat(ex.status()).isEqualTo(HttpStatus.BAD_REQUEST));
-        response.set("[{\"id\":\"" + unit + "\",\"identifier\":\"101\",\"residents\":["
-                + "{\"fullName\":\"Ana Pérez\",\"active\":true}]}]");
-        assertThatThrownBy(() -> client().requireActiveResident(
-                UUID.randomUUID(), "Bearer token", unit, null, "Ana Pérez"))
-                .isInstanceOfSatisfying(CheckpointApiException.class,
-                        ex -> assertThat(ex.status()).isEqualTo(HttpStatus.BAD_REQUEST));
     }
 
     @Test
-    void mapsCensusAuthorizationAndUpstreamErrors() {
+    void failsClosedWhenCommunityFailsOrIsUnavailable() {
+        UUID complex = UUID.randomUUID();
         UUID unit = UUID.randomUUID();
         UUID resident = UUID.randomUUID();
-        for (int[] error : new int[][] {{401, 401}, {403, 403}, {500, 502}}) {
-            status.set(error[0]);
+        for (int code : new int[] {401, 403, 500}) {
+            status.set(code);
             response.set("{}");
             assertThatThrownBy(() -> client().requireActiveResident(
-                    UUID.randomUUID(), "Bearer token", unit, resident, "Ana"))
+                    complex, "Bearer token", unit, resident, "Ana"))
                     .isInstanceOfSatisfying(CheckpointApiException.class,
-                            ex -> assertThat(ex.status().value()).isEqualTo(error[1]));
+                            ex -> assertThat(ex.status()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE));
         }
+        assertThatThrownBy(() -> new CommunityAuthorizationClient("http://127.0.0.1:1", "test-key")
+                .requireActiveResident(complex, "Bearer token", unit, resident, "Ana"))
+                .isInstanceOfSatisfying(CheckpointApiException.class,
+                        ex -> assertThat(ex.status()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE));
     }
 
     @Test
-    void rejectsInvalidCensusPayloadAndUnavailableCommunity() {
-        UUID unit = UUID.randomUUID();
-        UUID resident = UUID.randomUUID();
+    void failsClosedOnInvalidRecipientValidationResponse() {
         status.set(200);
         response.set("null");
         assertThatThrownBy(() -> client().requireActiveResident(
-                UUID.randomUUID(), "Bearer token", unit, resident, "Ana"))
+                UUID.randomUUID(), "Bearer token", UUID.randomUUID(), UUID.randomUUID(), "Ana"))
                 .isInstanceOfSatisfying(CheckpointApiException.class,
-                        ex -> assertThat(ex.status()).isEqualTo(HttpStatus.BAD_GATEWAY));
-        response.set("[{\"id\":\"" + unit + "\",\"identifier\":\"101\",\"residents\":null}]");
+                        ex -> assertThat(ex.status()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE));
+        response.set("{}");
         assertThatThrownBy(() -> client().requireActiveResident(
-                UUID.randomUUID(), "Bearer token", unit, resident, "Ana"))
+                UUID.randomUUID(), "Bearer token", UUID.randomUUID(), UUID.randomUUID(), "Ana"))
                 .isInstanceOfSatisfying(CheckpointApiException.class,
-                        ex -> assertThat(ex.status()).isEqualTo(HttpStatus.BAD_GATEWAY));
-        assertThatThrownBy(() -> new CommunityAuthorizationClient("http://127.0.0.1:1", "test-key")
-                .requireActiveResident(UUID.randomUUID(), "Bearer token", unit, resident, "Ana"))
+                        ex -> assertThat(ex.status()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE));
+        response.set("not-json");
+        assertThatThrownBy(() -> client().requireActiveResident(
+                UUID.randomUUID(), "Bearer token", UUID.randomUUID(), UUID.randomUUID(), "Ana"))
+                .isInstanceOfSatisfying(CheckpointApiException.class,
+                        ex -> assertThat(ex.status()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE));
+    }
+
+    @Test
+    void refusesMissingInternalKeyForRecipientValidation() {
+        assertThatThrownBy(() -> new CommunityAuthorizationClient("http://localhost:1", "")
+                .requireActiveResident(
+                        UUID.randomUUID(), "Bearer token", UUID.randomUUID(), UUID.randomUUID(), "Ana"))
                 .isInstanceOfSatisfying(CheckpointApiException.class,
                         ex -> assertThat(ex.status()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE));
     }

@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -92,6 +93,28 @@ class PackageControllerTest {
         verify(authorization).requireActiveResident(COMPLEX_ID, "Bearer token", UNIT_ID, RESIDENT_ID, "Ana Pérez");
         verify(imageValidator).validate(image);
         verify(media).upload(any(byte[].class), anyString());
+    }
+
+    @Test
+    void doesNotPersistWhenRecipientValidationIsRejected() {
+        doThrow(new CheckpointApiException(HttpStatus.FORBIDDEN, "No se pudo validar el destinatario"))
+                .when(authorization).requireActiveResident(any(), any(), any(), any(), any());
+
+        assertThatThrownBy(() -> controller.register(COMPLEX_ID, ACTOR_ID, "Bearer token", request(), null))
+                .isInstanceOfSatisfying(CheckpointApiException.class,
+                        ex -> assertThat(ex.status()).isEqualTo(HttpStatus.FORBIDDEN));
+        verifyNoInteractions(service, media, imageValidator);
+    }
+
+    @Test
+    void doesNotPersistWhenCommunityIsUnavailable() {
+        doThrow(new CheckpointApiException(HttpStatus.SERVICE_UNAVAILABLE, "Validación de residente no disponible"))
+                .when(authorization).requireActiveResident(any(), any(), any(), any(), any());
+
+        assertThatThrownBy(() -> controller.register(COMPLEX_ID, ACTOR_ID, "Bearer token", request(), null))
+                .isInstanceOfSatisfying(CheckpointApiException.class,
+                        ex -> assertThat(ex.status()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE));
+        verifyNoInteractions(service, media, imageValidator);
     }
 
     @Test

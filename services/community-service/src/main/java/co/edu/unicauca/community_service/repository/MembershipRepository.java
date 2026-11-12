@@ -30,6 +30,8 @@ public interface MembershipRepository extends JpaRepository<Membership, UUID> {
             @Param("role") MembershipRole role);
     boolean existsByUserIdAndComplex_IdAndRoleAndActiveTrue(
             UUID userId, UUID complexId, MembershipRole role);
+    boolean existsByUserIdAndComplex_IdAndRoleAndActiveTrueAndUnitReference_Id(
+            UUID userId, UUID complexId, MembershipRole role, UUID unitId);
     boolean existsByUserIdAndComplex_IdAndRole(UUID userId, UUID complexId, MembershipRole role);
     boolean existsByUserIdAndRole(UUID userId, MembershipRole role);
 
