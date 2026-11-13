@@ -68,7 +68,41 @@ class PatrolShiftServiceTest {
             assertThat(round.status()).isEqualTo("INCOMPLETE");
             assertThat(round.reason()).isEqualTo("NOT_PERFORMED");
             assertThat(round.guard()).isNull();
+            assertThat(round.occurrenceId()).isNotNull();
         });
+    }
+
+    @Test
+    void detailIncludesIncidentsOnlyWithTheirOccurrence() {
+        PatrolShiftRepository repository = mock(PatrolShiftRepository.class);
+        RoundFacts expected = round("2026-10-31T08:00:00Z", GUARD,
+                "2026-10-31T08:01:00Z", null, 2, 1, null);
+        when(repository.range(eq(COMPLEX), any(), any())).thenReturn(List.of(expected));
+        when(repository.incidents(eq(COMPLEX), any())).thenReturn(List.of(
+                new PatrolShiftRepository.IncidentFacts(expected.occurrenceId(), UUID.randomUUID(),
+                        "SECURITY", "Puerta abierta", Instant.parse("2026-10-31T08:10:00Z"),
+                        "Ana Guard")));
+
+        var detail = service(repository).detail(COMPLEX, "NIGHT", SHIFT_DATE);
+
+        assertThat(detail.rounds()).singleElement().satisfies(round -> {
+            assertThat(round.incidents()).singleElement().satisfies(incident -> {
+                assertThat(incident.category()).isEqualTo("SECURITY");
+                assertThat(incident.description()).isEqualTo("Puerta abierta");
+                assertThat(incident.guardName()).isEqualTo("Ana Guard");
+            });
+        });
+    }
+
+    @Test
+    void detailWithoutScheduledRoundsReturnsNotFound() {
+        PatrolShiftRepository repository = mock(PatrolShiftRepository.class);
+        when(repository.range(eq(COMPLEX), any(), any())).thenReturn(List.of());
+
+        assertThatThrownBy(() -> service(repository).detail(COMPLEX, "NIGHT", SHIFT_DATE))
+                .isInstanceOf(PatrolApiException.class)
+                .hasMessage("Turno no encontrado");
+        verify(repository, never()).incidents(eq(COMPLEX), any());
     }
 
     @Test
@@ -86,6 +120,38 @@ class PatrolShiftServiceTest {
             assertThat(summary.shiftType()).isEqualTo("DAY");
             assertThat(summary.goalMet()).isFalse();
         });
+    }
+
+    @Test
+    void listFiltersByPendingOrClosedStatus() {
+        PatrolShiftRepository repository = mock(PatrolShiftRepository.class);
+        when(repository.range(eq(COMPLEX), any(), any())).thenReturn(List.of(
+                round("2026-10-30T12:00:00Z", GUARD, "2026-10-30T13:00:00Z",
+                        "2026-10-30T13:00:00Z", 4, 4, null),
+                round("2026-10-31T12:00:00Z", GUARD, null, null, 2, 0, null)));
+
+        var pending = service(repository).list(COMPLEX, SHIFT_DATE,
+                SHIFT_DATE.plusDays(1), null, false, "PENDING");
+        var closed = service(repository).list(COMPLEX, SHIFT_DATE,
+                SHIFT_DATE.plusDays(1), null, false, "CLOSED");
+
+        assertThat(pending).singleElement().satisfies(summary -> {
+            assertThat(summary.status()).isEqualTo("PENDING");
+            assertThat(summary.date()).isEqualTo(SHIFT_DATE.plusDays(1));
+        });
+        assertThat(closed).singleElement().satisfies(summary ->
+                assertThat(summary.status()).isEqualTo("CLOSED"));
+    }
+
+    @Test
+    void rejectsUnknownShiftStatus() {
+        PatrolShiftRepository repository = mock(PatrolShiftRepository.class);
+
+        assertThatThrownBy(() -> service(repository).list(
+                COMPLEX, SHIFT_DATE, SHIFT_DATE, null, false, "UNKNOWN"))
+                .isInstanceOf(PatrolApiException.class)
+                .hasMessage("Estado de turno inválido");
+        verify(repository, never()).range(eq(COMPLEX), any(), any());
     }
 
     @Test

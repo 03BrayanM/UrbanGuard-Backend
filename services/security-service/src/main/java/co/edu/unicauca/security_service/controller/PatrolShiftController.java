@@ -39,8 +39,9 @@ public class PatrolShiftController {
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
             @RequestParam(required = false) UUID guardId,
-            @RequestParam(defaultValue = "false") boolean onlyIncomplete) {
-        return service.list(complexId, from, to, guardId, onlyIncomplete);
+            @RequestParam(defaultValue = "false") boolean onlyIncomplete,
+            @RequestParam(required = false) String status) {
+        return service.list(complexId, from, to, guardId, onlyIncomplete, status);
     }
 
     @GetMapping("/patrol-shifts/detail")

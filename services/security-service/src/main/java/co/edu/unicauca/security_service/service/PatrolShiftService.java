@@ -3,6 +3,7 @@ package co.edu.unicauca.security_service.service;
 import co.edu.unicauca.security_service.dto.response.PatrolGuardRefResponse;
 import co.edu.unicauca.security_service.dto.response.PatrolGuardSummaryResponse;
 import co.edu.unicauca.security_service.dto.response.PatrolShiftDetailResponse;
+import co.edu.unicauca.security_service.dto.response.PatrolShiftIncidentResponse;
 import co.edu.unicauca.security_service.dto.response.PatrolShiftRoundResponse;
 import co.edu.unicauca.security_service.dto.response.PatrolShiftSummaryResponse;
 import co.edu.unicauca.security_service.exception.PatrolApiException;
@@ -39,7 +40,14 @@ public class PatrolShiftService {
     @Transactional(readOnly = true)
     public List<PatrolShiftSummaryResponse> list(UUID complexId, LocalDate from, LocalDate to,
             UUID guardId, boolean onlyIncomplete) {
+        return list(complexId, from, to, guardId, onlyIncomplete, null);
+    }
+
+    @Transactional(readOnly = true)
+    public List<PatrolShiftSummaryResponse> list(UUID complexId, LocalDate from, LocalDate to,
+            UUID guardId, boolean onlyIncomplete, String status) {
         validateRange(from, to);
+        validateStatus(status);
         List<RoundFacts> rounds = roundsForRange(complexId, from, to);
         Map<ShiftKey, List<RoundFacts>> grouped = rounds.stream()
                 .collect(Collectors.groupingBy(PatrolShiftService::shiftKey));
@@ -50,6 +58,7 @@ public class PatrolShiftService {
                         .anyMatch(round -> guardId.equals(round.guardId())))
                 .map(entry -> summary(entry.getKey(), entry.getValue(), now))
                 .filter(value -> !onlyIncomplete || Boolean.FALSE.equals(value.goalMet()))
+                .filter(value -> status == null || status.equals(value.status()))
                 .sorted(Comparator.comparing(PatrolShiftSummaryResponse::date).reversed()
                         .thenComparing(value -> "NIGHT".equals(value.shiftType()) ? 0 : 1))
                 .toList();
@@ -66,9 +75,14 @@ public class PatrolShiftService {
         }
         Instant now = clock.instant();
         ShiftValues values = values(key, rounds, now);
+        Map<UUID, List<PatrolShiftRepository.IncidentFacts>> incidentsByOccurrence =
+                repository.incidents(complexId, rounds.stream().map(RoundFacts::occurrenceId).toList())
+                        .stream()
+                        .collect(Collectors.groupingBy(PatrolShiftRepository.IncidentFacts::occurrenceId));
         List<PatrolShiftRoundResponse> roundResponses = rounds.stream()
                 .sorted(Comparator.comparing(RoundFacts::scheduledAt))
-                .map(round -> roundResponse(round, now))
+                .map(round -> roundResponse(round, now,
+                        incidentsByOccurrence.getOrDefault(round.occurrenceId(), List.of())))
                 .toList();
         return new PatrolShiftDetailResponse(values.status(), values.expectedRounds(),
                 values.completedRounds(), values.pointsExpected(), values.pointsScanned(),
@@ -127,7 +141,8 @@ public class PatrolShiftService {
                 pointsExpected, pointsScanned, closed ? pointsScanned >= pointsExpected : null);
     }
 
-    private static PatrolShiftRoundResponse roundResponse(RoundFacts round, Instant now) {
+    private static PatrolShiftRoundResponse roundResponse(
+            RoundFacts round, Instant now, List<PatrolShiftRepository.IncidentFacts> incidents) {
         String status = roundStatus(round, now);
         String reason = switch (status) {
             case "COMPLETED", "PENDING" -> null;
@@ -141,8 +156,14 @@ public class PatrolShiftService {
                 : new PatrolGuardRefResponse(round.guardId(),
                         round.guardName() == null || round.guardName().isBlank()
                                 ? round.guardId().toString() : round.guardName());
+        List<PatrolShiftIncidentResponse> incidentResponses = incidents.stream()
+                .map(incident -> new PatrolShiftIncidentResponse(
+                        incident.reportId(), incident.category(), incident.description(),
+                        incident.reportedAt(), incident.guardName()))
+                .toList();
         return new PatrolShiftRoundResponse(round.routeName(), guard, round.scheduledAt(),
-                round.startedAt(), status, reason, round.pointsScanned(), round.pointsExpected());
+                round.startedAt(), status, reason, round.pointsScanned(), round.pointsExpected(),
+                round.occurrenceId(), incidentResponses);
     }
 
     private static String roundStatus(RoundFacts round, Instant now) {
@@ -187,6 +208,12 @@ public class PatrolShiftService {
         if (from == null || to == null || from.isAfter(to)
                 || ChronoUnit.DAYS.between(from, to) >= 31) {
             throw new PatrolApiException(HttpStatus.BAD_REQUEST, "INVALID_RANGE", "Rango de fechas inválido");
+        }
+    }
+
+    private static void validateStatus(String status) {
+        if (status != null && !"CLOSED".equals(status) && !"PENDING".equals(status)) {
+            throw new PatrolApiException(HttpStatus.BAD_REQUEST, "INVALID_STATUS", "Estado de turno inválido");
         }
     }
 

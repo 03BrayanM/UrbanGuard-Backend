@@ -5,6 +5,7 @@ import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
+import java.util.ArrayList;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -40,10 +41,33 @@ public class PatrolShiftRepository {
             Instant scheduledAt, Instant earliestStartAt, Instant deadlineAt, UUID guardId,
             Instant startedAt, Instant completedAt, String completionReason, String guardName,
             int pointsExpected, int pointsScanned) {}
+    public record IncidentFacts(UUID occurrenceId, UUID reportId, String category, String description,
+            Instant reportedAt, String guardName) {}
 
     public List<RoundFacts> range(UUID complexId, Instant from, Instant to) {
         return jdbc.query(RANGE_SQL, PatrolShiftRepository::roundFacts,
                 complexId, Timestamp.from(from), Timestamp.from(to));
+    }
+
+    public List<IncidentFacts> incidents(UUID complexId, List<UUID> occurrenceIds) {
+        if (occurrenceIds.isEmpty()) return List.of();
+        String placeholders = String.join(",", java.util.Collections.nCopies(occurrenceIds.size(), "?"));
+        List<Object> args = new ArrayList<>(occurrenceIds.size() + 1);
+        args.add(complexId);
+        args.addAll(occurrenceIds);
+        return jdbc.query("""
+                SELECT r.occurrence_id, r.id AS report_id, r.category, r.description,
+                       r.reported_at, g.full_name AS guard_name
+                FROM patrol_reports r
+                LEFT JOIN patrol_guards_snapshot g
+                    ON g.guard_id = r.guard_id
+                   AND (g.complex_id = r.complex_id OR g.complex_id IS NULL)
+                WHERE r.complex_id = ? AND r.occurrence_id IN (
+                """ + placeholders + ") ORDER BY r.reported_at ASC, r.id ASC",
+                (rs, row) -> new IncidentFacts(uuid(rs, "occurrence_id"), uuid(rs, "report_id"),
+                        rs.getString("category"), rs.getString("description"),
+                        instant(rs, "reported_at"), rs.getString("guard_name")),
+                args.toArray());
     }
 
     public Optional<String> guardName(UUID complexId, UUID guardId) {
