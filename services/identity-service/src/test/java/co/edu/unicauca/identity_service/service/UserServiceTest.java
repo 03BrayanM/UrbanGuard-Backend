@@ -17,6 +17,9 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import co.edu.unicauca.identity_service.client.auth0.Auth0Client;
 import co.edu.unicauca.identity_service.client.auth0.Auth0Client.Auth0User;
 import co.edu.unicauca.identity_service.dto.CreateUserRequest;
@@ -37,6 +40,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
@@ -1087,6 +1091,32 @@ class UserServiceTest {
             doThrow(error).when(auth0Client).assignUserRole(AUTH0_ID, "ADMIN");
 
             assertThatThrownBy(() -> service.promoteRole(AUTH0_ID, "ADMIN")).isSameAs(error);
+        }
+
+        @Test
+        void shouldSanitizeCrlfInPromoteRoleLogs() {
+            String maliciousId = "auth0|u1\r\nINFO forjado";
+            when(repository.findByAuth0Subject(maliciousId)).thenReturn(Optional.of(usuarioActivo()));
+
+            Logger logger = (Logger) LoggerFactory.getLogger(UserService.class);
+            ListAppender<ILoggingEvent> appender = new ListAppender<>();
+            appender.start();
+            logger.addAppender(appender);
+            try {
+                service.promoteRole(maliciousId, "RESIDENT");
+                doThrow(new Auth0Exception(HttpStatus.BAD_GATEWAY, "boom\r\nINFO forjado", "AUTH0_ERROR"))
+                        .when(auth0Client).assignUserRole(maliciousId, "ADMIN");
+                assertThatThrownBy(() -> service.promoteRole(maliciousId, "ADMIN"))
+                        .isInstanceOf(Auth0Exception.class);
+            } finally {
+                logger.detachAppender(appender);
+            }
+
+            assertThat(appender.list).isNotEmpty().allSatisfy(event -> {
+                String message = event.getFormattedMessage();
+                assertThat(message).doesNotContain("\r", "\n");
+                assertThat(message).contains("auth0|u1__INFO forjado");
+            });
         }
     }
 

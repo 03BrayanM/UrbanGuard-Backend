@@ -22,6 +22,7 @@ import co.edu.unicauca.identity_service.exception.SelfDeactivationException;
 import co.edu.unicauca.identity_service.mapper.UserMapper;
 import co.edu.unicauca.identity_service.repository.UserRepository;
 import co.edu.unicauca.identity_service.security.Claims;
+import co.edu.unicauca.identity_service.util.LogSanitizer;
 import org.hibernate.exception.ConstraintViolationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -209,8 +210,8 @@ public class UserService {
             });
             return changed[0];
         } catch (RuntimeException exception) {
-            log.warn("No se pudo espejar el perfil de Auth0 para subject={}: {}", user.getAuth0Subject(),
-                    exception.getMessage());
+            log.warn("No se pudo espejar el perfil de Auth0 para subject={}: {}",
+                    LogSanitizer.sanitize(user.getAuth0Subject()), LogSanitizer.sanitize(exception.getMessage()));
             return false;
         }
     }
@@ -255,7 +256,8 @@ public class UserService {
 
         Optional<Usuario> existingLocal = repository.findByEmailIgnoreCase(email);
         if (existingLocal.isPresent()) {
-            log.info("Provisión repetida para email={} → devuelve usuario existente (idempotente)", email);
+            log.info("Provisión repetida para email={} → devuelve usuario existente (idempotente)",
+                    LogSanitizer.sanitize(email));
             return UserMapper.toResponse(existingLocal.get());
         }
 
@@ -271,7 +273,7 @@ public class UserService {
         try {
             Usuario saved = repository.saveAndFlush(
                     Usuario.of(auth0User.userId(), email, request.nombres(), request.apellidos(), request.telefono()));
-            log.info("Usuario {} provisionado", saved.getAuth0Subject());
+            log.info("Usuario {} provisionado", LogSanitizer.sanitize(saved.getAuth0Subject()));
             return UserMapper.toResponse(saved);
         } catch (DataIntegrityViolationException e) {
             // Una carrera por subject solo puede recuperar esa misma identidad.
@@ -280,7 +282,8 @@ public class UserService {
                             .filter(u -> auth0User.userId().equals(u.getAuth0Subject()))
                             .orElseThrow(() -> new ExternalServiceException(HttpStatus.BAD_GATEWAY,
                                     "Usuario creado pero persistencia local incompleta; reintenta la misma petición", e)));
-            log.warn("Carrera idempotente de provisión: se devuelve el usuario ganador {}", winner.getAuth0Subject());
+            log.warn("Carrera idempotente de provisión: se devuelve el usuario ganador {}",
+                    LogSanitizer.sanitize(winner.getAuth0Subject()));
             return completeProfileIfMissing(winner, request, email);
         }
     }
@@ -429,7 +432,7 @@ public class UserService {
      */
     public void deactivate(String actorSubject, String targetUserId) {
         if (actorSubject != null && actorSubject.equals(targetUserId)) {
-            log.warn("Intento de auto-desactivación bloqueado para actor={}", actorSubject);
+            log.warn("Intento de auto-desactivación bloqueado para actor={}", LogSanitizer.sanitize(actorSubject));
             throw new SelfDeactivationException(
                     "No puedes desactivar tu propia cuenta; solicita a otro superadministrador que lo haga");
         }
@@ -492,7 +495,7 @@ public class UserService {
         try {
             target.setActivo(false);
             repository.saveAndFlush(target);
-            log.info("Usuario {} desactivado", target.getAuth0Subject());
+            log.info("Usuario {} desactivado", LogSanitizer.sanitize(target.getAuth0Subject()));
         } catch (DataAccessException e) {
             throw new ExternalServiceException(HttpStatus.BAD_GATEWAY,
                     "Auth0 ya quedó bloqueado; reintenta la misma petición para completar la desactivación local", e);
@@ -507,13 +510,17 @@ public class UserService {
         if (role == null || !AUTH0_ROLES.contains(role)) {
             throw new IllegalArgumentException("Rol inválido: " + role);
         }
-        log.info("[PROMOTE-ROLE] Intentando promover rol global {} para usuario auth0Subject={}", role, targetUserId);
+        log.info("[PROMOTE-ROLE] Intentando promover rol global {} para usuario auth0Subject={}",
+                LogSanitizer.sanitize(role), LogSanitizer.sanitize(targetUserId));
         getActive(targetUserId);
         try {
             auth0Client.assignUserRole(targetUserId, role);
-            log.info("[PROMOTE-ROLE] Rol global {} asignado exitosamente a auth0Subject={}", role, targetUserId);
+            log.info("[PROMOTE-ROLE] Rol global {} asignado exitosamente a auth0Subject={}",
+                    LogSanitizer.sanitize(role), LogSanitizer.sanitize(targetUserId));
         } catch (Exception e) {
-            log.error("[PROMOTE-ROLE] Error al asignar rol global {} a auth0Subject={}: {}", role, targetUserId, e.getMessage(), e);
+            log.error("[PROMOTE-ROLE] Error al asignar rol global {} a auth0Subject={}: {}",
+                    LogSanitizer.sanitize(role), LogSanitizer.sanitize(targetUserId),
+                    LogSanitizer.sanitize(e.getMessage()), e);
             throw e;
         }
     }
