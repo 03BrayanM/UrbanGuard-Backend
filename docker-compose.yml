@@ -1,9 +1,7 @@
 services:
   postgres:
-    image: postgres:18
+    image: postgres:17
     restart: unless-stopped
-    ports:
-      - "5432:5432"
     environment:
       POSTGRES_USER: ${POSTGRES_ADMIN_USER:-postgres}
       POSTGRES_DB: postgres
@@ -33,7 +31,7 @@ services:
       - source: notification_db_password
         target: NOTIFICATION_DB_PASSWORD
     volumes:
-      - postgres18_data:/var/lib/postgresql
+      - postgres17_data:/var/lib/postgresql
       - ./infra/postgres/init:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
@@ -57,9 +55,6 @@ services:
   rabbitmq:
     image: rabbitmq:4-management-alpine
     restart: unless-stopped
-    ports:
-      - "5672:5672"
-      - "15672:15672"
     entrypoint: ["/bin/sh", "-ec"]
     command:
       - "export RABBITMQ_DEFAULT_PASS=$$(cat /run/secrets/RABBITMQ_PASSWORD); exec docker-entrypoint.sh rabbitmq-server"
@@ -212,8 +207,6 @@ services:
       context: ./services/community-service
       dockerfile: Dockerfile
     restart: unless-stopped
-    ports:
-      - "8082:8082"
     environment:
       SPRING_CONFIG_IMPORT: optional:configtree:/run/secrets/
       SERVER_PORT: 8082
@@ -305,7 +298,7 @@ services:
       start_period: 30s
 
 volumes:
-  postgres18_data:
+  postgres17_data:
   redis_data:
   rabbitmq_data:
 
