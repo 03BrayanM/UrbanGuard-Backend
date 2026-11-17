@@ -401,7 +401,7 @@ class PqrsPostgresTests {
                 java.sql.Timestamp.from(NOW.plusSeconds(604800))))
                 .isInstanceOf(DataIntegrityViolationException.class);
         assertThat(jdbc.queryForObject("select count(*) from flyway_schema_history where success=true", Integer.class))
-                .isEqualTo(18);
+                .isEqualTo(19);
     }
 
     @Test

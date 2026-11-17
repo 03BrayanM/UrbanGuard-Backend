@@ -91,11 +91,11 @@ public class JoinRequestService {
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Conjunto no encontrado"));
         Unit unit = units.findByIdAndComplex_Id(input.unitId(), complex.getId())
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Unidad no pertenece al conjunto"));
-        String suppliedCode = input.codigo() == null ? null : input.codigo().trim();
-        if (suppliedCode != null && !suppliedCode.isEmpty()
-                && !matchesActiveJoinCode(complex.getId(), hashJoinCode(suppliedCode))) {
-            throw new ApiException(HttpStatus.NOT_FOUND, "Código de vinculación inválido");
+        String suppliedCode = input.codigo() == null ? "" : input.codigo().trim();
+        if (suppliedCode.isEmpty()) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Código de vinculación inválido");
         }
+        JoinCode joinCode = requireActiveJoinCode(complex.getId(), suppliedCode);
         if (memberships.findByUserIdAndComplex_Id(userId, complex.getId()).isPresent()
                 || requests.existsByUserIdAndComplex_IdAndStatus(userId, complex.getId(), JoinRequestStatus.PENDING)) {
             throw new ApiException(HttpStatus.CONFLICT, "El usuario ya tiene una vinculación o solicitud pendiente");
@@ -110,7 +110,8 @@ public class JoinRequestService {
         log.info("[JOIN-REQUESTS] Llega solicitud: userId={} complexId={} unitId={} nombre={} email={}",
                 userId, complex.getId(), unit.getId(), applicantName, applicantEmail);
         try {
-            return requests.saveAndFlush(new JoinRequest(userId, complex, unit, applicantName, applicantEmail));
+            return requests.saveAndFlush(
+                    new JoinRequest(userId, complex, unit, joinCode, applicantName, applicantEmail));
         } catch (DataIntegrityViolationException ex) {
             throw new ApiException(HttpStatus.CONFLICT, "La solicitud ya existe");
         }
@@ -125,11 +126,12 @@ public class JoinRequestService {
         }
     }
 
-    private boolean matchesActiveJoinCode(UUID complexId, String hash) {
+    private JoinCode requireActiveJoinCode(UUID complexId, String suppliedCode) {
+        String hash = hashJoinCode(suppliedCode);
         return joinCodes.findByComplex_IdAndStatus(complexId, JoinCodeStatus.ACTIVE)
                 .filter(joinCode -> joinCode.isValidAt(Instant.now()))
-                .map(joinCode -> joinCode.getCodeHash().trim().equals(hash))
-                .orElse(false);
+                .filter(joinCode -> joinCode.getCodeHash().trim().equals(hash))
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Código de vinculación inválido"));
     }
 
     @Transactional(readOnly = true)

@@ -11,7 +11,9 @@ import java.util.List;
 import java.util.UUID;
 
 import co.edu.unicauca.community_service.client.IdentityClient;
+import co.edu.unicauca.community_service.dto.request.CreateJoinRequest;
 import co.edu.unicauca.community_service.dto.response.CommunityMeResponse;
+import co.edu.unicauca.community_service.entity.JoinCode;
 import co.edu.unicauca.community_service.entity.JoinRequest;
 import co.edu.unicauca.community_service.entity.JoinRequestStatus;
 import co.edu.unicauca.community_service.entity.Membership;
@@ -19,15 +21,19 @@ import co.edu.unicauca.community_service.entity.MembershipRole;
 import co.edu.unicauca.community_service.entity.ResidentialComplex;
 import co.edu.unicauca.community_service.entity.Unit;
 import co.edu.unicauca.community_service.messaging.JoinRequestDecisionPublisher;
+import co.edu.unicauca.community_service.repository.JoinCodeRepository;
 import co.edu.unicauca.community_service.repository.JoinRequestRepository;
 import co.edu.unicauca.community_service.repository.MembershipRepository;
 import co.edu.unicauca.community_service.repository.ResidentialComplexRepository;
 import co.edu.unicauca.community_service.repository.UnitRepository;
+import co.edu.unicauca.community_service.service.JoinCodeHasher;
 import co.edu.unicauca.community_service.service.JoinRequestService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -66,7 +72,10 @@ class JoinRequestApprovalPostgresTests {
     @Autowired UnitRepository units;
     @Autowired MembershipRepository memberships;
     @Autowired JoinRequestRepository requests;
+    @Autowired JoinCodeRepository joinCodes;
+    @Autowired JoinCodeHasher hasher;
     @Autowired JoinRequestService service;
+    @Autowired JdbcTemplate jdbc;
 
     @MockitoBean JwtDecoder jwtDecoder;
     @MockitoBean IdentityClient identity;
@@ -75,10 +84,31 @@ class JoinRequestApprovalPostgresTests {
     @BeforeEach
     void clean() {
         requests.deleteAll();
+        joinCodes.deleteAll();
         memberships.deleteAll();
         units.deleteAll();
         complexes.deleteAll();
         org.mockito.Mockito.reset(jwtDecoder, identity, decisions);
+    }
+
+    @Test
+    void crearSolicitudPersisteElJoinCodeUsado() {
+        ResidentialComplex complex = complexes.save(
+                new ResidentialComplex(UUID.randomUUID(), "Conjunto Test", "Calle 1", "Popayán", 10, ORG_ID));
+        Unit unit = units.save(new Unit(complex, "101"));
+        JoinCode code = joinCodes.saveAndFlush(new JoinCode(complex, hasher.hash("K7M3PX"), Instant.now()));
+        Jwt jwt = Jwt.withTokenValue("create-jwt").header("alg", "none")
+                .claim("email", "ana@example.com")
+                .build();
+        when(identity.currentUserId("create-jwt")).thenReturn(APPLICANT_ID);
+
+        JoinRequest created = service.create(
+                new CreateJoinRequest(complex.getId(), unit.getId(), "k7m3px"), jwt);
+
+        assertThat(created.getJoinCode().getId()).isEqualTo(code.getId());
+        assertThat(jdbc.queryForObject(
+                "SELECT join_code_id FROM join_requests WHERE id = ?", UUID.class, created.getId()))
+                .isEqualTo(code.getId());
     }
 
     @Test

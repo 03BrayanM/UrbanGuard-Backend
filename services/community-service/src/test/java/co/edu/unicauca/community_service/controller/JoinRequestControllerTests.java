@@ -67,7 +67,7 @@ class JoinRequestControllerTests {
                 .with(bearerToken(TOKEN))
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""
-                        {"complexId":"%s","unitId":"%s"}
+                        {"complexId":"%s","unitId":"%s","codigo":"K7M3PX"}
                         """.formatted(COMPLEX_ID, UNIT_ID)))
             .andExpect(status().isCreated())
             .andExpect(jsonPath("$.id").value(REQUEST_ID.toString()))
@@ -83,7 +83,38 @@ class JoinRequestControllerTests {
                 .with(bearerToken(TOKEN))
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{}"))
-            .andExpect(status().isBadRequest());
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.message").value("Cuerpo de la petición inválido"));
+    }
+
+    @Test
+    void createShouldReturn400WithGenericMessageWhenCodeIsMissing() throws Exception {
+        stubJwt(null);
+
+        mockMvc.perform(post(BASE_PATH)
+                .with(bearerToken(TOKEN))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"complexId":"%s","unitId":"%s"}
+                        """.formatted(COMPLEX_ID, UNIT_ID)))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.message").value("Cuerpo de la petición inválido"));
+        verify(service, never()).create(any(), any());
+    }
+
+    @Test
+    void createShouldReturn400WithGenericMessageWhenCodeIsBlank() throws Exception {
+        stubJwt(null);
+
+        mockMvc.perform(post(BASE_PATH)
+                .with(bearerToken(TOKEN))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"complexId":"%s","unitId":"%s","codigo":"   "}
+                        """.formatted(COMPLEX_ID, UNIT_ID)))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.message").value("Cuerpo de la petición inválido"));
+        verify(service, never()).create(any(), any());
     }
 
     @Test
@@ -96,7 +127,7 @@ class JoinRequestControllerTests {
                 .with(bearerToken(TOKEN))
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""
-                        {"complexId":"%s","unitId":"%s"}
+                        {"complexId":"%s","unitId":"%s","codigo":"K7M3PX"}
                         """.formatted(COMPLEX_ID, UNIT_ID)))
             .andExpect(status().isCreated())
             .andExpect(jsonPath("$.id").value(REQUEST_ID.toString()));

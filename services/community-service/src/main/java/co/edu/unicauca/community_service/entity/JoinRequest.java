@@ -30,6 +30,10 @@ public class JoinRequest {
     @JoinColumn(name = "unit_id", nullable = false)
     private Unit unit;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "join_code_id")
+    private JoinCode joinCode;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 16)
     private JoinRequestStatus status;
@@ -68,15 +72,21 @@ public class JoinRequest {
     }
 
     public JoinRequest(UUID userId, ResidentialComplex complex, Unit unit) {
-        this(userId, complex, unit, null, null);
+        this(userId, complex, unit, null, null, null);
     }
 
     public JoinRequest(UUID userId, ResidentialComplex complex, Unit unit,
+            String applicantName, String applicantEmail) {
+        this(userId, complex, unit, null, applicantName, applicantEmail);
+    }
+
+    public JoinRequest(UUID userId, ResidentialComplex complex, Unit unit, JoinCode joinCode,
             String applicantName, String applicantEmail) {
         this.id = UUID.randomUUID();
         this.userId = userId;
         this.complex = complex;
         this.unit = unit;
+        this.joinCode = joinCode;
         this.applicantName = applicantName;
         this.applicantEmail = applicantEmail;
         this.status = JoinRequestStatus.PENDING;
@@ -87,6 +97,7 @@ public class JoinRequest {
     public UUID getUserId() { return userId; }
     public ResidentialComplex getComplex() { return complex; }
     public Unit getUnit() { return unit; }
+    public JoinCode getJoinCode() { return joinCode; }
     public String getApplicantName() { return applicantName; }
     public String getApplicantEmail() { return applicantEmail; }
     public JoinRequestStatus getStatus() { return status; }
