@@ -27,40 +27,16 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
-import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
-import org.testcontainers.utility.DockerImageName;
 
 /**
  * Flujo completo con broker real: publica en el exchange y verifica la BD con
  * el sender simulado. Firebase y los servicios vecinos nunca se tocan.
  */
-@Testcontainers
 @SpringBootTest
-class NotificationFlowPostgresIT {
-
-	@Container
-	static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:17-alpine");
-	@Container
-	static final GenericContainer<?> RABBIT = new GenericContainer<>(DockerImageName.parse("rabbitmq:4-alpine"))
-			.withExposedPorts(5672)
-			.withEnv("RABBITMQ_DEFAULT_USER", "test-user")
-			.withEnv("RABBITMQ_DEFAULT_PASS", "test-password");
+class NotificationFlowPostgresIT extends PostgresRabbitSupport {
 
 	@DynamicPropertySource
-	static void properties(DynamicPropertyRegistry registry) {
-		registry.add("NOTIFICATION_DB_URL", POSTGRES::getJdbcUrl);
-		registry.add("NOTIFICATION_DB_USER", POSTGRES::getUsername);
-		registry.add("NOTIFICATION_DB_PASSWORD", POSTGRES::getPassword);
-		registry.add("AUTH0_ISSUER_URI", () -> "https://issuer.test/");
-		registry.add("AUTH0_AUDIENCE", () -> "urbanguard-test");
-		registry.add("RABBITMQ_HOST", RABBIT::getHost);
-		registry.add("RABBITMQ_PORT", () -> RABBIT.getMappedPort(5672));
-		registry.add("RABBITMQ_USERNAME", () -> "test-user");
-		registry.add("RABBITMQ_PASSWORD", () -> "test-password");
-		registry.add("app.firebase.enabled", () -> "false");
+	static void retryProperties(DynamicPropertyRegistry registry) {
 		registry.add("app.rabbit.retry-max-attempts", () -> "2");
 		registry.add("app.rabbit.retry-initial-interval", () -> "100ms");
 	}
