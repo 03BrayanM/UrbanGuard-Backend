@@ -108,4 +108,12 @@ class IdentityGuardClientTest {
         assertThat(withoutKey.findById(UUID.randomUUID())).isNull();
         assertThat(received.get()).isNull();
     }
+
+    @Test
+    void doesNotCallIdentityWithNullInternalKey() {
+        IdentityGuardClient withoutKey = new IdentityGuardClient(baseUrl(), null);
+
+        assertThat(withoutKey.findById(UUID.randomUUID())).isNull();
+        assertThat(received.get()).isNull();
+    }
 }

@@ -61,3 +61,6 @@ app:
   identity:
     url: ${IDENTITY_SERVICE_BASE_URL:http://localhost:8081}
     internal-key: ${INTERNAL_SHARED_SECRET:}
+  identity-service:
+    base-url: ${app.identity.url}
+    internal-key: ${app.identity.internal-key}
