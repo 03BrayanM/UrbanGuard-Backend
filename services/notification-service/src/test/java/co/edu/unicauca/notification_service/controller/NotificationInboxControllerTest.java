@@ -89,9 +89,7 @@ class NotificationInboxControllerTest {
 
 	@Test
 	void listsOnlyTheRequestedConjuntoWithAndroidContract() throws Exception {
-		authenticate();
-		when(identity.currentUserId("valido")).thenReturn(USER_ID);
-		when(community.context("valido")).thenReturn(context("ADMIN"));
+		authenticateAs("ADMIN");
 		InboxNotification notification = InboxNotification.forRole(UUID.randomUUID(), CONJUNTO, "ADMIN",
 				"Ronda incompleta", "Cuerpo", "PUSH", "HIGH", null, "/rondas/1", Instant.parse("2026-10-29T01:00:00Z"));
 		when(inbox.findForUser(eq(CONJUNTO), eq(USER_ID), eq("ADMIN"), any()))
@@ -111,9 +109,7 @@ class NotificationInboxControllerTest {
 
 	@Test
 	void unreadCountUsesResolvedUserIdAndRole() throws Exception {
-		authenticate();
-		when(identity.currentUserId("valido")).thenReturn(USER_ID);
-		when(community.context("valido")).thenReturn(context("GUARD"));
+		authenticateAs("GUARD");
 		when(inbox.countUnread(CONJUNTO, USER_ID, "GUARD")).thenReturn(4L);
 
 		mvc.perform(get("/api/notifications/unread-count")
@@ -125,11 +121,8 @@ class NotificationInboxControllerTest {
 
 	@Test
 	void marksNotificationReadWhenItBelongsToTheContext() throws Exception {
-		authenticate();
-		when(identity.currentUserId("valido")).thenReturn(USER_ID);
-		when(community.context("valido")).thenReturn(context("ADMIN"));
-		InboxNotification notification = InboxNotification.forRole(UUID.randomUUID(), CONJUNTO, "ADMIN",
-				"Titulo", "Cuerpo", "PUSH", "HIGH", null, null, Instant.now());
+		authenticateAs("ADMIN");
+		InboxNotification notification = roleNotification("ADMIN", "Titulo");
 		when(inbox.findByIdAndComplexId(notification.getId(), CONJUNTO)).thenReturn(Optional.of(notification));
 
 		mvc.perform(patch("/api/notifications/{id}/leida", notification.getId())
@@ -139,17 +132,12 @@ class NotificationInboxControllerTest {
 
 		ArgumentCaptor<InboxNotification> saved = ArgumentCaptor.forClass(InboxNotification.class);
 		verify(inbox).save(saved.capture());
-		assertThat(saved.getValue().getUserId()).isEqualTo(USER_ID);
-		assertThat(saved.getValue().getRole()).isNull();
-		assertThat(saved.getValue().getEventId()).isEqualTo(notification.getEventId());
-		assertThat(saved.getValue().getReadAt()).isNotNull();
+		assertSavedCopy(saved.getValue(), notification);
 	}
 
 	@Test
 	void notificationOutsideTheContextIsNotFound() throws Exception {
-		authenticate();
-		when(identity.currentUserId("valido")).thenReturn(USER_ID);
-		when(community.context("valido")).thenReturn(context("ADMIN"));
+		authenticateAs("ADMIN");
 		UUID id = UUID.randomUUID();
 		when(inbox.findByIdAndComplexId(id, CONJUNTO)).thenReturn(Optional.empty());
 
@@ -161,9 +149,7 @@ class NotificationInboxControllerTest {
 
 	@Test
 	void marksAllReadForTheRequestedConjunto() throws Exception {
-		authenticate();
-		when(identity.currentUserId("valido")).thenReturn(USER_ID);
-		when(community.context("valido")).thenReturn(context("ADMIN"));
+		authenticateAs("ADMIN");
 		when(inbox.findSharedWithoutCopyForUser(CONJUNTO, USER_ID, "ADMIN")).thenReturn(List.of());
 
 		mvc.perform(patch("/api/notifications/leidas")
@@ -176,9 +162,7 @@ class NotificationInboxControllerTest {
 
 	@Test
 	void listsUnreadOnly() throws Exception {
-		authenticate();
-		when(identity.currentUserId("valido")).thenReturn(USER_ID);
-		when(community.context("valido")).thenReturn(context("ADMIN"));
+		authenticateAs("ADMIN");
 		InboxNotification notification = InboxNotification.forUser(UUID.randomUUID(), CONJUNTO, USER_ID,
 				"Ronda", "Cuerpo", "PUSH", "HIGH", null, null, Instant.now());
 		when(inbox.findUnreadForUser(eq(CONJUNTO), eq(USER_ID), eq("ADMIN"), any()))
@@ -194,11 +178,8 @@ class NotificationInboxControllerTest {
 
 	@Test
 	void markReadWithNullUserIdUsesRole() throws Exception {
-		authenticate();
-		when(identity.currentUserId("valido")).thenReturn(USER_ID);
-		when(community.context("valido")).thenReturn(context("VIGILANTE"));
-		InboxNotification notification = InboxNotification.forRole(UUID.randomUUID(), CONJUNTO, "VIGILANTE",
-				"Titulo", "Cuerpo", "PUSH", "HIGH", null, null, Instant.now());
+		authenticateAs("VIGILANTE");
+		InboxNotification notification = roleNotification("VIGILANTE", "Titulo");
 		when(inbox.findByIdAndComplexId(notification.getId(), CONJUNTO)).thenReturn(Optional.of(notification));
 
 		mvc.perform(patch("/api/notifications/{id}/leida", notification.getId())
@@ -211,11 +192,8 @@ class NotificationInboxControllerTest {
 
 	@Test
 	void markReadForDifferentRoleReturnsNotFound() throws Exception {
-		authenticate();
-		when(identity.currentUserId("valido")).thenReturn(USER_ID);
-		when(community.context("valido")).thenReturn(context("ADMIN"));
-		InboxNotification notification = InboxNotification.forRole(UUID.randomUUID(), CONJUNTO, "GUARD",
-				"Titulo", "Cuerpo", "PUSH", "HIGH", null, null, Instant.now());
+		authenticateAs("ADMIN");
+		InboxNotification notification = roleNotification("GUARD", "Titulo");
 		when(inbox.findByIdAndComplexId(notification.getId(), CONJUNTO)).thenReturn(Optional.of(notification));
 
 		mvc.perform(patch("/api/notifications/{id}/leida", notification.getId())
@@ -226,9 +204,7 @@ class NotificationInboxControllerTest {
 
 	@Test
 	void markReadForConjuntoNotificationIsAllowed() throws Exception {
-		authenticate();
-		when(identity.currentUserId("valido")).thenReturn(USER_ID);
-		when(community.context("valido")).thenReturn(context("ADMIN"));
+		authenticateAs("ADMIN");
 		InboxNotification notification = InboxNotification.forConjunto(UUID.randomUUID(), CONJUNTO, "Aviso",
 				"General", "PUSH", "MEDIUM", null, null, Instant.now());
 		when(inbox.findByIdAndComplexId(notification.getId(), CONJUNTO)).thenReturn(Optional.of(notification));
@@ -243,9 +219,7 @@ class NotificationInboxControllerTest {
 
 	@Test
 	void markReadUserNotificationOnlyUpdatesThatRow() throws Exception {
-		authenticate();
-		when(identity.currentUserId("valido")).thenReturn(USER_ID);
-		when(community.context("valido")).thenReturn(context("ADMIN"));
+		authenticateAs("ADMIN");
 		InboxNotification notification = InboxNotification.forUser(UUID.randomUUID(), CONJUNTO, USER_ID,
 				"Titulo", "Cuerpo", "PUSH", "HIGH", null, null, Instant.now());
 		when(inbox.findByIdAndComplexId(notification.getId(), CONJUNTO)).thenReturn(Optional.of(notification));
@@ -262,11 +236,8 @@ class NotificationInboxControllerTest {
 
 	@Test
 	void markReadSharedWithExistingCopyDoesNotDuplicate() throws Exception {
-		authenticate();
-		when(identity.currentUserId("valido")).thenReturn(USER_ID);
-		when(community.context("valido")).thenReturn(context("ADMIN"));
-		InboxNotification notification = InboxNotification.forRole(UUID.randomUUID(), CONJUNTO, "ADMIN",
-				"Titulo", "Cuerpo", "PUSH", "HIGH", null, null, Instant.now());
+		authenticateAs("ADMIN");
+		InboxNotification notification = roleNotification("ADMIN", "Titulo");
 		when(inbox.findByIdAndComplexId(notification.getId(), CONJUNTO)).thenReturn(Optional.of(notification));
 		when(inbox.existsByEventIdAndUserId(notification.getEventId(), USER_ID)).thenReturn(true);
 
@@ -280,9 +251,7 @@ class NotificationInboxControllerTest {
 
 	@Test
 	void markAllReadCreatesPerUserCopiesForSharedNotifications() throws Exception {
-		authenticate();
-		when(identity.currentUserId("valido")).thenReturn(USER_ID);
-		when(community.context("valido")).thenReturn(context("ADMIN"));
+		authenticateAs("ADMIN");
 		InboxNotification shared = InboxNotification.forConjunto(UUID.randomUUID(), CONJUNTO, "Aviso",
 				"General", "PUSH", "HIGH", null, null, Instant.now());
 		when(inbox.findSharedWithoutCopyForUser(CONJUNTO, USER_ID, "ADMIN")).thenReturn(List.of(shared));
@@ -295,17 +264,12 @@ class NotificationInboxControllerTest {
 		verify(inbox).markAllReadForUser(eq(CONJUNTO), eq(USER_ID), any());
 		ArgumentCaptor<InboxNotification> saved = ArgumentCaptor.forClass(InboxNotification.class);
 		verify(inbox).save(saved.capture());
-		assertThat(saved.getValue().getUserId()).isEqualTo(USER_ID);
-		assertThat(saved.getValue().getRole()).isNull();
-		assertThat(saved.getValue().getEventId()).isEqualTo(shared.getEventId());
-		assertThat(saved.getValue().getReadAt()).isNotNull();
+		assertSavedCopy(saved.getValue(), shared);
 	}
 
 	@Test
 	void sharedNotificationWithLegacyReadAtIsReportedUnread() throws Exception {
-		authenticate();
-		when(identity.currentUserId("valido")).thenReturn(USER_ID);
-		when(community.context("valido")).thenReturn(context("ADMIN"));
+		authenticateAs("ADMIN");
 		InboxNotification notification = InboxNotification.forRole(UUID.randomUUID(), CONJUNTO, "ADMIN",
 				"Ronda incompleta", "Cuerpo", "PUSH", "HIGH", null, "/rondas/1", Instant.parse("2026-10-29T01:00:00Z"));
 		notification.markRead();
@@ -323,6 +287,24 @@ class NotificationInboxControllerTest {
 
 	private void authenticate() {
 		when(jwtDecoder.decode("valido")).thenReturn(jwt("valido"));
+	}
+
+	private void authenticateAs(String role) {
+		authenticate();
+		when(identity.currentUserId("valido")).thenReturn(USER_ID);
+		when(community.context("valido")).thenReturn(context(role));
+	}
+
+	private InboxNotification roleNotification(String role, String title) {
+		return InboxNotification.forRole(UUID.randomUUID(), CONJUNTO, role,
+				title, "Cuerpo", "PUSH", "HIGH", null, null, Instant.now());
+	}
+
+	private void assertSavedCopy(InboxNotification saved, InboxNotification source) {
+		assertThat(saved.getUserId()).isEqualTo(USER_ID);
+		assertThat(saved.getRole()).isNull();
+		assertThat(saved.getEventId()).isEqualTo(source.getEventId());
+		assertThat(saved.getReadAt()).isNotNull();
 	}
 
 	private CommunityClient.CommunityContext context(String role) {
