@@ -50,10 +50,9 @@ public class SecurityConfig {
                 .csrf(csrf -> csrf.disable())
                 .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
-                        // Observabilidad pública para probes de orquestación y scraping.
-                        .requestMatchers("/actuator/health", "/actuator/health/**",
-                                "/actuator/info", "/actuator/metrics", "/actuator/metrics/**",
-                                "/actuator/prometheus", "/actuator/prometheus/**", "/error",
+                        // Solo health es público (probes de orquestación). El resto
+                        // del Actuator exige autenticación.
+                        .requestMatchers("/actuator/health", "/actuator/health/**", "/error",
                                 "/api/users/*/rol", "/api/users/internal/**", "/api/users/staff",
                                 "/api/auth0/organizations/*/members",
                                 "/api/auth0/organizations/*/members/*")

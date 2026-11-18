@@ -21,6 +21,9 @@ import org.springframework.cloud.gateway.filter.ratelimit.RateLimiter;
 import org.springframework.cloud.gateway.route.RouteLocator;
 import org.springframework.cloud.gateway.filter.ratelimit.RedisRateLimiter;
 import org.springframework.cloud.gateway.config.GlobalCorsProperties;
+import org.springframework.cloud.gateway.config.GatewayProperties;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -84,6 +87,7 @@ class ApiGatewayApplicationTests {
     private static final AtomicReference<String> lastIdentityInternalKey = new AtomicReference<>();
     private static final AtomicInteger identityStatus = new AtomicInteger(202);
     private static final AtomicReference<ForwardedRequest> lastNotificationForwarded = new AtomicReference<>();
+    private static final AtomicReference<String> lastNotificationInternalKey = new AtomicReference<>();
     private static final AtomicReference<String> lastCommunityBody = new AtomicReference<>();
     private static final AtomicReference<Map<String, String>> lastCommunityHeaders = new AtomicReference<>();
     private static final AtomicReference<DownstreamResponse> communityResponse = new AtomicReference<>();
@@ -104,6 +108,9 @@ class ApiGatewayApplicationTests {
 
     @Autowired
     private RouteLocator routeLocator;
+
+    @Autowired
+    private GatewayProperties gatewayProperties;
 
     @MockBean
     private RedisRateLimiter redisRateLimiter;
@@ -1124,6 +1131,65 @@ class ApiGatewayApplicationTests {
     }
 
     @Test
+    void actuatorEndpointsRejectValidJwtWithoutAdminRole() {
+        String bearer = token(ISSUER, AUDIENCE, SIGNING_KEY, Instant.now().plusSeconds(300));
+        for (String path : new String[] {
+                "/actuator/gateway/routes", "/actuator/metrics", "/actuator/prometheus",
+                "/actuator/info", "/actuator/circuitbreakers"
+        }) {
+            webTestClient.get().uri(path).headers(headers -> headers.setBearerAuth(bearer))
+                    .exchange().expectStatus().isForbidden();
+        }
+        for (HttpMethod method : new HttpMethod[] { HttpMethod.POST, HttpMethod.PUT, HttpMethod.DELETE }) {
+            webTestClient.method(method).uri("/actuator/gateway/routes")
+                    .headers(headers -> headers.setBearerAuth(bearer))
+                    .contentType(MediaType.APPLICATION_JSON).bodyValue("{}")
+                    .exchange().expectStatus().isForbidden();
+        }
+    }
+
+    @Test
+    void actuatorAdminRoleCanReadExposedEndpointsButGatewayEndpointIsDisabled() {
+        String adminBearer = token(ISSUER, AUDIENCE, SIGNING_KEY, Instant.now().plusSeconds(300),
+                Map.of("https://urbanguard.com/rol", "ADMIN"));
+        webTestClient.get().uri("/actuator/metrics").headers(headers -> headers.setBearerAuth(adminBearer))
+                .exchange().expectStatus().isOk();
+        webTestClient.post().uri("/actuator/gateway/routes")
+                .headers(headers -> headers.setBearerAuth(adminBearer))
+                .contentType(MediaType.APPLICATION_JSON).bodyValue("{}")
+                .exchange().expectStatus().isNotFound();
+    }
+
+    @Test
+    void internalKeyIsRemovedByGlobalDefaultFilterWithoutPerRouteDuplication() {
+        assertThat(gatewayProperties.getDefaultFilters())
+                .anySatisfy(filter -> {
+                    assertThat(filter.getName()).isEqualTo("RemoveRequestHeader");
+                    assertThat(filter.getArgs()).containsValue("X-Internal-Key");
+                });
+        assertThat(gatewayProperties.getRoutes())
+                .allSatisfy(route -> {
+                    if (route.getFilters() != null) {
+                        assertThat(route.getFilters())
+                                .noneMatch(filter -> "RemoveRequestHeader".equals(filter.getName()));
+                    }
+                });
+    }
+
+    @Test
+    void routeWithoutExplicitFilterNoLongerForwardsClientInternalKey() {
+        String bearer = token(ISSUER, AUDIENCE, SIGNING_KEY, Instant.now().plusSeconds(300));
+        lastNotificationInternalKey.set("not-called");
+        webTestClient.get().uri("/api/notifications")
+                .headers(headers -> {
+                    headers.setBearerAuth(bearer);
+                    headers.set("X-Internal-Key", "clave-inyectada-por-cliente");
+                })
+                .exchange().expectStatus().isNoContent();
+        assertThat(lastNotificationInternalKey.get()).isNull();
+    }
+
+    @Test
     void configuredCorsOriginCanPreflightVisitorGetAndPostWithoutBearer() {
         assertThat(gatewayCors.getCorsConfigurations()).containsKey("/**");
         assertThat(gatewayCors.getCorsConfigurations().get("/**").getAllowedOrigins())
@@ -1233,6 +1299,18 @@ class ApiGatewayApplicationTests {
                 .expectHeader().valueEquals("X-Correlation-ID", "test-correlation-123");
     }
 
+    @Test
+    void invalidCorrelationIdIsReplacedWithGeneratedUuid() {
+        webTestClient.get().uri("/api/unknown-route")
+                .headers(headers -> {
+                    headers.setBearerAuth(token(ISSUER, AUDIENCE, SIGNING_KEY, Instant.now().plusSeconds(300)));
+                    headers.set("X-Correlation-ID", "bad id con espacios");
+                })
+                .exchange().expectStatus().isNotFound()
+                .expectHeader().valueMatches("X-Correlation-ID",
+                        "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
+    }
+
     private static RSAKey generateKey() {
         try {
             return new RSAKeyGenerator(2048).keyID("gateway-test-key").generate();
@@ -1242,12 +1320,18 @@ class ApiGatewayApplicationTests {
     }
 
     private static String token(String issuer, String audience, RSAKey key, Instant expiresAt) {
+        return token(issuer, audience, key, expiresAt, Map.of());
+    }
+
+    private static String token(String issuer, String audience, RSAKey key, Instant expiresAt,
+            Map<String, Object> extraClaims) {
         try {
-            JWTClaimsSet claims = new JWTClaimsSet.Builder()
+            JWTClaimsSet.Builder claims = new JWTClaimsSet.Builder()
                     .issuer(issuer).audience(audience).subject("auth0|gateway-test-user")
-                    .issueTime(new Date()).expirationTime(Date.from(expiresAt)).build();
+                    .issueTime(new Date()).expirationTime(Date.from(expiresAt));
+            extraClaims.forEach(claims::claim);
             SignedJWT jwt = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256)
-                    .keyID(SIGNING_KEY.getKeyID()).build(), claims);
+                    .keyID(SIGNING_KEY.getKeyID()).build(), claims.build());
             jwt.sign(new RSASSASigner(key));
             return jwt.serialize();
         } catch (Exception exception) {
@@ -1348,6 +1432,7 @@ class ApiGatewayApplicationTests {
             HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
             server.createContext("/", exchange -> {
                 exchange.getRequestBody().readAllBytes();
+                lastNotificationInternalKey.set(exchange.getRequestHeaders().getFirst("X-Internal-Key"));
                 lastNotificationForwarded.set(new ForwardedRequest(exchange.getRequestMethod(),
                         exchange.getRequestURI().getRawPath(),
                         exchange.getRequestHeaders().getFirst("Authorization")));

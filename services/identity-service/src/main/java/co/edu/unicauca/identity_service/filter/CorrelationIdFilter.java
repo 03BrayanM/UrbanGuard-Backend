@@ -3,6 +3,7 @@ package co.edu.unicauca.identity_service.filter;
 import java.io.IOException;
 import java.util.UUID;
 
+import co.edu.unicauca.identity_service.util.LogSanitizer;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -15,9 +16,10 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 /**
  * Propagación del Correlation ID (sección 32).
- * <p>Toma {@code X-Correlation-ID} que llega desde el API Gateway (o genera uno
- * UUID), lo inyecta en el MDC de logging y lo devuelve en la respuesta para
- * trazabilidad extremo a extremo. Con {@code @Order(HIGHEST_PRECEDENCE)} corre
+ * <p>Toma {@code X-Correlation-ID} que llega desde el API Gateway (o genera un
+ * UUID si falta o no cumple el formato letras/números/guion de máximo 64), lo
+ * inyecta en el MDC de logging y lo devuelve en la respuesta para trazabilidad
+ * extremo a extremo. Con {@code @Order(HIGHEST_PRECEDENCE)} corre
  * antes que la cadena de seguridad y que los beans de negocio, de modo que todos
  * los logs de la request llevan el correlationId. El MDC se limpia al terminar
  * porque el hilo servlet se reutiliza entre requests.
@@ -34,7 +36,7 @@ public class CorrelationIdFilter extends OncePerRequestFilter {
                                     HttpServletResponse response,
                                     FilterChain filterChain) throws ServletException, IOException {
         String correlationId = request.getHeader(CORRELATION_ID_HEADER);
-        if (correlationId == null || correlationId.isBlank()) {
+        if (!LogSanitizer.isValidCorrelationId(correlationId)) {
             correlationId = UUID.randomUUID().toString();
         }
         MDC.put(CORRELATION_ID_MDC, correlationId);

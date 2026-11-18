@@ -53,9 +53,8 @@ public class GuardOnboardingService {
         IdentityClient.StaffUser staff = identityClient.createStaffUser(
                 request.email(), request.nombres(), request.apellidos(), request.telefono());
 
-        identityClient.addOrganizationMember(organizationId, staff.userId(), "GUARD");
-
         try {
+            identityClient.addOrganizationMember(organizationId, staff.userId(), "GUARD", true);
             Membership membership = creation.create(staff.publicId(), complexId);
             return new CreateGuardResponse(
                     membership.getId(),

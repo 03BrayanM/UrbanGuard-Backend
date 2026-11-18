@@ -4,6 +4,7 @@ import co.edu.unicauca.identity_service.config.InternalAuthProperties;
 import co.edu.unicauca.identity_service.dto.CreateUserRequest;
 import co.edu.unicauca.identity_service.dto.RolePromotionRequest;
 import co.edu.unicauca.identity_service.service.UserService;
+import co.edu.unicauca.identity_service.validation.UserIdValidator;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -38,7 +39,7 @@ public class InternalUserController {
 			@Valid @RequestBody RolePromotionRequest request,
 			@RequestHeader(value = "X-Internal-Key", required = false) String internalKey) {
 		internalAuth.requireValidKey(internalKey);
-		userService.promoteRole(userId, request.rol());
+		userService.promoteRole(UserIdValidator.validate(userId), request.rol());
 	}
 
 	/**

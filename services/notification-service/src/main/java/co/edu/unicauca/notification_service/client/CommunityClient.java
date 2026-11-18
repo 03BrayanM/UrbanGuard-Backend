@@ -1,16 +1,11 @@
 package co.edu.unicauca.notification_service.client;
 
-import java.net.ConnectException;
-import java.net.SocketTimeoutException;
-import java.net.http.HttpTimeoutException;
 import java.util.List;
 import java.util.UUID;
 
-import co.edu.unicauca.notification_service.exception.ApiException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.HttpHeaders;
-import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
@@ -45,47 +40,17 @@ public class CommunityClient {
 					.retrieve()
 					.body(CommunityMeResponse.class);
 			if (response == null || response.memberships() == null) {
-				throw new ApiException(HttpStatus.BAD_GATEWAY, "Respuesta inválida del servicio de comunidad");
+				throw RestClientErrorMapper.invalidResponse("comunidad");
 			}
 			return new CommunityContext(response.memberships(),
 					response.pendingRequests() == null ? List.of() : response.pendingRequests());
 		} catch (RestClientResponseException ex) {
-			throw mapStatus(ex);
+			throw RestClientErrorMapper.status(ex, "comunidad", "Comunidad");
 		} catch (ResourceAccessException ex) {
-			throw mapAccess(ex);
+			throw RestClientErrorMapper.access(ex, "comunidad");
 		} catch (RestClientException ex) {
-			throw new ApiException(HttpStatus.BAD_GATEWAY, "Respuesta inválida del servicio de comunidad");
+			throw RestClientErrorMapper.invalidResponse("comunidad");
 		}
-	}
-
-	private static ApiException mapStatus(RestClientResponseException ex) {
-		int status = ex.getStatusCode().value();
-		if (status == 401) {
-			return new ApiException(HttpStatus.UNAUTHORIZED, "Comunidad no autorizada");
-		}
-		if (status == 403) {
-			return new ApiException(HttpStatus.FORBIDDEN, "Comunidad sin acceso");
-		}
-		return new ApiException(HttpStatus.BAD_GATEWAY, "Servicio de comunidad no respondió correctamente");
-	}
-
-	private static ApiException mapAccess(ResourceAccessException ex) {
-		if (hasCause(ex, HttpTimeoutException.class) || hasCause(ex, SocketTimeoutException.class)) {
-			return new ApiException(HttpStatus.GATEWAY_TIMEOUT, "Tiempo de espera agotado para comunidad");
-		}
-		if (hasCause(ex, ConnectException.class)) {
-			return new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "Servicio de comunidad no disponible");
-		}
-		return new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "Servicio de comunidad no disponible");
-	}
-
-	private static boolean hasCause(Throwable error, Class<? extends Throwable> type) {
-		for (Throwable cause = error; cause != null; cause = cause.getCause()) {
-			if (type.isInstance(cause)) {
-				return true;
-			}
-		}
-		return false;
 	}
 
 	/** Membresía vigente: el {@code id} es el UUID público del conjunto. */

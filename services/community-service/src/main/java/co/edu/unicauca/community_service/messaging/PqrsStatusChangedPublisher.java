@@ -5,10 +5,9 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
-import co.edu.unicauca.community_service.config.RabbitProperties;
 import co.edu.unicauca.community_service.entity.Pqrs;
 import co.edu.unicauca.community_service.entity.PqrsStatus;
-import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import co.edu.unicauca.community_service.service.CommunityEventOutboxPublisher;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.ObjectMapper;
 
@@ -43,13 +42,11 @@ public class PqrsStatusChangedPublisher {
     /** El asunto de la PQRS admite 120 caracteres; el cuerpo del aviso no debe crecer tanto. */
     private static final int SUBJECT_MAX_LENGTH = 80;
 
-    private final RabbitTemplate rabbit;
-    private final RabbitProperties props;
+    private final CommunityEventOutboxPublisher outbox;
     private final ObjectMapper mapper;
 
-    public PqrsStatusChangedPublisher(RabbitTemplate rabbit, RabbitProperties props, ObjectMapper mapper) {
-        this.rabbit = rabbit;
-        this.props = props;
+    public PqrsStatusChangedPublisher(CommunityEventOutboxPublisher outbox, ObjectMapper mapper) {
+        this.outbox = outbox;
         this.mapper = mapper;
     }
 
@@ -80,7 +77,7 @@ public class PqrsStatusChangedPublisher {
                         "pqrsId", pqrsId.toString(),
                         "status", transition.to().name(),
                         "previousStatus", transition.from().name()));
-        rabbit.convertAndSend(props.exchange(), ROUTING_KEY, write(payload));
+        outbox.enqueue(ROUTING_KEY, write(payload));
     }
 
     private static String title(PqrsStatus target) {

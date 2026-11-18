@@ -3,9 +3,6 @@ package co.edu.unicauca.community_service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.Mockito.times;
-import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
@@ -31,6 +28,7 @@ import co.edu.unicauca.community_service.entity.PqrsStatusHistory;
 import co.edu.unicauca.community_service.entity.PqrsType;
 import co.edu.unicauca.community_service.entity.ResidentialComplex;
 import co.edu.unicauca.community_service.repository.MembershipRepository;
+import co.edu.unicauca.community_service.repository.CommunityEventOutboxJpaRepository;
 import co.edu.unicauca.community_service.repository.PqrsIdempotencyRepository;
 import co.edu.unicauca.community_service.repository.PqrsRepository;
 import co.edu.unicauca.community_service.repository.PqrsStatusHistoryRepository;
@@ -39,7 +37,6 @@ import co.edu.unicauca.community_service.service.PqrsTransaction;
 import co.edu.unicauca.community_service.dto.request.CreatePqrsRequest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.amqp.AmqpException;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -91,6 +88,7 @@ class PqrsPostgresTests {
     @Autowired PqrsRepository pqrs;
     @Autowired PqrsStatusHistoryRepository history;
     @Autowired PqrsIdempotencyRepository keys;
+    @Autowired CommunityEventOutboxJpaRepository outbox;
     @Autowired JdbcTemplate jdbc;
     @Autowired PqrsTransaction transaction;
 
@@ -101,6 +99,7 @@ class PqrsPostgresTests {
 
     @BeforeEach
     void setUp() {
+        outbox.deleteAll();
         keys.deleteAll();
         pqrs.deleteAll();
         memberships.deleteAll();
@@ -133,7 +132,7 @@ class PqrsPostgresTests {
             assertThat(stored.getDescription()).isEqualTo("Revisar luminaria");
         }
         assertThat(pqrs.count()).isEqualTo(4);
-        verify(rabbit, times(4)).convertAndSend(anyString(), anyString(), any(Object.class));
+        assertThat(outbox.count()).isEqualTo(4);
     }
 
     @Test
@@ -223,7 +222,7 @@ class PqrsPostgresTests {
         assertThat(second.get("id").asText()).isNotEqualTo(first.get("id").asText());
         assertThat(pqrs.count()).isEqualTo(2);
         assertThat(keys.count()).isEqualTo(2);
-        verify(rabbit, times(2)).convertAndSend(anyString(), anyString(), any(Object.class));
+        assertThat(outbox.count()).isEqualTo(2);
     }
 
     @Test
@@ -237,7 +236,7 @@ class PqrsPostgresTests {
                     .andExpect(jsonPath("$.path").exists());
         }
         assertThat(pqrs.count()).isEqualTo(1);
-        verify(rabbit, times(1)).convertAndSend(anyString(), anyString(), any(Object.class));
+        assertThat(outbox.count()).isEqualTo(1);
     }
 
     @Test
@@ -287,7 +286,7 @@ class PqrsPostgresTests {
             assertThat(mapper.readTree(first.getContentAsString())).isEqualTo(mapper.readTree(second.getContentAsString()));
             assertThat(pqrs.count()).isEqualTo(1);
             assertThat(keys.count()).isEqualTo(1);
-            verify(rabbit, times(1)).convertAndSend(anyString(), anyString(), any(Object.class));
+            assertThat(outbox.count()).isEqualTo(1);
         } finally {
             pool.shutdownNow();
         }
@@ -331,16 +330,19 @@ class PqrsPostgresTests {
     }
 
     @Test
-    void brokerFailureDoesNotFailOrRollBackPqrsCreation() throws Exception {
+    void creationPersistsTheOutboxEventForLaterDelivery() throws Exception {
         UUID complexId = residentComplex("A").getId();
-        org.mockito.Mockito.doThrow(new AmqpException("broker unavailable"))
-                .when(rabbit).convertAndSend(anyString(), anyString(), any(Object.class));
 
         JsonNode created = create(complexId, KEY, body("PETITION", "Asunto", "Detalle"));
 
         assertThat(created.get("status").asText()).isEqualTo("SUBMITTED");
         assertThat(pqrs.count()).isEqualTo(1);
         assertThat(keys.count()).isEqualTo(1);
+        assertThat(outbox.count()).isEqualTo(1);
+        var event = outbox.findAll().getFirst();
+        assertThat(event.publishedAt).isNull();
+        assertThat(event.routingKey).isEqualTo("community.pqrs.created");
+        assertThat(event.payloadJson).contains("\"eventType\":\"community.pqrs.created\"");
     }
 
     private void releaseAfterBothInsertsBlock(CountDownLatch start) throws Exception {
@@ -399,7 +401,7 @@ class PqrsPostgresTests {
                 java.sql.Timestamp.from(NOW.plusSeconds(604800))))
                 .isInstanceOf(DataIntegrityViolationException.class);
         assertThat(jdbc.queryForObject("select count(*) from flyway_schema_history where success=true", Integer.class))
-                .isEqualTo(17);
+                .isEqualTo(19);
     }
 
     @Test

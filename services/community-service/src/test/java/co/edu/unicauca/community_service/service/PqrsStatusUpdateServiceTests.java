@@ -3,13 +3,8 @@ package co.edu.unicauca.community_service.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -19,7 +14,6 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
 
-import co.edu.unicauca.community_service.config.RabbitProperties;
 import co.edu.unicauca.community_service.dto.request.UpdatePqrsStatusRequest;
 import co.edu.unicauca.community_service.dto.response.PqrsAdminDetailResponse;
 import co.edu.unicauca.community_service.entity.Pqrs;
@@ -27,26 +21,18 @@ import co.edu.unicauca.community_service.entity.PqrsStatus;
 import co.edu.unicauca.community_service.entity.PqrsType;
 import co.edu.unicauca.community_service.entity.ResidentialComplex;
 import co.edu.unicauca.community_service.exception.PqrsTransitionException;
-import co.edu.unicauca.community_service.messaging.PqrsStatusChangedPublisher;
+import co.edu.unicauca.community_service.exception.ApiException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentCaptor;
-import org.springframework.amqp.AmqpException;
-import org.springframework.amqp.rabbit.core.RabbitTemplate;
-import tools.jackson.databind.ObjectMapper;
 
 /**
- * Decide cuándo se avisa al residente tras un cambio de estado: solo al cerrar
- * (resuelta o rechazada), nunca en el paso por {@code IN_PROGRESS} ni cuando el
- * administrador cierra su propia PQRS, y sin romper el cambio de estado si el
- * broker está caído.
- *
- * <p>Se usa el publicador real con un {@link RabbitTemplate} simulado para
- * verificar el efecto completo, no solo la llamada.
+ * Orquesta el cambio de estado: valida la entrada, exige administrador del
+ * conjunto y delega la transición. El aviso al residente vive en la transacción
+ * (misma unidad atómica que el cambio) y se cubre en
+ * {@link PqrsStatusUpdateTransactionTests}.
  */
 class PqrsStatusUpdateServiceTests {
 
-    private static final String EXCHANGE = "urbanguard.events";
     private static final UUID COMPLEX = UUID.randomUUID();
     private static final UUID PQRS_ID = UUID.randomUUID();
     private static final UUID AUTHOR = UUID.randomUUID();
@@ -58,15 +44,12 @@ class PqrsStatusUpdateServiceTests {
     private final PqrsAdminAccess access = mock(PqrsAdminAccess.class);
     private final PqrsStatusUpdateTransaction transaction = mock(PqrsStatusUpdateTransaction.class);
     private final PqrsAdminQueryService queries = mock(PqrsAdminQueryService.class);
-    private final RabbitTemplate rabbit = mock(RabbitTemplate.class);
-    private final PqrsStatusChangedPublisher publisher = new PqrsStatusChangedPublisher(
-            rabbit, new RabbitProperties(EXCHANGE), new ObjectMapper());
 
     private PqrsStatusUpdateService service;
 
     @BeforeEach
     void setUp() {
-        service = new PqrsStatusUpdateService(access, transaction, queries, publisher,
+        service = new PqrsStatusUpdateService(access, transaction, queries,
                 Clock.fixed(NOW, ZoneOffset.UTC));
         when(access.requireAdmin(COMPLEX, BEARER)).thenReturn(ADMIN);
         lenient().when(queries.toDetail(any(), any())).thenAnswer(invocation -> PqrsAdminDetailResponse.from(
@@ -74,7 +57,7 @@ class PqrsStatusUpdateServiceTests {
     }
 
     @Test
-    void resolvingNotifiesTheAuthorOnce() {
+    void resolvingReturnsTheUpdatedDetail() {
         Pqrs pqrs = pqrs(AUTHOR);
         givenTransition(pqrs, PqrsStatus.RESOLVED);
 
@@ -82,77 +65,63 @@ class PqrsStatusUpdateServiceTests {
                 new UpdatePqrsStatusRequest(PqrsStatus.RESOLVED, "Se reparó la fuga"), BEARER);
 
         assertThat(response.status()).isEqualTo(PqrsStatus.RESOLVED);
-        String payload = capturedPayload();
-        assertThat(payload)
-                .contains("\"eventType\":\"community.pqrs.status_changed\"")
-                .contains("\"title\":\"Tu PQRS fue resuelta\"")
-                .contains("\"channel\":\"pqrs\"")
-                .contains("\"priority\":\"HIGH\"")
-                .contains("\"status\":\"RESOLVED\"")
-                .contains("\"previousStatus\":\"SUBMITTED\"")
-                .contains("\"deepLink\":\"urbanguard://pqrs/" + PQRS_ID + "\"")
-                .contains(AUTHOR.toString());
-        verify(rabbit).convertAndSend(eq(EXCHANGE), eq("community.pqrs.status_changed"), anyString());
     }
 
     @Test
-    void rejectingNotifiesTheAuthorWithItsOwnTitle() {
+    void rejectingReturnsTheUpdatedDetail() {
         Pqrs pqrs = pqrs(AUTHOR);
         givenTransition(pqrs, PqrsStatus.REJECTED);
 
-        service.update(COMPLEX, PQRS_ID,
+        PqrsAdminDetailResponse response = service.update(COMPLEX, PQRS_ID,
                 new UpdatePqrsStatusRequest(PqrsStatus.REJECTED, "No es competencia del conjunto"), BEARER);
 
-        assertThat(capturedPayload())
-                .contains("\"title\":\"Tu PQRS fue rechazada\"")
-                .contains("\"status\":\"REJECTED\"");
+        assertThat(response.status()).isEqualTo(PqrsStatus.REJECTED);
     }
 
     @Test
-    void movingToInProgressDoesNotNotify() {
-        Pqrs pqrs = pqrs(AUTHOR);
-        givenTransition(pqrs, PqrsStatus.IN_PROGRESS);
-
-        service.update(COMPLEX, PQRS_ID,
-                new UpdatePqrsStatusRequest(PqrsStatus.IN_PROGRESS, "Estamos revisando"), BEARER);
-
-        verifyNoInteractions(rabbit);
-    }
-
-    @Test
-    void anAdminClosingItsOwnPqrsDoesNotNotify() {
-        Pqrs pqrs = pqrs(ADMIN);
-        givenTransition(pqrs, PqrsStatus.RESOLVED);
-
-        service.update(COMPLEX, PQRS_ID,
-                new UpdatePqrsStatusRequest(PqrsStatus.RESOLVED, "Era mi propia solicitud"), BEARER);
-
-        verifyNoInteractions(rabbit);
-    }
-
-    @Test
-    void aBrokerFailureKeepsTheStatusChange() {
-        Pqrs pqrs = pqrs(AUTHOR);
-        givenTransition(pqrs, PqrsStatus.RESOLVED);
-        doThrow(new AmqpException("broker caído"))
-                .when(rabbit).convertAndSend(anyString(), anyString(), any(Object.class));
-
-        PqrsAdminDetailResponse response = service.update(COMPLEX, PQRS_ID,
-                new UpdatePqrsStatusRequest(PqrsStatus.RESOLVED, "Se reparó la fuga"), BEARER);
-
-        assertThat(response.status()).isEqualTo(PqrsStatus.RESOLVED);
-    }
-
-    @Test
-    void anInvalidTransitionPropagatesAndDoesNotNotify() {
+    void anInvalidTransitionPropagates() {
         when(transaction.update(any(), any(), any(), any(), any(), any()))
                 .thenThrow(new PqrsTransitionException(PqrsStatus.RESOLVED, PqrsStatus.IN_PROGRESS));
 
         assertThatThrownBy(() -> service.update(COMPLEX, PQRS_ID,
                 new UpdatePqrsStatusRequest(PqrsStatus.IN_PROGRESS, "Tarde"), BEARER))
                 .isInstanceOf(PqrsTransitionException.class);
+    }
 
-        verify(rabbit, never()).convertAndSend(anyString(), anyString(), any(Object.class));
+    @Test
+    void nullStatusIsRejected() {
+        assertThatThrownBy(() -> service.update(COMPLEX, PQRS_ID,
+                new UpdatePqrsStatusRequest(null, "Respuesta"), BEARER))
+                .isInstanceOf(ApiException.class)
+                .hasMessageContaining("El estado es obligatorio");
+        verifyNoInteractions(access, transaction);
+    }
+
+    @Test
+    void nullResponseIsRejected() {
+        assertThatThrownBy(() -> service.update(COMPLEX, PQRS_ID,
+                new UpdatePqrsStatusRequest(PqrsStatus.RESOLVED, null), BEARER))
+                .isInstanceOf(ApiException.class)
+                .hasMessageContaining("La respuesta es obligatoria");
+        verifyNoInteractions(access, transaction);
+    }
+
+    @Test
+    void blankResponseIsRejected() {
+        assertThatThrownBy(() -> service.update(COMPLEX, PQRS_ID,
+                new UpdatePqrsStatusRequest(PqrsStatus.RESOLVED, "   "), BEARER))
+                .isInstanceOf(ApiException.class)
+                .hasMessageContaining("La respuesta es obligatoria");
+        verifyNoInteractions(access, transaction);
+    }
+
+    @Test
+    void tooLongResponseIsRejected() {
+        assertThatThrownBy(() -> service.update(COMPLEX, PQRS_ID,
+                new UpdatePqrsStatusRequest(PqrsStatus.RESOLVED, "a".repeat(2001)), BEARER))
+                .isInstanceOf(ApiException.class)
+                .hasMessageContaining("supera 2000");
+        verifyNoInteractions(access, transaction);
     }
 
     private Pqrs pqrs(UUID authorId) {
@@ -167,11 +136,5 @@ class PqrsStatusUpdateServiceTests {
                 NOW.plusSeconds(60));
         when(transaction.update(any(), any(), any(), any(), any(), any()))
                 .thenReturn(new PqrsStatusUpdateTransaction.Result(pqrs, List.of(), transition));
-    }
-
-    private String capturedPayload() {
-        ArgumentCaptor<String> captor = ArgumentCaptor.forClass(String.class);
-        verify(rabbit).convertAndSend(anyString(), anyString(), captor.capture());
-        return captor.getValue();
     }
 }

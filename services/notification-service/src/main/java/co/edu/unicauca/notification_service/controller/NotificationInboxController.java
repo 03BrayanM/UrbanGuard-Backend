@@ -95,8 +95,12 @@ public class NotificationInboxController {
 		if (!belongsToContext(notification, context)) {
 			throw new ApiException(HttpStatus.NOT_FOUND, "Notificación no encontrada");
 		}
-		notification.markRead();
-		inbox.save(notification);
+		if (notification.getUserId() != null) {
+			notification.markRead();
+			inbox.save(notification);
+		} else if (!inbox.existsByEventIdAndUserId(notification.getEventId(), context.userId())) {
+			inbox.save(notification.readCopyFor(context.userId(), Instant.now()));
+		}
 	}
 
 	@PatchMapping("/leidas")
@@ -106,7 +110,12 @@ public class NotificationInboxController {
 	public void markAllRead(@AuthenticationPrincipal Jwt jwt,
 			@RequestParam("conjuntoId") UUID conjuntoId) {
 		UserContext context = context(jwt, conjuntoId);
-		inbox.markAllRead(conjuntoId, context.userId(), context.role(), Instant.now());
+		Instant now = Instant.now();
+		inbox.markAllReadForUser(conjuntoId, context.userId(), now);
+		for (InboxNotification notification : inbox.findSharedWithoutCopyForUser(conjuntoId, context.userId(),
+				context.role())) {
+			inbox.save(notification.readCopyFor(context.userId(), now));
+		}
 	}
 
 	/**
@@ -143,9 +152,10 @@ public class NotificationInboxController {
 	}
 
 	private static NotificationItemDto toDto(InboxNotification n) {
+		Instant readAt = n.getUserId() == null ? null : n.getReadAt();
 		return new NotificationItemDto(n.getId().toString(), n.getTitle(), n.getBody(), n.getChannel(),
 				n.getPriority(), n.getDataJson(), n.getDeepLink(), n.getComplexId().toString(),
-				n.getReadAt() != null, n.getReadAt(), n.getCreatedAt());
+				readAt != null, readAt, n.getCreatedAt());
 	}
 
 	private record UserContext(UUID userId, String role) {

@@ -18,7 +18,17 @@ public interface InboxNotificationRepository extends JpaRepository<InboxNotifica
 	@Query("""
 			SELECT n FROM InboxNotification n
 			WHERE n.complexId = :complexId
-			  AND ((n.userId = :userId) OR (n.role = :role AND n.userId IS NULL) OR (n.userId IS NULL AND n.role IS NULL))
+			  AND (
+			    n.userId = :userId
+			    OR (
+			      n.userId IS NULL
+			      AND (n.role = :role OR n.role IS NULL)
+			      AND NOT EXISTS (
+			        SELECT c.id FROM InboxNotification c
+			        WHERE c.eventId = n.eventId AND c.userId = :userId
+			      )
+			    )
+			  )
 			ORDER BY n.createdAt DESC
 			""")
 	Page<InboxNotification> findForUser(@Param("complexId") UUID complexId, @Param("userId") UUID userId,
@@ -27,8 +37,17 @@ public interface InboxNotificationRepository extends JpaRepository<InboxNotifica
 	@Query("""
 			SELECT n FROM InboxNotification n
 			WHERE n.complexId = :complexId
-			  AND n.readAt IS NULL
-			  AND ((n.userId = :userId) OR (n.role = :role AND n.userId IS NULL) OR (n.userId IS NULL AND n.role IS NULL))
+			  AND (
+			    (n.userId = :userId AND n.readAt IS NULL)
+			    OR (
+			      n.userId IS NULL
+			      AND (n.role = :role OR n.role IS NULL)
+			      AND NOT EXISTS (
+			        SELECT c.id FROM InboxNotification c
+			        WHERE c.eventId = n.eventId AND c.userId = :userId
+			      )
+			    )
+			  )
 			ORDER BY n.createdAt DESC
 			""")
 	Page<InboxNotification> findUnreadForUser(@Param("complexId") UUID complexId, @Param("userId") UUID userId,
@@ -37,20 +56,45 @@ public interface InboxNotificationRepository extends JpaRepository<InboxNotifica
 	@Query("""
 			SELECT COUNT(n) FROM InboxNotification n
 			WHERE n.complexId = :complexId
-			  AND n.readAt IS NULL
-			  AND ((n.userId = :userId) OR (n.role = :role AND n.userId IS NULL) OR (n.userId IS NULL AND n.role IS NULL))
+			  AND (
+			    (n.userId = :userId AND n.readAt IS NULL)
+			    OR (
+			      n.userId IS NULL
+			      AND (n.role = :role OR n.role IS NULL)
+			      AND NOT EXISTS (
+			        SELECT c.id FROM InboxNotification c
+			        WHERE c.eventId = n.eventId AND c.userId = :userId
+			      )
+			    )
+			  )
 			""")
 	long countUnread(@Param("complexId") UUID complexId, @Param("userId") UUID userId, @Param("role") String role);
 
 	Optional<InboxNotification> findByIdAndComplexId(UUID id, UUID complexId);
 
+	boolean existsByEventIdAndUserId(UUID eventId, UUID userId);
+
+	@Query("""
+			SELECT n FROM InboxNotification n
+			WHERE n.complexId = :complexId
+			  AND n.userId IS NULL
+			  AND (n.role = :role OR n.role IS NULL)
+			  AND NOT EXISTS (
+			    SELECT c.id FROM InboxNotification c
+			    WHERE c.eventId = n.eventId AND c.userId = :userId
+			  )
+			ORDER BY n.createdAt DESC
+			""")
+	List<InboxNotification> findSharedWithoutCopyForUser(@Param("complexId") UUID complexId,
+			@Param("userId") UUID userId, @Param("role") String role);
+
 	@Modifying
 	@Query("""
 			UPDATE InboxNotification n SET n.readAt = :now
 			WHERE n.complexId = :complexId
+			  AND n.userId = :userId
 			  AND n.readAt IS NULL
-			  AND ((n.userId = :userId) OR (n.role = :role AND n.userId IS NULL) OR (n.userId IS NULL AND n.role IS NULL))
 			""")
-	int markAllRead(@Param("complexId") UUID complexId, @Param("userId") UUID userId, @Param("role") String role,
+	int markAllReadForUser(@Param("complexId") UUID complexId, @Param("userId") UUID userId,
 			@Param("now") Instant now);
 }

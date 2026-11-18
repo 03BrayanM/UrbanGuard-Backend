@@ -11,14 +11,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-import co.edu.unicauca.community_service.config.RabbitProperties;
+import co.edu.unicauca.community_service.service.CommunityEventOutboxPublisher;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import tools.jackson.databind.ObjectMapper;
 
 /**
@@ -35,21 +34,20 @@ import tools.jackson.databind.ObjectMapper;
 @ExtendWith(MockitoExtension.class)
 class VisitorArrivalPublisherTest {
 
-    private static final String EXCHANGE = "urbanguard.events";
     private static final String SERIALIZED = "{\"eventType\":\"security.visitor.arrived\"}";
     private static final String GENERIC_BODY = "Tu visitante ha ingresado al conjunto";
     private static final UUID COMPLEX = UUID.randomUUID();
     private static final UUID INVITATION = UUID.randomUUID();
     private static final UUID CREATOR = UUID.randomUUID();
 
-    @Mock RabbitTemplate rabbit;
+    @Mock CommunityEventOutboxPublisher outbox;
     @Mock ObjectMapper mapper;
 
     private VisitorArrivalPublisher publisher;
 
     @BeforeEach
     void setUp() {
-        publisher = new VisitorArrivalPublisher(rabbit, new RabbitProperties(EXCHANGE), mapper);
+        publisher = new VisitorArrivalPublisher(outbox, mapper);
     }
 
     @Test
@@ -72,7 +70,7 @@ class VisitorArrivalPublisherTest {
         assertThat(((Map<String, Object>) payload.get("data")).get("deepLink"))
                 .isEqualTo("urbanguard://visitors/" + INVITATION);
 
-        verify(rabbit).convertAndSend(EXCHANGE, "security.visitor.arrived", SERIALIZED);
+        verify(outbox).enqueue("security.visitor.arrived", SERIALIZED);
     }
 
     @Test
@@ -120,7 +118,7 @@ class VisitorArrivalPublisherTest {
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("No se pudo serializar el evento de arribo");
 
-        verify(rabbit, never()).convertAndSend(any(String.class), any(String.class), any(Object.class));
+        verify(outbox, never()).enqueue(any(String.class), any(String.class));
     }
 
     private void givenSerializationWorks() {

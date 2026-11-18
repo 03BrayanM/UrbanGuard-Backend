@@ -22,6 +22,7 @@ import co.edu.unicauca.community_service.dto.response.ComplexLookupResponse;
 import co.edu.unicauca.community_service.dto.response.CommunityMeResponse;
 import co.edu.unicauca.community_service.dto.response.UnitLookupResponse;
 import co.edu.unicauca.community_service.entity.JoinCode;
+import co.edu.unicauca.community_service.entity.JoinCodeStatus;
 import co.edu.unicauca.community_service.entity.JoinRequest;
 import co.edu.unicauca.community_service.entity.JoinRequestStatus;
 import co.edu.unicauca.community_service.entity.Membership;
@@ -233,12 +234,160 @@ class JoinRequestServiceTest {
         when(requests.existsByUserIdAndComplex_IdAndStatus(APPLICANT_ID, complex.getId(),
                 co.edu.unicauca.community_service.entity.JoinRequestStatus.PENDING)).thenReturn(false);
         when(requests.saveAndFlush(any(JoinRequest.class))).thenAnswer(i -> i.getArgument(0));
+        stubActiveCode(complex);
 
-        JoinRequest saved = service.create(new co.edu.unicauca.community_service.dto.request.CreateJoinRequest(
-                complex.getId(), unit.getId()), jwt);
+        JoinRequest saved = service.create(new CreateJoinRequest(
+                complex.getId(), unit.getId(), "XYZ123"), jwt);
 
         assertThat(saved.getApplicantName()).isEqualTo("Ana Lucía");
         assertThat(saved.getApplicantEmail()).isEqualTo("ana@example.com");
+    }
+
+    @Test
+    void createShouldAcceptValidJoinCodeAndLinkTheRequestToIt() {
+        ResidentialComplex complex = complexWithOrg("Conjunto Test", "org_test123");
+        Unit unit = new Unit(complex, "101");
+        JoinCode code = stubActiveCode(complex);
+        Jwt jwt = jwtWithClaims("Ana", "ana@example.com");
+
+        when(identity.currentUserId("token")).thenReturn(APPLICANT_ID);
+        when(complexes.findById(complex.getId())).thenReturn(Optional.of(complex));
+        when(units.findByIdAndComplex_Id(unit.getId(), complex.getId())).thenReturn(Optional.of(unit));
+        when(memberships.findByUserIdAndComplex_Id(APPLICANT_ID, complex.getId())).thenReturn(Optional.empty());
+        when(requests.existsByUserIdAndComplex_IdAndStatus(APPLICANT_ID, complex.getId(), JoinRequestStatus.PENDING))
+                .thenReturn(false);
+        when(requests.saveAndFlush(any(JoinRequest.class))).thenAnswer(i -> i.getArgument(0));
+
+        JoinRequest saved = service.create(new CreateJoinRequest(complex.getId(), unit.getId(), "  xyz123  "), jwt);
+
+        assertThat(saved.getUnit().getId()).isEqualTo(unit.getId());
+        assertThat(saved.getJoinCode()).isSameAs(code);
+        verify(hasher).hash("XYZ123");
+    }
+
+    @Test
+    void createShouldRejectMissingOrBlankJoinCode() {
+        ResidentialComplex complex = complexWithOrg("Conjunto Test", "org_test123");
+        Unit unit = new Unit(complex, "101");
+        Jwt jwt = jwtWithClaims("Ana", "ana@example.com");
+
+        when(identity.currentUserId("token")).thenReturn(APPLICANT_ID);
+        when(complexes.findById(complex.getId())).thenReturn(Optional.of(complex));
+        when(units.findByIdAndComplex_Id(unit.getId(), complex.getId())).thenReturn(Optional.of(unit));
+
+        for (String codigo : java.util.Arrays.asList(null, "", "   ")) {
+            assertThatThrownBy(() -> service.create(
+                    new CreateJoinRequest(complex.getId(), unit.getId(), codigo), jwt))
+                    .isInstanceOf(ApiException.class)
+                    .hasMessageContaining("Código de vinculación inválido")
+                    .satisfies(ex -> assertThat(((ApiException) ex).getStatus())
+                            .isEqualTo(HttpStatus.BAD_REQUEST));
+        }
+        verifyNoInteractions(hasher);
+        verify(requests, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void createShouldRejectInvalidJoinCode() {
+        ResidentialComplex complex = complexWithOrg("Conjunto Test", "org_test123");
+        Unit unit = new Unit(complex, "101");
+        JoinCode code = new JoinCode(complex, "hash-abc", Instant.now());
+        Jwt jwt = jwtWithClaims("Ana", "ana@example.com");
+
+        when(identity.currentUserId("token")).thenReturn(APPLICANT_ID);
+        when(complexes.findById(complex.getId())).thenReturn(Optional.of(complex));
+        when(units.findByIdAndComplex_Id(unit.getId(), complex.getId())).thenReturn(Optional.of(unit));
+        when(hasher.hash("WRONG1")).thenReturn("hash-other");
+        when(joinCodes.findByComplex_IdAndStatus(complex.getId(), JoinCodeStatus.ACTIVE))
+                .thenReturn(Optional.of(code));
+
+        assertThatThrownBy(() -> service.create(new CreateJoinRequest(complex.getId(), unit.getId(), "wrong1"), jwt))
+                .isInstanceOf(ApiException.class)
+                .hasMessageContaining("Código de vinculación inválido")
+                .satisfies(ex -> assertThat(((ApiException) ex).getStatus()).isEqualTo(HttpStatus.NOT_FOUND));
+        verify(requests, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void createShouldRejectExpiredJoinCode() {
+        ResidentialComplex complex = complexWithOrg("Conjunto Test", "org_test123");
+        Unit unit = new Unit(complex, "101");
+        JoinCode expired = new JoinCode(complex, "hash-abc", Instant.now().minusSeconds(3600));
+        Jwt jwt = jwtWithClaims("Ana", "ana@example.com");
+
+        when(identity.currentUserId("token")).thenReturn(APPLICANT_ID);
+        when(complexes.findById(complex.getId())).thenReturn(Optional.of(complex));
+        when(units.findByIdAndComplex_Id(unit.getId(), complex.getId())).thenReturn(Optional.of(unit));
+        when(hasher.hash("XYZ123")).thenReturn("hash-abc");
+        when(joinCodes.findByComplex_IdAndStatus(complex.getId(), JoinCodeStatus.ACTIVE))
+                .thenReturn(Optional.of(expired));
+
+        assertThatThrownBy(() -> service.create(new CreateJoinRequest(complex.getId(), unit.getId(), "xyz123"), jwt))
+                .isInstanceOf(ApiException.class)
+                .hasMessageContaining("Código de vinculación inválido")
+                .satisfies(ex -> assertThat(((ApiException) ex).getStatus()).isEqualTo(HttpStatus.NOT_FOUND));
+        verify(requests, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void createShouldRejectRevokedJoinCode() {
+        ResidentialComplex complex = complexWithOrg("Conjunto Test", "org_test123");
+        Unit unit = new Unit(complex, "101");
+        Jwt jwt = jwtWithClaims("Ana", "ana@example.com");
+
+        when(identity.currentUserId("token")).thenReturn(APPLICANT_ID);
+        when(complexes.findById(complex.getId())).thenReturn(Optional.of(complex));
+        when(units.findByIdAndComplex_Id(unit.getId(), complex.getId())).thenReturn(Optional.of(unit));
+        when(hasher.hash("XYZ123")).thenReturn("hash-abc");
+        when(joinCodes.findByComplex_IdAndStatus(complex.getId(), JoinCodeStatus.ACTIVE))
+                .thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.create(new CreateJoinRequest(complex.getId(), unit.getId(), "xyz123"), jwt))
+                .isInstanceOf(ApiException.class)
+                .hasMessageContaining("Código de vinculación inválido")
+                .satisfies(ex -> assertThat(((ApiException) ex).getStatus()).isEqualTo(HttpStatus.NOT_FOUND));
+        verify(requests, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void createShouldRejectCodeFromAnotherComplexWithTheSameGenericMessage() {
+        ResidentialComplex target = complexWithOrg("Conjunto Test", "org_test123");
+        ResidentialComplex other = complexWithOrg("Otro Conjunto", "org_other");
+        Unit unit = new Unit(target, "101");
+        JoinCode targetCode = new JoinCode(target, "hash-target", Instant.now());
+        Jwt jwt = jwtWithClaims("Ana", "ana@example.com");
+
+        when(identity.currentUserId("token")).thenReturn(APPLICANT_ID);
+        when(complexes.findById(target.getId())).thenReturn(Optional.of(target));
+        when(units.findByIdAndComplex_Id(unit.getId(), target.getId())).thenReturn(Optional.of(unit));
+        when(hasher.hash("OTHER1")).thenReturn(new JoinCode(other, "hash-other", Instant.now()).getCodeHash());
+        when(joinCodes.findByComplex_IdAndStatus(target.getId(), JoinCodeStatus.ACTIVE))
+                .thenReturn(Optional.of(targetCode));
+
+        assertThatThrownBy(() -> service.create(new CreateJoinRequest(target.getId(), unit.getId(), "other1"), jwt))
+                .isInstanceOf(ApiException.class)
+                .hasMessage("Código de vinculación inválido")
+                .satisfies(ex -> assertThat(((ApiException) ex).getStatus()).isEqualTo(HttpStatus.NOT_FOUND));
+        verify(requests, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void createShouldRejectMalformedJoinCode() {
+        ResidentialComplex complex = complexWithOrg("Conjunto Test", "org_test123");
+        Unit unit = new Unit(complex, "101");
+        Jwt jwt = jwtWithClaims("Ana", "ana@example.com");
+
+        when(identity.currentUserId("token")).thenReturn(APPLICANT_ID);
+        when(complexes.findById(complex.getId())).thenReturn(Optional.of(complex));
+        when(units.findByIdAndComplex_Id(unit.getId(), complex.getId())).thenReturn(Optional.of(unit));
+        when(hasher.hash("AB"))
+                .thenThrow(new IllegalArgumentException("Formato de código de vinculación inválido"));
+
+        assertThatThrownBy(() -> service.create(new CreateJoinRequest(complex.getId(), unit.getId(), "ab"), jwt))
+                .isInstanceOf(ApiException.class)
+                .hasMessageContaining("Formato de código inválido")
+                .satisfies(ex -> assertThat(((ApiException) ex).getStatus()).isEqualTo(HttpStatus.BAD_REQUEST));
+        verify(requests, never()).saveAndFlush(any());
     }
 
     // ---- lookup ----
@@ -283,6 +432,18 @@ class JoinRequestServiceTest {
                 .hasMessageContaining("Código de conjunto inválido")
                 .satisfies(ex -> assertThat(((ApiException) ex).getStatus()).isEqualTo(HttpStatus.NOT_FOUND));
         verify(units, never()).findAllByComplex_IdOrderByIdentifier(any());
+    }
+
+    @Test
+    void lookupShouldReturnBadRequestWhenCodeFormatIsInvalid() {
+        when(hasher.hash("AB"))
+                .thenThrow(new IllegalArgumentException("Formato de código de vinculación inválido"));
+
+        assertThatThrownBy(() -> service.lookup("ab"))
+                .isInstanceOf(ApiException.class)
+                .hasMessageContaining("Formato de código inválido")
+                .satisfies(ex -> assertThat(((ApiException) ex).getStatus()).isEqualTo(HttpStatus.BAD_REQUEST));
+        verify(joinCodes, never()).findAll();
     }
 
     @Test
@@ -333,7 +494,8 @@ class JoinRequestServiceTest {
         when(identity.currentUserId("token")).thenReturn(APPLICANT_ID);
         when(complexes.findById(complexId)).thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> service.create(new CreateJoinRequest(complexId, UUID.randomUUID()), jwt))
+        assertThatThrownBy(() -> service.create(
+                new CreateJoinRequest(complexId, UUID.randomUUID(), "XYZ123"), jwt))
                 .isInstanceOf(ApiException.class)
                 .hasMessageContaining("Conjunto no encontrado")
                 .satisfies(ex -> assertThat(((ApiException) ex).getStatus()).isEqualTo(HttpStatus.NOT_FOUND));
@@ -349,7 +511,7 @@ class JoinRequestServiceTest {
         when(complexes.findById(complex.getId())).thenReturn(Optional.of(complex));
         when(units.findByIdAndComplex_Id(unitId, complex.getId())).thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> service.create(new CreateJoinRequest(complex.getId(), unitId), jwt))
+        assertThatThrownBy(() -> service.create(new CreateJoinRequest(complex.getId(), unitId, "XYZ123"), jwt))
                 .isInstanceOf(ApiException.class)
                 .hasMessageContaining("Unidad no pertenece al conjunto")
                 .satisfies(ex -> assertThat(((ApiException) ex).getStatus()).isEqualTo(HttpStatus.NOT_FOUND));
@@ -366,8 +528,9 @@ class JoinRequestServiceTest {
         when(units.findByIdAndComplex_Id(unit.getId(), complex.getId())).thenReturn(Optional.of(unit));
         when(memberships.findByUserIdAndComplex_Id(APPLICANT_ID, complex.getId()))
                 .thenReturn(Optional.of(new Membership(APPLICANT_ID, complex, MembershipRole.ADMIN, "Torre A")));
+        stubActiveCode(complex);
 
-        assertThatThrownBy(() -> service.create(new CreateJoinRequest(complex.getId(), unit.getId()), jwt))
+        assertThatThrownBy(() -> service.create(new CreateJoinRequest(complex.getId(), unit.getId(), "XYZ123"), jwt))
                 .isInstanceOf(ApiException.class)
                 .hasMessageContaining("ya tiene una vinculación")
                 .satisfies(ex -> assertThat(((ApiException) ex).getStatus()).isEqualTo(HttpStatus.CONFLICT));
@@ -386,8 +549,9 @@ class JoinRequestServiceTest {
         when(memberships.findByUserIdAndComplex_Id(APPLICANT_ID, complex.getId())).thenReturn(Optional.empty());
         when(requests.existsByUserIdAndComplex_IdAndStatus(APPLICANT_ID, complex.getId(), JoinRequestStatus.PENDING))
                 .thenReturn(true);
+        stubActiveCode(complex);
 
-        assertThatThrownBy(() -> service.create(new CreateJoinRequest(complex.getId(), unit.getId()), jwt))
+        assertThatThrownBy(() -> service.create(new CreateJoinRequest(complex.getId(), unit.getId(), "XYZ123"), jwt))
                 .isInstanceOf(ApiException.class)
                 .hasMessageContaining("ya tiene una vinculación")
                 .satisfies(ex -> assertThat(((ApiException) ex).getStatus()).isEqualTo(HttpStatus.CONFLICT));
@@ -408,8 +572,9 @@ class JoinRequestServiceTest {
                 .thenReturn(false);
         when(requests.saveAndFlush(any(JoinRequest.class)))
                 .thenThrow(new DataIntegrityViolationException("uq_join_requests_pending_user_complex"));
+        stubActiveCode(complex);
 
-        assertThatThrownBy(() -> service.create(new CreateJoinRequest(complex.getId(), unit.getId()), jwt))
+        assertThatThrownBy(() -> service.create(new CreateJoinRequest(complex.getId(), unit.getId(), "XYZ123"), jwt))
                 .isInstanceOf(ApiException.class)
                 .hasMessageContaining("La solicitud ya existe")
                 .satisfies(ex -> assertThat(((ApiException) ex).getStatus()).isEqualTo(HttpStatus.CONFLICT));
@@ -432,8 +597,9 @@ class JoinRequestServiceTest {
         when(requests.existsByUserIdAndComplex_IdAndStatus(APPLICANT_ID, complex.getId(), JoinRequestStatus.PENDING))
                 .thenReturn(false);
         when(requests.saveAndFlush(any(JoinRequest.class))).thenAnswer(i -> i.getArgument(0));
+        stubActiveCode(complex);
 
-        JoinRequest saved = service.create(new CreateJoinRequest(complex.getId(), unit.getId()), jwt);
+        JoinRequest saved = service.create(new CreateJoinRequest(complex.getId(), unit.getId(), "XYZ123"), jwt);
 
         assertThat(saved.getApplicantName()).isEqualTo("Ana Fallback");
     }
@@ -453,8 +619,9 @@ class JoinRequestServiceTest {
         when(requests.existsByUserIdAndComplex_IdAndStatus(APPLICANT_ID, complex.getId(), JoinRequestStatus.PENDING))
                 .thenReturn(false);
         when(requests.saveAndFlush(any(JoinRequest.class))).thenAnswer(i -> i.getArgument(0));
+        stubActiveCode(complex);
 
-        JoinRequest saved = service.create(new CreateJoinRequest(complex.getId(), unit.getId()), jwt);
+        JoinRequest saved = service.create(new CreateJoinRequest(complex.getId(), unit.getId(), "XYZ123"), jwt);
 
         assertThat(saved.getApplicantName()).isNull();
         assertThat(saved.getApplicantEmail()).isEqualTo("ana@example.com");
@@ -820,6 +987,14 @@ class JoinRequestServiceTest {
         JoinRequest result = service.approve(REQUEST_ID, JWT, "admin_sub");
 
         assertThat(result.getStatus()).isEqualTo(JoinRequestStatus.APPROVED);
+    }
+
+    private JoinCode stubActiveCode(ResidentialComplex complex) {
+        JoinCode code = new JoinCode(complex, "hash-abc", Instant.now());
+        when(hasher.hash("XYZ123")).thenReturn("hash-abc");
+        when(joinCodes.findByComplex_IdAndStatus(complex.getId(), JoinCodeStatus.ACTIVE))
+                .thenReturn(Optional.of(code));
+        return code;
     }
 
     private static ResidentialComplex complexWithOrg(String name, String auth0OrganizationId) {

@@ -68,7 +68,7 @@ public class JoinRequestService {
     @Transactional(readOnly = true)
     public ComplexLookupResponse lookup(String code) {
         String normalizedCode = code.trim().toUpperCase(Locale.ROOT);
-        String hash = hasher.hash(normalizedCode);
+        String hash = hashJoinCode(normalizedCode);
         log.info("Join-code lookup received: length={}", normalizedCode.length());
         return joinCodes.findAll().stream()
                 .filter(j -> j.getStatus() == JoinCodeStatus.ACTIVE && j.isValidAt(Instant.now())
@@ -91,6 +91,11 @@ public class JoinRequestService {
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Conjunto no encontrado"));
         Unit unit = units.findByIdAndComplex_Id(input.unitId(), complex.getId())
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Unidad no pertenece al conjunto"));
+        String suppliedCode = input.codigo() == null ? "" : input.codigo().trim();
+        if (suppliedCode.isEmpty()) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Código de vinculación inválido");
+        }
+        JoinCode joinCode = requireActiveJoinCode(complex.getId(), suppliedCode);
         if (memberships.findByUserIdAndComplex_Id(userId, complex.getId()).isPresent()
                 || requests.existsByUserIdAndComplex_IdAndStatus(userId, complex.getId(), JoinRequestStatus.PENDING)) {
             throw new ApiException(HttpStatus.CONFLICT, "El usuario ya tiene una vinculación o solicitud pendiente");
@@ -105,10 +110,28 @@ public class JoinRequestService {
         log.info("[JOIN-REQUESTS] Llega solicitud: userId={} complexId={} unitId={} nombre={} email={}",
                 userId, complex.getId(), unit.getId(), applicantName, applicantEmail);
         try {
-            return requests.saveAndFlush(new JoinRequest(userId, complex, unit, applicantName, applicantEmail));
+            return requests.saveAndFlush(
+                    new JoinRequest(userId, complex, unit, joinCode, applicantName, applicantEmail));
         } catch (DataIntegrityViolationException ex) {
             throw new ApiException(HttpStatus.CONFLICT, "La solicitud ya existe");
         }
+    }
+
+    private String hashJoinCode(String code) {
+        try {
+            return hasher.hash(code.toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException ex) {
+            // El formato inválido es un error de la petición, no del servidor.
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Formato de código inválido");
+        }
+    }
+
+    private JoinCode requireActiveJoinCode(UUID complexId, String suppliedCode) {
+        String hash = hashJoinCode(suppliedCode);
+        return joinCodes.findByComplex_IdAndStatus(complexId, JoinCodeStatus.ACTIVE)
+                .filter(joinCode -> joinCode.isValidAt(Instant.now()))
+                .filter(joinCode -> joinCode.getCodeHash().trim().equals(hash))
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Código de vinculación inválido"));
     }
 
     @Transactional(readOnly = true)

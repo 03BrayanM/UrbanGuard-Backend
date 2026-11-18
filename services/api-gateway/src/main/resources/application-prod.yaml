@@ -30,7 +30,14 @@ management:
   endpoints:
     web:
       exposure:
-        include: health, info, metrics, prometheus, gateway, circuitbreakers
+        # Solo /actuator/health es público; el resto exige ADMIN/SUPERADMIN.
+        include: health, info, metrics, prometheus, circuitbreakers
+  endpoint:
+    health:
+      show-details: never
+      show-components: never
+    gateway:
+      enabled: false
 
 logging:
   level:

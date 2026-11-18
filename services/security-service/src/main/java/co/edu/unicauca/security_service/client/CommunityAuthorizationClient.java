@@ -2,11 +2,9 @@ package co.edu.unicauca.security_service.client;
 
 import co.edu.unicauca.security_service.exception.CheckpointApiException;
 
-import java.net.ConnectException;
 import java.net.SocketTimeoutException;
 import java.net.http.HttpTimeoutException;
 import java.time.Duration;
-import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
@@ -19,7 +17,6 @@ import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
-import org.springframework.core.ParameterizedTypeReference;
 
 @Component
 public class CommunityAuthorizationClient {
@@ -45,57 +42,32 @@ public class CommunityAuthorizationClient {
 
     public void requireActiveResident(
             UUID complexId, String bearer, UUID unitId, UUID residentId, String recipientName) {
-        if (unitId == null || recipientName == null || recipientName.isBlank()) {
+        if (unitId == null || residentId == null || recipientName == null || recipientName.isBlank()) {
             throw new CheckpointApiException(HttpStatus.BAD_REQUEST, "Selecciona un residente y su unidad");
         }
+        if (key == null || key.isBlank()) {
+            throw new CheckpointApiException(
+                    HttpStatus.SERVICE_UNAVAILABLE, "Validación de residente no disponible");
+        }
         try {
-            List<CensusUnit> units = client.get()
-                    .uri("/api/complexes/{complexId}/census?estado=activos", complexId)
+            PackageRecipientAuthorization response = client.post()
+                    .uri("/internal/complexes/{complexId}/package-recipient-authorizations", complexId)
                     .header(HttpHeaders.AUTHORIZATION, bearer)
+                    .header("X-Internal-Key", key)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(Map.of("unitId", unitId, "residentId", residentId))
                     .retrieve()
-                    .body(new ParameterizedTypeReference<>() {});
-            if (units == null) {
+                    .body(PackageRecipientAuthorization.class);
+            if (response == null || response.authorized() == null) {
                 throw new CheckpointApiException(
-                        HttpStatus.BAD_GATEWAY, "Respuesta inválida al validar el residente");
+                        HttpStatus.SERVICE_UNAVAILABLE, "Validación de residente no disponible");
             }
-            boolean found = false;
-            for (CensusUnit unit : units) {
-                if (!unitId.equals(unit.id())) {
-                    continue;
-                }
-                if (unit.residents() == null) {
-                    throw new CheckpointApiException(
-                            HttpStatus.BAD_GATEWAY, "Respuesta inválida al validar el residente");
-                }
-                found = unit.residents().stream()
-                        .anyMatch(resident -> resident.active()
-                                && recipientName.trim().equalsIgnoreCase(resident.fullName().trim())
-                                && (residentId == null
-                                        ? resident.ownerTenantId() != null
-                                        : residentId.equals(resident.userId())));
-                break;
+            if (!response.authorized()) {
+                throw new CheckpointApiException(HttpStatus.FORBIDDEN, "No se pudo validar el destinatario");
             }
-            if (!found) {
-                throw new CheckpointApiException(
-                        HttpStatus.BAD_REQUEST, "El residente ya no está activo en la unidad seleccionada");
-            }
-        } catch (RestClientResponseException ex) {
-            if (ex.getStatusCode().value() == 401) {
-                throw new CheckpointApiException(HttpStatus.UNAUTHORIZED, "No autorizado");
-            }
-            if (ex.getStatusCode().value() == 403) {
-                throw new CheckpointApiException(HttpStatus.FORBIDDEN, "Acceso denegado");
-            }
-            throw new CheckpointApiException(HttpStatus.BAD_GATEWAY, "No se pudo validar el residente");
-        } catch (ResourceAccessException ex) {
-            for (Throwable cause = ex; cause != null; cause = cause.getCause()) {
-                if (cause instanceof HttpTimeoutException || cause instanceof SocketTimeoutException) {
-                    throw new CheckpointApiException(HttpStatus.GATEWAY_TIMEOUT, "Validación de residente agotó tiempo de espera");
-                }
-            }
-            throw new CheckpointApiException(HttpStatus.SERVICE_UNAVAILABLE, "Validación de residente no disponible");
         } catch (RestClientException ex) {
-            throw new CheckpointApiException(HttpStatus.BAD_GATEWAY, "Respuesta inválida al validar el residente");
+            throw new CheckpointApiException(
+                    HttpStatus.SERVICE_UNAVAILABLE, "Validación de residente no disponible");
         }
     }
 
@@ -127,7 +99,5 @@ public class CommunityAuthorizationClient {
     }
 
     private record Authorization(UUID actorUserId, Boolean authorized) {}
-    private record CensusUnit(UUID id, String identifier, List<CensusResident> residents) {}
-    private record CensusResident(
-            UUID userId, UUID ownerTenantId, UUID membershipId, String fullName, String type, boolean active) {}
+    private record PackageRecipientAuthorization(Boolean authorized) {}
 }

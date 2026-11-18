@@ -124,7 +124,7 @@ class GuardPostgresTests {
                 .andExpect(jsonPath("$.role").value("GUARD"));
 
         verify(identity, never()).promoteRole(any(), any());
-        verify(identity).addOrganizationMember(ORG_ID, AUTH0_SUB, "GUARD");
+        verify(identity).addOrganizationMember(ORG_ID, AUTH0_SUB, "GUARD", true);
         assertThat(memberships.findByUserIdAndComplex_Id(GUARD_PUBLIC_ID, complex.getId()))
                 .isPresent()
                 .get()

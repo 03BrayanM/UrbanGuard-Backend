@@ -18,8 +18,9 @@ import java.util.UUID;
  * Se usa WebFilter (no GlobalFilter) para que el header también se propague
  * cuando una petición NO coincide con ninguna ruta (errores 404).
  *
- * 1. Si el cliente envía X-Correlation-ID, se respeta y propaga.
- * 2. Si no lo envía, el Gateway genera un UUID.
+ * 1. Si el cliente envía un X-Correlation-ID con formato válido (letras,
+ *    números y guion, máximo 64), se respeta y propaga.
+ * 2. Si no lo envía, o no cumple el formato, el Gateway genera un UUID.
  * 3. El header se propaga hacia los microservicios downstream.
  * 4. El mismo header se devuelve en la respuesta al cliente.
  */
@@ -34,7 +35,7 @@ public class CorrelationIdWebFilter implements WebFilter, Ordered {
         ServerHttpRequest request = exchange.getRequest();
 
         String correlationId = request.getHeaders().getFirst(CORRELATION_ID_HEADER);
-        if (correlationId == null || correlationId.isBlank()) {
+        if (!LogSanitizer.isValidCorrelationId(correlationId)) {
             correlationId = UUID.randomUUID().toString();
             log.debug("Generado nuevo Correlation ID: {}", correlationId);
         }

@@ -28,8 +28,8 @@ public class IdentityGuardClient {
     private final String internalKey;
 
     public IdentityGuardClient(
-            @Value("${app.identity-service.base-url:http://identity-service:8081}") String baseUrl,
-            @Value("${app.identity-service.internal-key:}") String internalKey) {
+            @Value("${app.identity-service.base-url:${app.identity.url:${IDENTITY_SERVICE_BASE_URL:http://identity-service:8081}}}") String baseUrl,
+            @Value("${app.identity-service.internal-key:${app.identity.internal-key:${INTERNAL_SHARED_SECRET:}}}") String internalKey) {
         var factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(Duration.ofSeconds(2));
         factory.setReadTimeout(Duration.ofSeconds(5));

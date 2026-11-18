@@ -65,7 +65,17 @@ UrbanGuard is organized as a filesystem-rooted monorepo:
 
 Only the gateway publishes a host port by default. Compose-internal calls use
 `identity-service:8081`, `community-service:8082`, `postgres:5432`, and
-`redis:6379`; no Eureka server or discovery configuration is required.
+`redis:6379`; no Eureka server or discovery configuration is required. The stack
+uses PostgreSQL 17, matching the integration tests.
+
+For local debugging only, add `docker-compose.dev-ports.yml` to publish Postgres,
+RabbitMQ, `identity-service`, and `community-service` on `127.0.0.1`:
+
+```powershell
+docker compose -f docker-compose.yml -f docker-compose.dev-ports.yml up -d --build
+```
+
+Do not use that override in shared environments.
 
 ## CI/CD (GitHub Actions + Azure)
 

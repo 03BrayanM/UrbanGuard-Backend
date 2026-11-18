@@ -31,11 +31,11 @@ public class RequestLoggingWebFilter implements WebFilter, Ordered {
         long startTime = System.currentTimeMillis();
 
         HttpMethod method = request.getMethod();
-        String path = request.getPath().value();
+        String path = LogSanitizer.sanitize(request.getPath().value());
         String clientIp = request.getRemoteAddress() != null
                 ? request.getRemoteAddress().getAddress().getHostAddress()
                 : "unknown";
-        String correlationId = request.getHeaders().getFirst("X-Correlation-ID");
+        String correlationId = LogSanitizer.sanitize(request.getHeaders().getFirst("X-Correlation-ID"));
 
         log.info("[{}] REQUEST  {} {} from {}", correlationId, method, path, clientIp);
 

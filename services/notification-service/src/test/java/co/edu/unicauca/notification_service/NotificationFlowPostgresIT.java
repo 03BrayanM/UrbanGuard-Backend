@@ -5,6 +5,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
@@ -21,44 +22,21 @@ import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.data.domain.PageRequest;
 import org.mockito.ArgumentCaptor;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
-import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
-import org.testcontainers.utility.DockerImageName;
 
 /**
  * Flujo completo con broker real: publica en el exchange y verifica la BD con
  * el sender simulado. Firebase y los servicios vecinos nunca se tocan.
  */
-@Testcontainers
 @SpringBootTest
-class NotificationFlowPostgresIT {
-
-	@Container
-	static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:17-alpine");
-	@Container
-	static final GenericContainer<?> RABBIT = new GenericContainer<>(DockerImageName.parse("rabbitmq:4-alpine"))
-			.withExposedPorts(5672)
-			.withEnv("RABBITMQ_DEFAULT_USER", "test-user")
-			.withEnv("RABBITMQ_DEFAULT_PASS", "test-password");
+class NotificationFlowPostgresIT extends PostgresRabbitSupport {
 
 	@DynamicPropertySource
-	static void properties(DynamicPropertyRegistry registry) {
-		registry.add("NOTIFICATION_DB_URL", POSTGRES::getJdbcUrl);
-		registry.add("NOTIFICATION_DB_USER", POSTGRES::getUsername);
-		registry.add("NOTIFICATION_DB_PASSWORD", POSTGRES::getPassword);
-		registry.add("AUTH0_ISSUER_URI", () -> "https://issuer.test/");
-		registry.add("AUTH0_AUDIENCE", () -> "urbanguard-test");
-		registry.add("RABBITMQ_HOST", RABBIT::getHost);
-		registry.add("RABBITMQ_PORT", () -> RABBIT.getMappedPort(5672));
-		registry.add("RABBITMQ_USERNAME", () -> "test-user");
-		registry.add("RABBITMQ_PASSWORD", () -> "test-password");
-		registry.add("app.firebase.enabled", () -> "false");
+	static void retryProperties(DynamicPropertyRegistry registry) {
 		registry.add("app.rabbit.retry-max-attempts", () -> "2");
 		registry.add("app.rabbit.retry-initial-interval", () -> "100ms");
 	}
@@ -170,6 +148,30 @@ class NotificationFlowPostgresIT {
 
 		assertThat(await(() -> ownDeliveries(guard.getId()) == 1)).isTrue();
 		assertThat(ownDeliveries(guard.getId())).isEqualTo(1);
+	}
+
+	@Test
+	void readStateOfSharedNotificationIsPerUser() {
+		UUID conjunto = UUID.randomUUID();
+		UUID userA = UUID.randomUUID();
+		UUID userB = UUID.randomUUID();
+		InboxNotification shared = inbox.save(InboxNotification.forConjunto(UUID.randomUUID(), conjunto,
+				"Aviso", "General", "announcements", "HIGH", null, null, Instant.now()));
+		InboxNotification copy = inbox.save(shared.readCopyFor(userA, Instant.now()));
+
+		assertThat(inbox.countUnread(conjunto, userA, "ADMIN")).isZero();
+		assertThat(inbox.countUnread(conjunto, userB, "ADMIN")).isEqualTo(1);
+		assertThat(inbox.findUnreadForUser(conjunto, userA, "ADMIN", PageRequest.of(0, 20)).getTotalElements())
+				.isZero();
+		assertThat(inbox.findUnreadForUser(conjunto, userB, "ADMIN", PageRequest.of(0, 20)).getTotalElements())
+				.isEqualTo(1);
+		assertThat(inbox.findForUser(conjunto, userA, "ADMIN", PageRequest.of(0, 20)).getContent())
+				.extracting(InboxNotification::getId).containsExactly(copy.getId());
+		assertThat(inbox.findForUser(conjunto, userB, "ADMIN", PageRequest.of(0, 20)).getContent())
+				.extracting(InboxNotification::getId).containsExactly(shared.getId());
+		assertThat(inbox.findSharedWithoutCopyForUser(conjunto, userA, "ADMIN")).isEmpty();
+		assertThat(inbox.findSharedWithoutCopyForUser(conjunto, userB, "ADMIN"))
+				.extracting(InboxNotification::getId).containsExactly(shared.getId());
 	}
 
 	private long ownDeliveries(UUID tokenId) {
