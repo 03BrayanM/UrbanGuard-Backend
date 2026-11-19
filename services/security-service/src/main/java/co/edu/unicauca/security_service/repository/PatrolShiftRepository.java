@@ -40,10 +40,45 @@ public class PatrolShiftRepository {
             Instant scheduledAt, Instant earliestStartAt, Instant deadlineAt, UUID guardId,
             Instant startedAt, Instant completedAt, String completionReason, String guardName,
             int pointsExpected, int pointsScanned) {}
+    public record IncidentFacts(UUID occurrenceId, UUID reportId, String category, String description,
+            Instant reportedAt, String guardName) {}
 
     public List<RoundFacts> range(UUID complexId, Instant from, Instant to) {
         return jdbc.query(RANGE_SQL, PatrolShiftRepository::roundFacts,
                 complexId, Timestamp.from(from), Timestamp.from(to));
+    }
+
+    public List<IncidentFacts> incidents(UUID complexId, List<UUID> occurrenceIds) {
+        if (occurrenceIds == null || occurrenceIds.isEmpty()) {
+            return List.of();
+        }
+
+        String sql = """
+                SELECT r.occurrence_id, r.id AS report_id, r.category, r.description,
+                       r.reported_at, g.full_name AS guard_name
+                FROM patrol_reports r
+                LEFT JOIN patrol_guards_snapshot g
+                    ON g.guard_id = r.guard_id
+                   AND (g.complex_id = r.complex_id OR g.complex_id IS NULL)
+                WHERE r.complex_id = ?
+                  AND r.occurrence_id = ANY (?)
+                ORDER BY r.reported_at ASC, r.id ASC
+                """;
+
+        UUID[] ids = occurrenceIds.toArray(new UUID[0]);
+
+        return jdbc.query(connection -> {
+            var ps = connection.prepareStatement(sql);
+            ps.setObject(1, complexId);
+            ps.setArray(2, connection.createArrayOf("uuid", ids));
+            return ps;
+        }, (rs, row) -> new IncidentFacts(
+                uuid(rs, "occurrence_id"),
+                uuid(rs, "report_id"),
+                rs.getString("category"),
+                rs.getString("description"),
+                instant(rs, "reported_at"),
+                rs.getString("guard_name")));
     }
 
     public Optional<String> guardName(UUID complexId, UUID guardId) {

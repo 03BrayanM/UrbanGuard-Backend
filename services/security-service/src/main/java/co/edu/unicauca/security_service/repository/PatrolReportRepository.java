@@ -21,6 +21,15 @@ import org.springframework.stereotype.Repository;
 
 @Repository
 public class PatrolReportRepository {
+    private static final String LIST_BY_RANGE_SQL =
+            "SELECT * FROM patrol_reports WHERE complex_id=? AND reported_at>=? AND reported_at<? ORDER BY reported_at DESC,id DESC";
+    private static final String LIST_BY_RANGE_AND_GUARD_SQL =
+            "SELECT * FROM patrol_reports WHERE complex_id=? AND reported_at>=? AND reported_at<? AND guard_id=? ORDER BY reported_at DESC,id DESC";
+    private static final String LIST_BY_RANGE_AND_EXECUTION_SQL =
+            "SELECT * FROM patrol_reports WHERE complex_id=? AND reported_at>=? AND reported_at<? AND execution_id=? ORDER BY reported_at DESC,id DESC";
+    private static final String LIST_BY_RANGE_GUARD_AND_EXECUTION_SQL =
+            "SELECT * FROM patrol_reports WHERE complex_id=? AND reported_at>=? AND reported_at<? AND guard_id=? AND execution_id=? ORDER BY reported_at DESC,id DESC";
+
     private final JdbcTemplate db;
     private final PatrolReportJpaRepository reports;
     private final PatrolReportOutboxJpaRepository outbox;
@@ -170,12 +179,20 @@ public class PatrolReportRepository {
 
     public List<PatrolReport> list(UUID complexId, UUID guardId, UUID executionId,
             Instant from, Instant toExclusive) {
-        String sql = "SELECT * FROM patrol_reports WHERE complex_id=? AND reported_at>=? AND reported_at<?";
         java.util.ArrayList<Object> args = new java.util.ArrayList<>(List.of(complexId, at(from), at(toExclusive)));
-        if (guardId != null) { sql += " AND guard_id=?"; args.add(guardId); }
-        if (executionId != null) { sql += " AND execution_id=?"; args.add(executionId); }
-        sql += " ORDER BY reported_at DESC,id DESC";
-        return db.query(sql, PatrolReportRepository::report, args.toArray());
+        if (guardId == null) {
+            if (executionId == null) {
+                return db.query(LIST_BY_RANGE_SQL, PatrolReportRepository::report, args.toArray());
+            }
+            args.add(executionId);
+            return db.query(LIST_BY_RANGE_AND_EXECUTION_SQL, PatrolReportRepository::report, args.toArray());
+        }
+        args.add(guardId);
+        if (executionId == null) {
+            return db.query(LIST_BY_RANGE_AND_GUARD_SQL, PatrolReportRepository::report, args.toArray());
+        }
+        args.add(executionId);
+        return db.query(LIST_BY_RANGE_GUARD_AND_EXECUTION_SQL, PatrolReportRepository::report, args.toArray());
     }
 
     public List<Outbox> claimOutbox(UUID claim, Instant now, Instant until) {
