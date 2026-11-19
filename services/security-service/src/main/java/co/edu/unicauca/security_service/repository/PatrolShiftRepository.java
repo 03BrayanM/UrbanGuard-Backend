@@ -5,7 +5,6 @@ import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
-import java.util.ArrayList;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -50,24 +49,36 @@ public class PatrolShiftRepository {
     }
 
     public List<IncidentFacts> incidents(UUID complexId, List<UUID> occurrenceIds) {
-        if (occurrenceIds.isEmpty()) return List.of();
-        String placeholders = String.join(",", java.util.Collections.nCopies(occurrenceIds.size(), "?"));
-        List<Object> args = new ArrayList<>(occurrenceIds.size() + 1);
-        args.add(complexId);
-        args.addAll(occurrenceIds);
-        return jdbc.query("""
+        if (occurrenceIds == null || occurrenceIds.isEmpty()) {
+            return List.of();
+        }
+
+        String sql = """
                 SELECT r.occurrence_id, r.id AS report_id, r.category, r.description,
                        r.reported_at, g.full_name AS guard_name
                 FROM patrol_reports r
                 LEFT JOIN patrol_guards_snapshot g
                     ON g.guard_id = r.guard_id
                    AND (g.complex_id = r.complex_id OR g.complex_id IS NULL)
-                WHERE r.complex_id = ? AND r.occurrence_id IN (
-                """ + placeholders + ") ORDER BY r.reported_at ASC, r.id ASC",
-                (rs, row) -> new IncidentFacts(uuid(rs, "occurrence_id"), uuid(rs, "report_id"),
-                        rs.getString("category"), rs.getString("description"),
-                        instant(rs, "reported_at"), rs.getString("guard_name")),
-                args.toArray());
+                WHERE r.complex_id = ?
+                  AND r.occurrence_id = ANY (?)
+                ORDER BY r.reported_at ASC, r.id ASC
+                """;
+
+        UUID[] ids = occurrenceIds.toArray(new UUID[0]);
+
+        return jdbc.query(connection -> {
+            var ps = connection.prepareStatement(sql);
+            ps.setObject(1, complexId);
+            ps.setArray(2, connection.createArrayOf("uuid", ids));
+            return ps;
+        }, (rs, row) -> new IncidentFacts(
+                uuid(rs, "occurrence_id"),
+                uuid(rs, "report_id"),
+                rs.getString("category"),
+                rs.getString("description"),
+                instant(rs, "reported_at"),
+                rs.getString("guard_name")));
     }
 
     public Optional<String> guardName(UUID complexId, UUID guardId) {

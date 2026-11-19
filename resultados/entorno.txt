@@ -1,0 +1,15 @@
+mié 18 nov 2026 00:16:37 -05
+k6 v2.4.0 (commit/dd9395906d, go1.26.11, linux/amd64)
+8
+               total       usado       libre  compartido   búf/caché  disponible
+Mem:           5,7Gi       4,7Gi       220Mi        78Mi       1,1Gi       1,0Gi
+NAME                                   IMAGE                                COMMAND                  SERVICE                CREATED          STATUS                    PORTS
+urbanguard-ci-api-gateway-1            urbanguard-ci-api-gateway            "java -XX:MaxRAMPerc…"   api-gateway            32 minutes ago   Up 30 minutes (healthy)   0.0.0.0:8080->8080/tcp, [::]:8080->8080/tcp
+urbanguard-ci-community-service-1      urbanguard-ci-community-service      "java -XX:MaxRAMPerc…"   community-service      32 minutes ago   Up 31 minutes (healthy)   8082/tcp
+urbanguard-ci-identity-service-1       urbanguard-ci-identity-service       "java -XX:MaxRAMPerc…"   identity-service       32 minutes ago   Up 31 minutes (healthy)   8081/tcp
+urbanguard-ci-mock-oauth-1             nginx:1.27-alpine                    "/docker-entrypoint.…"   mock-oauth             32 minutes ago   Up 32 minutes (healthy)   80/tcp
+urbanguard-ci-notification-service-1   urbanguard-ci-notification-service   "java -XX:MaxRAMPerc…"   notification-service   32 minutes ago   Up 31 minutes (healthy)   8084/tcp
+urbanguard-ci-postgres-1               postgres:17                          "docker-entrypoint.s…"   postgres               32 minutes ago   Up 32 minutes (healthy)   5432/tcp
+urbanguard-ci-rabbitmq-1               rabbitmq:4-management-alpine         "/bin/sh -ec 'export…"   rabbitmq               32 minutes ago   Up 32 minutes (healthy)   4369/tcp, 5671-5672/tcp, 15671-15672/tcp, 15691-15692/tcp, 25672/tcp
+urbanguard-ci-redis-1                  redis:7-alpine                       "docker-entrypoint.s…"   redis                  32 minutes ago   Up 32 minutes (healthy)   6379/tcp
+urbanguard-ci-security-service-1       urbanguard-ci-security-service       "java -XX:MaxRAMPerc…"   security-service       32 minutes ago   Up 31 minutes (healthy)   8083/tcp

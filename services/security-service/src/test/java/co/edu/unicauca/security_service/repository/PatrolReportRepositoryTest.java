@@ -36,4 +36,28 @@ class PatrolReportRepositoryTest {
         verify(db).query(anyString(), any(RowMapper.class), eq(Timestamp.from(now)),
                 eq(Timestamp.from(now.minusSeconds(60))), eq(token), eq(Timestamp.from(until)));
     }
+
+    @Test void listUsesConstantQueriesAndBindsOptionalFilters() {
+        var db = mock(JdbcTemplate.class);
+        var repository = new PatrolReportRepository(db, mock(PatrolReportJpaRepository.class),
+                mock(PatrolReportOutboxJpaRepository.class), mock(PatrolReportRequestJpaRepository.class));
+        UUID complex = UUID.randomUUID();
+        UUID guard = UUID.randomUUID();
+        UUID execution = UUID.randomUUID();
+        Instant from = Instant.parse("2026-10-23T00:00:00Z");
+        Instant to = Instant.parse("2026-10-24T00:00:00Z");
+
+        repository.list(complex, null, null, from, to);
+        verify(db).query(eq("SELECT * FROM patrol_reports WHERE complex_id=? AND reported_at>=? AND reported_at<? ORDER BY reported_at DESC,id DESC"),
+                any(RowMapper.class), eq(complex), eq(Timestamp.from(from)), eq(Timestamp.from(to)));
+        repository.list(complex, guard, null, from, to);
+        verify(db).query(eq("SELECT * FROM patrol_reports WHERE complex_id=? AND reported_at>=? AND reported_at<? AND guard_id=? ORDER BY reported_at DESC,id DESC"),
+                any(RowMapper.class), eq(complex), eq(Timestamp.from(from)), eq(Timestamp.from(to)), eq(guard));
+        repository.list(complex, null, execution, from, to);
+        verify(db).query(eq("SELECT * FROM patrol_reports WHERE complex_id=? AND reported_at>=? AND reported_at<? AND execution_id=? ORDER BY reported_at DESC,id DESC"),
+                any(RowMapper.class), eq(complex), eq(Timestamp.from(from)), eq(Timestamp.from(to)), eq(execution));
+        repository.list(complex, guard, execution, from, to);
+        verify(db).query(eq("SELECT * FROM patrol_reports WHERE complex_id=? AND reported_at>=? AND reported_at<? AND guard_id=? AND execution_id=? ORDER BY reported_at DESC,id DESC"),
+                any(RowMapper.class), eq(complex), eq(Timestamp.from(from)), eq(Timestamp.from(to)), eq(guard), eq(execution));
+    }
 }
