@@ -454,7 +454,8 @@ class PatrolCompliancePostgresTests {
                 .andExpect(jsonPath("$.rounds[0].routeName").value("Route A"))
                 .andExpect(jsonPath("$.rounds[0].status").value("COMPLETED"))
                 .andExpect(jsonPath("$.rounds[0].guard.name").value("Ana Guardia"))
-                .andExpect(jsonPath("$.rounds[0].pointsScanned").value(2));
+                .andExpect(jsonPath("$.rounds[0].pointsScanned").value(2))
+                .andExpect(jsonPath("$.rounds[0].occurrenceId").value(fixture.occurrence().toString()));
 
         mvc.perform(secured(shiftBase + "/patrol-guards/" + GUARD
                 + "/summary?from=2026-10-20&to=2026-10-20"))
