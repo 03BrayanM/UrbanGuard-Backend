@@ -97,17 +97,38 @@ class PqrsStatusChangedPublisherTest {
     }
 
     @Test
-    void inProgressDoesNotPublishAnything() {
+    void inProgressFromSubmittedNotifiesTheAuthor() {
+        givenSerializationWorks();
+
         publisher.publish(COMPLEX, PQRS_ID, AUTHOR, transition(PqrsStatus.SUBMITTED, PqrsStatus.IN_PROGRESS),
                 SUBJECT);
 
-        verifyNoInteractions(outbox, mapper);
+        Map<String, Object> payload = capturedPayload();
+        assertThat(notificationOf(payload).get("title")).isEqualTo("Tu PQRS está en revisión");
+        assertThat(notificationOf(payload).get("body"))
+                .isEqualTo("\"" + SUBJECT + "\": la administración actualizó tu solicitud.");
+        assertThat(notificationOf(payload).get("priority")).isEqualTo("HIGH");
+        assertThat(dataOf(payload).get("status")).isEqualTo("IN_PROGRESS");
+        verify(outbox).enqueue("community.pqrs.status_changed", SERIALIZED);
     }
 
     @Test
-    void repeatingInProgressDoesNotPublishAnything() {
+    void repeatingInProgressNotifiesNewResponse() {
+        givenSerializationWorks();
+
         publisher.publish(COMPLEX, PQRS_ID, AUTHOR,
                 transition(PqrsStatus.IN_PROGRESS, PqrsStatus.IN_PROGRESS), SUBJECT);
+
+        Map<String, Object> payload = capturedPayload();
+        assertThat(notificationOf(payload).get("title")).isEqualTo("Nueva respuesta en tu PQRS");
+        assertThat(dataOf(payload).get("previousStatus")).isEqualTo("IN_PROGRESS");
+        verify(outbox).enqueue("community.pqrs.status_changed", SERIALIZED);
+    }
+
+    @Test
+    void submittedTargetDoesNotPublishAnything() {
+        publisher.publish(COMPLEX, PQRS_ID, AUTHOR,
+                transition(PqrsStatus.SUBMITTED, PqrsStatus.SUBMITTED), SUBJECT);
 
         verifyNoInteractions(outbox, mapper);
     }

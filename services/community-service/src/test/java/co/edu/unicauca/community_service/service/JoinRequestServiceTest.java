@@ -30,6 +30,7 @@ import co.edu.unicauca.community_service.entity.MembershipRole;
 import co.edu.unicauca.community_service.entity.ResidentialComplex;
 import co.edu.unicauca.community_service.entity.Unit;
 import co.edu.unicauca.community_service.exception.ApiException;
+import co.edu.unicauca.community_service.messaging.JoinRequestCreatedPublisher;
 import co.edu.unicauca.community_service.messaging.JoinRequestDecisionPublisher;
 import co.edu.unicauca.community_service.repository.JoinCodeRepository;
 import co.edu.unicauca.community_service.repository.JoinRequestRepository;
@@ -72,13 +73,16 @@ class JoinRequestServiceTest {
     private JoinRequestTransaction transaction;
     @Mock
     private JoinRequestDecisionPublisher decisions;
+    @Mock
+    private JoinRequestCreatedPublisher createdPublisher;
 
     private JoinRequestService service;
 
     @BeforeEach
     void setUp() {
         service = new JoinRequestService(
-                joinCodes, hasher, complexes, units, requests, memberships, identity, transaction, decisions);
+                joinCodes, hasher, complexes, units, requests, memberships, identity, transaction, decisions,
+                createdPublisher);
     }
 
     @Test
@@ -987,6 +991,57 @@ class JoinRequestServiceTest {
         JoinRequest result = service.approve(REQUEST_ID, JWT, "admin_sub");
 
         assertThat(result.getStatus()).isEqualTo(JoinRequestStatus.APPROVED);
+    }
+
+    @Test
+    void crearSolicitudNotificaAlAdminConUnidad() {
+        ResidentialComplex complex = complexWithOrg("Conjunto Test", "org_test123");
+        Unit unit = new Unit(complex, "Torre B - 401");
+        JoinCode code = stubActiveCode(complex);
+        JoinRequest persisted = new JoinRequest(APPLICANT_ID, complex, unit, code, "Ana", "ana@test.com");
+
+        when(identity.currentUserId("token")).thenReturn(APPLICANT_ID);
+        when(complexes.findById(complex.getId())).thenReturn(Optional.of(complex));
+        when(units.findByIdAndComplex_Id(unit.getId(), complex.getId())).thenReturn(Optional.of(unit));
+        when(memberships.findByUserIdAndComplex_Id(APPLICANT_ID, complex.getId())).thenReturn(Optional.empty());
+        when(requests.existsByUserIdAndComplex_IdAndStatus(APPLICANT_ID, complex.getId(), JoinRequestStatus.PENDING))
+                .thenReturn(false);
+        when(requests.saveAndFlush(any(JoinRequest.class))).thenReturn(persisted);
+
+        JoinRequest created = service.create(
+                new CreateJoinRequest(complex.getId(), unit.getId(), "XYZ123"),
+                jwtWithClaims("Ana", "ana@test.com"));
+
+        assertThat(created).isSameAs(persisted);
+        verify(createdPublisher).publish(
+                org.mockito.ArgumentMatchers.eq(complex.getId()),
+                org.mockito.ArgumentMatchers.eq(persisted.getId()),
+                org.mockito.ArgumentMatchers.eq("Torre B - 401"),
+                any(Instant.class));
+    }
+
+    @Test
+    void falloAlNotificarCreacionDeSolicitudNoRompeLaCreacion() {
+        ResidentialComplex complex = complexWithOrg("Conjunto Test", "org_test123");
+        Unit unit = new Unit(complex, "101");
+        JoinCode code = stubActiveCode(complex);
+        JoinRequest persisted = new JoinRequest(APPLICANT_ID, complex, unit, code, "Ana", "ana@test.com");
+
+        when(identity.currentUserId("token")).thenReturn(APPLICANT_ID);
+        when(complexes.findById(complex.getId())).thenReturn(Optional.of(complex));
+        when(units.findByIdAndComplex_Id(unit.getId(), complex.getId())).thenReturn(Optional.of(unit));
+        when(memberships.findByUserIdAndComplex_Id(APPLICANT_ID, complex.getId())).thenReturn(Optional.empty());
+        when(requests.existsByUserIdAndComplex_IdAndStatus(APPLICANT_ID, complex.getId(), JoinRequestStatus.PENDING))
+                .thenReturn(false);
+        when(requests.saveAndFlush(any(JoinRequest.class))).thenReturn(persisted);
+        doThrow(new IllegalStateException("outbox caído"))
+                .when(createdPublisher).publish(any(), any(), any(), any());
+
+        JoinRequest created = service.create(
+                new CreateJoinRequest(complex.getId(), unit.getId(), "XYZ123"),
+                jwtWithClaims("Ana", "ana@test.com"));
+
+        assertThat(created).isSameAs(persisted);
     }
 
     private JoinCode stubActiveCode(ResidentialComplex complex) {

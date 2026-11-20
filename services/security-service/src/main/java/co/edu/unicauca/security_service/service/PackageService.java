@@ -9,6 +9,7 @@ import co.edu.unicauca.security_service.exception.CheckpointApiException;
 import co.edu.unicauca.security_service.entity.PatrolEventOutboxEntity;
 import co.edu.unicauca.security_service.repository.PatrolEventOutboxJpaRepository;
 import co.edu.unicauca.security_service.repository.PackageDeliveryRepository;
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.LinkedHashMap;
@@ -26,6 +27,7 @@ import tools.jackson.databind.ObjectMapper;
 public class PackageService {
     private static final Logger log = LoggerFactory.getLogger(PackageService.class);
     private static final String ROUTING_KEY = "security.packages.registered";
+    private static final String DELIVERED_ROUTING_KEY = "security.packages.delivered";
 
     private final PackageDeliveryRepository packages;
     private final PatrolEventOutboxJpaRepository outbox;
@@ -99,6 +101,7 @@ public class PackageService {
                 ? parcel.observations
                 : request.observations().trim();
         parcel.updatedAt = now;
+        enqueueDeliveredNotification(parcel, now);
         return view(parcel);
     }
 
@@ -138,11 +141,41 @@ public class PackageService {
                     "title", "Paquete recibido",
                     "body", body.toString(),
                     "channel", "packages",
-                    "priority", "NORMAL"));
+                    "priority", "HIGH"));
             event.put("data", data);
             outbox.save(new PatrolEventOutboxEntity(parcel.id, ROUTING_KEY, json.writeValueAsString(event), now));
         } catch (Exception ex) {
             log.warn("No se pudo encolar notificacion de paquete packageId={}", parcel.id, ex);
+        }
+    }
+
+    private void enqueueDeliveredNotification(PackageDelivery parcel, Instant now) {
+        if (parcel.residentId == null) {
+            return;
+        }
+        try {
+            UUID eventId = UUID.nameUUIDFromBytes(("package-delivered:" + parcel.id)
+                    .getBytes(StandardCharsets.UTF_8));
+            Map<String, String> data = new LinkedHashMap<>();
+            data.put("packageId", parcel.id.toString());
+            data.put("complexId", parcel.complexId.toString());
+            data.put("deliveredTo", parcel.deliveredTo);
+            data.put("deepLink", "urbanguard://packages?packageId=" + parcel.id);
+            Map<String, Object> event = new LinkedHashMap<>();
+            event.put("eventId", eventId.toString());
+            event.put("eventType", DELIVERED_ROUTING_KEY);
+            event.put("occurredAt", now.toString());
+            event.put("conjuntoId", parcel.complexId.toString());
+            event.put("audience", Map.of("type", "USER", "userIds", List.of(parcel.residentId.toString())));
+            event.put("notification", Map.of(
+                    "title", "Paquete entregado",
+                    "body", "Tu paquete fue entregado a " + parcel.deliveredTo + " en porteria.",
+                    "channel", "packages",
+                    "priority", "HIGH"));
+            event.put("data", data);
+            outbox.save(new PatrolEventOutboxEntity(eventId, DELIVERED_ROUTING_KEY, json.writeValueAsString(event), now));
+        } catch (Exception ex) {
+            log.warn("No se pudo encolar notificacion de entrega de paquete packageId={}", parcel.id, ex);
         }
     }
 
