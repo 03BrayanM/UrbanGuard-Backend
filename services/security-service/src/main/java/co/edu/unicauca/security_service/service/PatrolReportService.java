@@ -157,7 +157,7 @@ public class PatrolReportService {
                 "audience", Map.of("type", "ROLE", "role", "ADMIN"),
                 "notification", Map.of("title", "Nueva novedad de vigilancia",
                         "body", "Se registró una novedad en el conjunto", "channel", "patrol",
-                        "priority", "NORMAL"),
+                        "priority", "HIGH"),
                 "data", Map.of("reportId", report.id().toString(), "deepLink",
                         "urbanguard://patrol-reports/" + report.id()));
         try {

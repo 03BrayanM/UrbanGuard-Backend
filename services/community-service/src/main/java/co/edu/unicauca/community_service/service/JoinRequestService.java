@@ -20,6 +20,7 @@ import co.edu.unicauca.community_service.entity.MembershipRole;
 import co.edu.unicauca.community_service.entity.ResidentialComplex;
 import co.edu.unicauca.community_service.entity.Unit;
 import co.edu.unicauca.community_service.exception.ApiException;
+import co.edu.unicauca.community_service.messaging.JoinRequestCreatedPublisher;
 import co.edu.unicauca.community_service.messaging.JoinRequestDecisionPublisher;
 import co.edu.unicauca.community_service.repository.JoinCodeRepository;
 import co.edu.unicauca.community_service.repository.JoinRequestRepository;
@@ -48,12 +49,14 @@ public class JoinRequestService {
     private final IdentityClient identity;
     private final JoinRequestTransaction transaction;
     private final JoinRequestDecisionPublisher decisions;
+    private final JoinRequestCreatedPublisher createdPublisher;
 
     public JoinRequestService(JoinCodeRepository joinCodes, JoinCodeHasher hasher,
             ResidentialComplexRepository complexes, UnitRepository units,
             JoinRequestRepository requests, MembershipRepository memberships,
             IdentityClient identity, JoinRequestTransaction transaction,
-            JoinRequestDecisionPublisher decisions) {
+            JoinRequestDecisionPublisher decisions,
+            JoinRequestCreatedPublisher createdPublisher) {
         this.joinCodes = joinCodes;
         this.hasher = hasher;
         this.complexes = complexes;
@@ -63,6 +66,7 @@ public class JoinRequestService {
         this.identity = identity;
         this.transaction = transaction;
         this.decisions = decisions;
+        this.createdPublisher = createdPublisher;
     }
 
     @Transactional(readOnly = true)
@@ -110,10 +114,24 @@ public class JoinRequestService {
         log.info("[JOIN-REQUESTS] Llega solicitud: userId={} complexId={} unitId={} nombre={} email={}",
                 userId, complex.getId(), unit.getId(), applicantName, applicantEmail);
         try {
-            return requests.saveAndFlush(
+            JoinRequest saved = requests.saveAndFlush(
                     new JoinRequest(userId, complex, unit, joinCode, applicantName, applicantEmail));
+            notifyCreatedBestEffort(complex.getId(), saved, unit.getIdentifier());
+            return saved;
         } catch (DataIntegrityViolationException ex) {
             throw new ApiException(HttpStatus.CONFLICT, "La solicitud ya existe");
+        }
+    }
+
+    private void notifyCreatedBestEffort(UUID complexId, JoinRequest saved, String unitLabel) {
+        if (saved == null || saved.getId() == null) {
+            return;
+        }
+        try {
+            Instant occurredAt = saved.getCreatedAt() != null ? saved.getCreatedAt() : Instant.now();
+            createdPublisher.publish(complexId, saved.getId(), unitLabel, occurredAt);
+        } catch (RuntimeException ex) {
+            log.warn("No se pudo encolar notificación de nueva solicitud requestId={}", saved.getId(), ex);
         }
     }
 

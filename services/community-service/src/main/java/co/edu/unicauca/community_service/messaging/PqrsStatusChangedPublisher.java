@@ -36,8 +36,11 @@ public class PqrsStatusChangedPublisher {
     static final String CHANNEL = "pqrs";
     static final String PRIORITY = "HIGH";
 
-    /** Únicos destinos que avisan al residente: el cierre de la PQRS. */
-    static final Set<PqrsStatus> NOTIFIABLE = Set.of(PqrsStatus.RESOLVED, PqrsStatus.REJECTED);
+    /** Destinos que avisan al residente: avance a revisión y cierre de la PQRS. */
+    static final Set<PqrsStatus> NOTIFIABLE = Set.of(
+            PqrsStatus.IN_PROGRESS,
+            PqrsStatus.RESOLVED,
+            PqrsStatus.REJECTED);
 
     /** El asunto de la PQRS admite 120 caracteres; el cuerpo del aviso no debe crecer tanto. */
     private static final int SUBJECT_MAX_LENGTH = 80;
@@ -68,8 +71,8 @@ public class PqrsStatusChangedPublisher {
                 "conjuntoId", complexId.toString(),
                 "audience", Map.of("type", "USER", "userIds", List.of(authorId.toString())),
                 "notification", Map.of(
-                        "title", title(transition.to()),
-                        "body", body(subject),
+                        "title", title(transition),
+                        "body", body(subject, transition.to()),
                         "channel", CHANNEL,
                         "priority", PRIORITY),
                 "data", Map.of(
@@ -80,14 +83,24 @@ public class PqrsStatusChangedPublisher {
         outbox.enqueue(ROUTING_KEY, write(payload));
     }
 
-    private static String title(PqrsStatus target) {
-        return target == PqrsStatus.RESOLVED ? "Tu PQRS fue resuelta" : "Tu PQRS fue rechazada";
+    private static String title(Pqrs.Transition transition) {
+        return switch (transition.to()) {
+            case RESOLVED -> "Tu PQRS fue resuelta";
+            case REJECTED -> "Tu PQRS fue rechazada";
+            case IN_PROGRESS -> transition.from() == PqrsStatus.IN_PROGRESS
+                    ? "Nueva respuesta en tu PQRS"
+                    : "Tu PQRS está en revisión";
+            default -> "Actualización de tu PQRS";
+        };
     }
 
-    private static String body(String subject) {
+    private static String body(String subject, PqrsStatus target) {
         String shown = subject == null || subject.isBlank() ? "Tu PQRS" : subject.trim();
         if (shown.length() > SUBJECT_MAX_LENGTH) {
             shown = shown.substring(0, SUBJECT_MAX_LENGTH - 1) + "…";
+        }
+        if (target == PqrsStatus.IN_PROGRESS) {
+            return "\"" + shown + "\": la administración actualizó tu solicitud.";
         }
         return "\"" + shown + "\": ya puedes leer la respuesta de la administración.";
     }

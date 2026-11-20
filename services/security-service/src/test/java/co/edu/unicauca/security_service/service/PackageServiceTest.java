@@ -67,7 +67,7 @@ class PackageServiceTest {
         assertThat(payload.at("/notification/title").asString()).isEqualTo("Paquete recibido");
         assertThat(payload.at("/notification/body").asString()).contains("Ana Gomez").contains("DHL");
         assertThat(payload.at("/notification/channel").asString()).isEqualTo("packages");
-        assertThat(payload.at("/notification/priority").asString()).isEqualTo("NORMAL");
+        assertThat(payload.at("/notification/priority").asString()).isEqualTo("HIGH");
         assertThat(payload.at("/data/packageId").asString()).isEqualTo(outboxEvent.eventId.toString());
         assertThat(payload.at("/data/deepLink").asString())
                 .isEqualTo("urbanguard://packages?packageId=" + outboxEvent.eventId);
@@ -99,7 +99,7 @@ class PackageServiceTest {
     }
 
     @Test
-    void deliverDoesNotEnqueueEvents() {
+    void deliverWithoutResidentDoesNotEnqueueEvents() {
         UUID packageId = UUID.randomUUID();
         var saved = new co.edu.unicauca.security_service.entity.PackageDelivery();
         saved.id = packageId;
@@ -112,6 +112,38 @@ class PackageServiceTest {
                         "Ana Gomez", "Entregado al titular"));
 
         verifyNoInteractions(outbox);
+    }
+
+    @Test
+    void deliverWithResidentEnqueuesHighPriorityDeliveredEvent() {
+        UUID packageId = UUID.randomUUID();
+        UUID resident = UUID.randomUUID();
+        var saved = new co.edu.unicauca.security_service.entity.PackageDelivery();
+        saved.id = packageId;
+        saved.complexId = COMPLEX;
+        saved.residentId = resident;
+        saved.status = co.edu.unicauca.security_service.entity.PackageStatus.RECIBIDO;
+        when(packages.findLocked(packageId, COMPLEX)).thenReturn(java.util.Optional.of(saved));
+
+        service.deliver(COMPLEX, packageId, GUARD,
+                new co.edu.unicauca.security_service.dto.request.DeliverPackageRequest(
+                        "Carlos Ruiz", "Entregado con cédula"));
+
+        ArgumentCaptor<PatrolEventOutboxEntity> captor = ArgumentCaptor.forClass(PatrolEventOutboxEntity.class);
+        verify(outbox).save(captor.capture());
+        PatrolEventOutboxEntity outboxEvent = captor.getValue();
+        assertThat(outboxEvent.routingKey).isEqualTo("security.packages.delivered");
+
+        JsonNode payload = mapper.readTree(outboxEvent.payloadJson);
+        assertThat(payload.get("eventType").asString()).isEqualTo("security.packages.delivered");
+        assertThat(payload.at("/audience/type").asString()).isEqualTo("USER");
+        assertThat(payload.at("/audience/userIds").get(0).asString()).isEqualTo(resident.toString());
+        assertThat(payload.at("/notification/title").asString()).isEqualTo("Paquete entregado");
+        assertThat(payload.at("/notification/body").asString()).contains("Carlos Ruiz");
+        assertThat(payload.at("/notification/channel").asString()).isEqualTo("packages");
+        assertThat(payload.at("/notification/priority").asString()).isEqualTo("HIGH");
+        assertThat(payload.at("/data/deepLink").asString())
+                .isEqualTo("urbanguard://packages?packageId=" + packageId);
     }
 
     @Test
